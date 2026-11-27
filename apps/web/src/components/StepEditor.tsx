@@ -4,9 +4,10 @@
  * 规则来源：docs/api-contract.md §2.2。
  */
 import { useState } from 'react';
-import type { Step, StepAction, Target, TargetBy } from '../api/types.ts';
+import type { SemanticListItem, SemanticParam, Step, StepAction, Target, TargetBy } from '../api/types.ts';
 import {
   COMMON_ROLES,
+  SEMANTIC_ARG_HINT,
   STEP_ACTION_META,
   STEP_ACTION_OPTIONS,
   TARGET_BY_OPTIONS,
@@ -15,15 +16,20 @@ import {
   createStep,
   defaultTarget,
   emptyTargetFor,
+  missingRequiredSemanticArgs,
   moveStep,
   removeStep,
   summarizeTarget,
+  syncSemanticArgs,
+  undeclaredSemanticArgs,
   updateStepAt,
 } from '../lib/steps.ts';
+import { semanticOptions, summarizeSemanticParams } from '../lib/semantics.ts';
+import { buildHref } from '../lib/hash-router.ts';
 import type { FieldError } from '../lib/validation.ts';
 import { CheckboxField, Field, NumberField, PlainText, SelectField, TextField } from './ui.tsx';
 
-const GROUPS = ['导航', '交互', '断言', '等待', '取证', '视口'] as const;
+const GROUPS = ['导航', '交互', '断言', '等待', '取证', '视口', '复用'] as const;
 const COMMON_KEYS = ['Enter', 'Tab', 'Escape', 'Space', 'Backspace', 'ArrowUp', 'ArrowDown', 'Control+A', 'Control+C', 'Shift+Tab'];
 
 export interface StepEditorProps {
@@ -31,9 +37,13 @@ export interface StepEditorProps {
   onChange: (steps: Step[]) => void;
   errors: readonly FieldError[];
   disabled?: boolean;
+  /** 可引用的业务语义（列表项自带 params 声明，用于按已声明参数渲染入参框） */
+  semantics?: readonly SemanticListItem[];
+  /** 语义列表加载中（仅影响选择器提示） */
+  semanticsLoading?: boolean;
 }
 
-export function StepEditor({ steps, onChange, errors, disabled }: StepEditorProps) {
+export function StepEditor({ steps, onChange, errors, disabled, semantics = [], semanticsLoading }: StepEditorProps) {
   const [newAction, setNewAction] = useState<StepAction>('click');
   const grouped = GROUPS.map((group) => ({
     group,
@@ -69,6 +79,8 @@ export function StepEditor({ steps, onChange, errors, disabled }: StepEditorProp
           total={steps.length}
           errors={errors}
           disabled={disabled}
+          semantics={semantics}
+          semanticsLoading={semanticsLoading}
           onChange={(next) => onChange(updateStepAt(steps, index, next))}
           onMove={(direction) => onChange(moveStep(steps, index, direction))}
           onRemove={() => onChange(removeStep(steps, index))}
@@ -112,6 +124,8 @@ function StepCard({
   total,
   errors,
   disabled,
+  semantics,
+  semanticsLoading,
   onChange,
   onMove,
   onRemove,
@@ -121,6 +135,8 @@ function StepCard({
   total: number;
   errors: readonly FieldError[];
   disabled?: boolean;
+  semantics: readonly SemanticListItem[];
+  semanticsLoading?: boolean;
   onChange: (patch: Partial<Step>) => void;
   onMove: (direction: -1 | 1) => void;
   onRemove: () => void;
@@ -179,6 +195,18 @@ function StepCard({
       </div>
 
       <p className="muted step-hint">{meta.hint}</p>
+
+      {meta.semantic ? (
+        <SemanticStepEditor
+          step={step}
+          index={index}
+          semantics={semantics}
+          semanticsLoading={semanticsLoading}
+          errorAt={errorAt}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      ) : null}
 
       {step.action === 'goto' ? (
         <TextField
@@ -355,6 +383,120 @@ function StepCard({
         </div>
       ) : null}
     </article>
+  );
+}
+
+/** 「业务语义」行：语义选择器 + 仅按已声明参数渲染的入参 + 步数预览 */
+function SemanticStepEditor({
+  step,
+  index,
+  semantics,
+  semanticsLoading,
+  errorAt,
+  disabled,
+  onChange,
+}: {
+  step: Step;
+  index: number;
+  semantics: readonly SemanticListItem[];
+  semanticsLoading?: boolean;
+  errorAt: (field: string) => string | undefined;
+  disabled?: boolean;
+  onChange: (patch: Partial<Step>) => void;
+}) {
+  const prefix = `step-${String(index)}-`;
+  const selected = semantics.find((item) => item.id === step.semanticId) ?? null;
+  const params: readonly SemanticParam[] = selected?.params ?? [];
+  const args = step.args ?? {};
+  const missingRequired = missingRequiredSemanticArgs(step, params);
+  const undeclared = undeclaredSemanticArgs(step, params);
+
+  const selectSemantic = (semanticId: string): void => {
+    const target = semantics.find((item) => item.id === semanticId) ?? null;
+    // 切换语义时按键对齐实参：保留同名已填值，丢弃未声明键（编译期会告警）
+    onChange(syncSemanticArgs({ ...step, semanticId }, target?.params ?? []));
+  };
+
+  const updateArg = (name: string, value: string): void => {
+    onChange({ args: { ...args, [name]: value } });
+  };
+
+  return (
+    <div className="target-box semantic-box">
+      <div className="target-head">
+        <span className="target-title">业务语义</span>
+        {selected ? (
+          <span className="badge badge-info">{selected.stepsCount} 步</span>
+        ) : (
+          <span className="badge badge-warning">未选择</span>
+        )}
+      </div>
+      <div className="step-grid">
+        <SelectField
+          id={`${prefix}semantic-id`}
+          label="引用的业务语义"
+          value={step.semanticId ?? ''}
+          options={semanticOptions(semantics)}
+          onChange={selectSemantic}
+          emptyLabel={semanticsLoading ? '正在加载业务语义…' : '请选择业务语义'}
+          hint="语义在编译期展开为嵌套 test.step；运行详情可展开查看内部子步骤"
+          error={errorAt('semanticId')}
+          required
+          disabled={disabled || semanticsLoading}
+        />
+      </div>
+
+      {semantics.length === 0 && !semanticsLoading ? (
+        <p className="muted">
+          还没有可引用的业务语义；可先到 <a href={buildHref('/semantics')}>业务语义页</a> 创建（可只写自然语言）。
+        </p>
+      ) : null}
+
+      {step.semanticId && !selected ? (
+        <p className="field-warning">
+          引用的业务语义不在列表中（可能已删除）：<code className="mono">{step.semanticId}</code>；请重新选择。
+        </p>
+      ) : null}
+
+      {selected ? (
+        <>
+          <p className="muted">
+            参数声明：{summarizeSemanticParams(params)} · 编译后展开 {selected.stepsCount} 步
+            {selected.stepsCount === 0 ? '（该语义仍是草稿：没有步骤）' : ''}
+          </p>
+          {params.length > 0 ? (
+            <div className="step-grid">
+              {params.map((param) => (
+                <TextField
+                  key={param.name}
+                  id={`${prefix}semantic-arg-${param.name}`}
+                  label={`参数 ${param.name}${param.required === true ? '（必填）' : ''}`}
+                  value={args[param.name] ?? ''}
+                  onChange={(value) => updateArg(param.name, value)}
+                  placeholder={param.defaultValue ?? '支持 {{列名}} 变量或固定文本'}
+                  hint={[param.description, SEMANTIC_ARG_HINT, param.defaultValue ? `默认值：${param.defaultValue}` : '']
+                    .filter((part) => part !== undefined && part !== '')
+                    .join(' · ')}
+                  error={errorAt(`args.${param.name}`)}
+                  required={param.required === true}
+                  disabled={disabled}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="muted">该语义没有声明参数；调用点不需要提供实参。</p>
+          )}
+          {missingRequired.length > 0 ? (
+            <p className="field-warning">缺少必填实参：{missingRequired.join('、')}（保存会被后端以 INVALID_STEP 拒绝）</p>
+          ) : null}
+          {undeclared.length > 0 ? (
+            <p className="field-warning">
+              存在未声明的实参：{undeclared.join('、')}（编译期会产生告警，建议删除）
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </div>
   );
 }
 

@@ -29,6 +29,17 @@ export const AUTOMATION_ERROR_CODES = [
   'ENGINE_ERROR',
   'TOOL_TIMEOUT',
   'RUN_TIMEOUT',
+  // v4 增量（登录态）：与 contracts 的 ERROR_CODES 同名，apps/api 原样映射 HTTP 状态码
+  'AUTH_PROFILE_UNAVAILABLE',
+  'AUTH_PROFILE_INVALID',
+  'AUTH_CAPTURE_FAILED',
+  'AUTH_SETUP_FAILED',
+  // v5 增量（业务语义）：与 contracts 的 ERROR_CODES 同名，编译期以 CompileIssue.code 透传
+  'SEMANTIC_NOT_FOUND',
+  'SEMANTIC_CYCLE',
+  'SEMANTIC_DEPTH_EXCEEDED',
+  'SEMANTIC_PARAM_MISSING',
+  'SEMANTIC_EXPANSION_LIMIT',
 ] as const;
 
 export type AutomationErrorCode = (typeof AUTOMATION_ERROR_CODES)[number];

@@ -11,6 +11,7 @@
 
 import { z } from 'zod';
 import { isoDateTimeSchema, looseDateTimeSchema, resourceIdSchema } from './common.ts';
+import { runAuthCaseSchema, runAuthSnapshotSchema } from './auth.ts';
 import { itemOutcomeSchema, runStatusSchema } from './run-status.ts';
 
 export const RUN_KINDS = ['case', 'suite'] as const;
@@ -44,10 +45,21 @@ export const runOptionsSchema = z
     failOnFlaky: z.boolean().default(false),
     /** R6 增量：NL 已改但未重新生成时，是否允许继续运行（默认 false → 409 NL_STALE） */
     allowStaleNl: z.boolean().default(false),
+    /**
+     * v4 增量：本次运行强制使用的登录态档案（缺省 = 未指定，语义等价 null：按用例/系统继承解析）。
+     * 刻意不用 .default(null)：ZodDefault 会把输出类型收紧成必填，连带迫使既有按字面量
+     * 构造 RunOptions 的调用方补字段（违反零回归纪律）；规范取值统一用 resolveAuthProfileId()。
+     */
+    authProfileId: z.string().min(1).max(160).nullable().optional(),
   })
   .strict();
 
 export type RunOptions = z.infer<typeof runOptionsSchema>;
+
+/** run 选项里 authProfileId 的规范取值：缺省/undefined → null（表示“按继承解析”） */
+export function resolveAuthProfileId(options: Pick<RunOptions, 'authProfileId'>): string | null {
+  return options.authProfileId ?? null;
+}
 
 export const runStatsSchema = z
   .object({
@@ -118,6 +130,12 @@ export const runSchema = z
     error: runErrorSchema.nullable(),
     diagnostics: runDiagnosticsSchema,
     idempotencyKey: z.string().nullable(),
+    /** v4 增量（可选）：本次运行的登录态解析摘要（无登录态/未解析 → null） */
+    auth: runAuthSnapshotSchema.nullable().optional(),
+    /** v4 增量（可选）：逐用例解析明细（套件运行时多条目） */
+    authCases: z.array(runAuthCaseSchema).optional(),
+    /** v4 R3 增量（可选）：本次运行是否允许 heal——AUTH_* 归因的失败一律 false（先修登录态再 heal） */
+    healable: z.boolean().optional(),
   })
   .strict();
 

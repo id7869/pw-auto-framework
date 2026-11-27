@@ -1,0 +1,42 @@
+[
+  {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "接口不存在：GET /api/v1/agents/loops",
+        "requestId": "req_3bdaf898-65af-485e-b6c8-956770fa9859"
+      }
+    }
+  },
+  {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "接口不存在：POST /api/v1/agents/loops",
+        "requestId": "req_f0f6e4ba-38c3-4519-a758-de1489c453af"
+      }
+    }
+  },
+  {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "接口不存在：PUT /api/v1/agents/loops",
+        "requestId": "req_5694f8e6-2bc9-491f-8e36-2570c0d57bc8"
+      }
+    }
+  },
+  {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "接口不存在：DELETE /api/v1/agents/loops",
+        "requestId": "req_e688a029-845f-438c-96ed-03462436cf86"
+      }
+    }
+  }
+]

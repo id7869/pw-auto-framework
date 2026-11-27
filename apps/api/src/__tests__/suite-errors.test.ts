@@ -93,8 +93,9 @@ describe('套件成员引擎失败（F-SUITE-1）', () => {
     expect(run.error.detail.cases).toHaveLength(1);
     expect(run.error.detail.cases[0]).toMatchObject({ caseId: caseB, code: 'INVALID_STEP' });
 
-    // 已产出的 A 结果保留
-    expect(run.stats).toMatchObject({ expected: 1, unexpected: 0 });
+    // 已产出的 A 结果保留；v4 R15：B 的引擎级失败以 missing 计入 unexpected（stats 不再全 0、也不算 skipped）
+    expect(run.stats).toMatchObject({ expected: 1, unexpected: 1, skipped: 0 });
+    // 引擎级失败的成员走自己的归因，不参与 exitCode 聚合（保留既有行为：A 的命令/退出码照旧）
     expect(run.exitCode).toBe(0);
     expect(run.itemsCount).toBe(2);
     // 失败成员的 command 为 []，不得覆盖 A 已回显的官方命令

@@ -1,0 +1,57 @@
+{
+  "confirm": {
+    "error": {
+      "code": "CONFIRM_REQUIRED",
+      "message": "生成 Agent 脚手架会在磁盘写入文件，请显式确认：{\"confirm\": true}",
+      "requestId": "req_f4b4a739-3846-4695-ae44-3300d18cfde9"
+    }
+  },
+  "legacyEntry": {
+    "error": {
+      "code": "HARNESS_NOT_SUPPORTED",
+      "message": "entry 只接受 claude / codex / deepseek 三入口（当前：copilot）",
+      "requestId": "req_01d2ed0c-ef3e-4a06-b2fd-5572761c6816"
+    }
+  },
+  "missingEntry": {
+    "error": {
+      "code": "HARNESS_NOT_SUPPORTED",
+      "message": "entry 只接受 claude / codex / deepseek 三入口（当前：缺失）",
+      "requestId": "req_ae654983-e9e0-4355-9851-28ca17d22acb"
+    }
+  },
+  "legacyLoop": {
+    "error": {
+      "code": "HARNESS_NOT_SUPPORTED",
+      "message": "不再接受 loop 入口（claude）：后端只有 claude/codex/deepseek 三入口，请改用 entry",
+      "requestId": "req_f86ff0e9-9b6f-4408-b775-bab924b2dd39"
+    }
+  },
+  "traversal": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "INVALID_PATH",
+        "message": "浏览路径越出脚手架目录",
+        "requestId": "req_3675a2ff-43c9-4d2a-9f44-a3d2025f55cc"
+      }
+    }
+  },
+  "absolutePath": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "INVALID_PATH",
+        "message": "浏览路径越出脚手架目录",
+        "requestId": "req_7a0ba0ee-72da-4fc4-93ed-7c58b79e565b"
+      }
+    }
+  },
+  "idempotencyConflict": {
+    "error": {
+      "code": "IDEMPOTENCY_CONFLICT",
+      "message": "同一 Idempotency-Key 已被不同请求体使用，拒绝复用",
+      "requestId": "req_037d9918-c2e3-492e-80f2-3da19728ad0d"
+    }
+  }
+}

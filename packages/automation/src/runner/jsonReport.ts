@@ -18,6 +18,10 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
+import { AUTH_SETUP_BLOCKED_MESSAGE } from '../auth/storageState.ts';
+import { redactSensitive } from '../auth/setupLog.ts';
+import { AUTH_SETUP_PROJECT_NAME } from './config.ts';
+
 import type {
   EngineAttemptStatus,
   EngineItemOutcome,
@@ -265,24 +269,83 @@ export interface ParsedJsonReport {
   /** 已索引到 run 产物的附件占位（relPath 非空），供 artifacts 关联 itemKey。 */
   attachmentItemKeys: Map<string, string>;
   warnings: string[];
+  /**
+   * v4：命中『依赖失败跳过』特征的 itemKey（setup 预登录失败 → 用例未执行）。
+   * 非空时 runner 必须把整次 run 归因为 AUTH_SETUP_FAILED，且该判定先于 items.length===0 守卫。
+   */
+  authBlockedItemKeys: string[];
 }
 
-function parseStats(report: JsonReport): EngineRunStats {
-  const stats = isRecord(report.stats) ? report.stats : {};
-  const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+/**
+ * v4 R1(b)：stats 必须由 items 重算。
+ *
+ * 理由（P0 实测，docs/research/auth-spike.md §3.2）：『依赖项目失败跳过』场景下官方 stats 不可信
+ * （实测 expected:0 / skipped:1 / unexpected:1，而退出码 1、errors 为空），且 setup 项目的 test
+ * 也被算进 expected/skipped。durationMs 仍取官方值（items 只含各次尝试耗时，漏掉排队与收尾）。
+ */
+function recomputeStats(items: EngineRunItem[], official: JsonReportStats | undefined): EngineRunStats {
+  let expected = 0;
+  let unexpected = 0;
+  let flaky = 0;
+  let skipped = 0;
+  for (const item of items) {
+    switch (item.outcome) {
+      case 'expected':
+        expected += 1;
+        break;
+      case 'flaky':
+        flaky += 1;
+        break;
+      case 'skipped':
+        skipped += 1;
+        break;
+      default:
+        // unexpected / missing / unknown：一律计入失败，绝不伪造通过
+        unexpected += 1;
+        break;
+    }
+  }
+  const duration = typeof official?.duration === 'number' && Number.isFinite(official.duration) ? official.duration : 0;
+  return { expected, unexpected, flaky, skipped, durationMs: Math.round(duration) };
+}
+
+/**
+ * v4 R1(a)：『依赖失败跳过』特征（P0 实测）：
+ * status=skipped + results 为空 + expectedStatus=passed + spec.ok=true。
+ * 官方不把它算失败（spec.ok 仍为 true），但用例一行都没执行 → 必须归因 AUTH_SETUP_FAILED。
+ */
+function isAuthSetupBlockedSkip(spec: JsonReportSpec, test: JsonReportTest): boolean {
+  return (
+    test.status === 'skipped' &&
+    asArray(test.results).length === 0 &&
+    (test.expectedStatus === undefined || test.expectedStatus === 'passed') &&
+    spec.ok === true
+  );
+}
+
+/** 被 setup 阻断的用例：合成一次 failed attempt（不含任何 Playwright 堆栈与路径） */
+function blockedAttempt(startTime: string): EngineRunItemAttempt {
+  const error: EngineStepError = { message: AUTH_SETUP_BLOCKED_MESSAGE };
   return {
-    expected: num(stats.expected),
-    unexpected: num(stats.unexpected),
-    flaky: num(stats.flaky),
-    skipped: num(stats.skipped),
-    durationMs: Math.round(num(stats.duration)),
+    attempt: 0,
+    status: 'failed',
+    durationMs: 0,
+    startTime,
+    error,
+    errorHash: hashErrorMessage(error.message),
+    steps: [],
+    attachments: [],
+    stdout: '',
+    stderr: '',
+    truncated: false,
   };
 }
 
 function collectTopLevelErrors(report: JsonReport): string[] {
   const messages: string[] = [];
   for (const error of asArray<JsonReportError>(report.errors)) {
-    if (typeof error.message === 'string' && error.message.trim() !== '') messages.push(error.message);
+    // v4 M2：顶层 errors 原文可能含绝对路径与凭据，统一脱敏后才进 diagnostics.warnings
+    if (typeof error.message === 'string' && error.message.trim() !== '') messages.push(redactSensitive(error.message));
   }
   return messages;
 }
@@ -301,6 +364,11 @@ export function parseJsonReport(reportInput: unknown, options: ParseJsonReportOp
   const items: EngineRunItem[] = [];
   const attachmentItemKeys = new Map<string, string>();
   const usedKeys = new Map<string, number>();
+  const authBlockedItemKeys: string[] = [];
+  const officialStartTime =
+    typeof report.stats.startTime === 'string' && report.stats.startTime !== ''
+      ? report.stats.startTime
+      : new Date(0).toISOString();
   const expectedRowIndexes = options.expectedRowIndexes ?? null;
   const datasetExpected = expectedRowIndexes !== null && expectedRowIndexes.length > 0;
   let rowTagMatched = false;
@@ -326,7 +394,8 @@ export function parseJsonReport(reportInput: unknown, options: ParseJsonReportOp
           entry.relPath = relPath;
           attachmentItemKeys.set(absPath, itemKey);
         } else {
-          warnings.push(`附件路径越出工作区，未索引：${attachment.path}`);
+          // v4 M2：绝对路径不进 warnings——只留文件名（basename），避免路径泄漏
+      warnings.push(`附件路径越出工作区，未索引：${path.basename(attachment.path)}`);
         }
       }
       attachments.push(entry);
@@ -364,13 +433,18 @@ export function parseJsonReport(reportInput: unknown, options: ParseJsonReportOp
         const previous = usedKeys.get(baseKey) ?? 0;
         usedKeys.set(baseKey, previous + 1);
         const itemKey = previous === 0 ? baseKey : `${baseKey}#idx:${previous}`;
-        const attempts = asArray<JsonReportTestResult>(test.results).map((result, index) =>
-          mapResult(result, index, itemKey),
-        );
-        const outcome = mapOutcome(test.status);
-        const durationMs = attempts.reduce((sum, attempt) => sum + attempt.durationMs, 0);
         const projectName =
           typeof test.projectName === 'string' && test.projectName !== '' ? test.projectName : null;
+        // v4 R1(c)：setup 项目的 test 不计入 items/stats（它是预登录产物，不是业务用例）
+        if (projectName === AUTH_SETUP_PROJECT_NAME) continue;
+        // v4 R1(a)：依赖失败跳过 → 归因 AUTH_SETUP_FAILED（不得算作 skipped 通过）
+        const blocked = isAuthSetupBlockedSkip(spec, test);
+        const attempts = blocked
+          ? [blockedAttempt(officialStartTime)]
+          : asArray<JsonReportTestResult>(test.results).map((result, index) => mapResult(result, index, itemKey));
+        if (blocked) authBlockedItemKeys.push(itemKey);
+        const outcome: EngineItemOutcome = blocked ? 'unexpected' : mapOutcome(test.status);
+        const durationMs = attempts.reduce((sum, attempt) => sum + attempt.durationMs, 0);
         items.push({
           itemKey,
           caseId: options.caseId,
@@ -395,5 +469,11 @@ export function parseJsonReport(reportInput: unknown, options: ParseJsonReportOp
   }
 
   // 报告里没有任何 spec 时，runner 需要据此判断“用例未被收集”，避免伪造通过。
-  return { stats: parseStats(report), items, attachmentItemKeys, warnings };
+  return {
+    stats: recomputeStats(items, report.stats),
+    items,
+    attachmentItemKeys,
+    warnings,
+    authBlockedItemKeys,
+  };
 }

@@ -1,6 +1,6 @@
 ---
 name: pw-auto-test
-description: 通过本机 pw-auto-framework API 用自然语言驱动 Playwright 测试：预检→NL 用例→生成任务→官方 planner/generator/healer→submit/accept→validate→run→逐行与产物报告。Use when the user wants to create, run, or repair Playwright tests in a local pw-auto-framework workspace.
+description: 通过本机 pw-auto-framework API 用自然语言驱动 Playwright 测试：预检（含登录态预检：先解析被测系统与 auth/status 再运行）→NL 用例→生成任务→官方 planner/generator/healer→submit/accept→validate→run→逐行与产物报告；并支持业务语义（多步骤组合复用 + NL 维护）与本地用例集目录同步（scripts/workspace.mjs）。Use when the user wants to create, run, or repair Playwright tests in a local pw-auto-framework workspace.
 version: 1.0.0
 playwrightVersion: 1.65.0
 entrypoints: [claude, codex, deepseek]
@@ -34,6 +34,14 @@ requiresMcp: false
 
 **输入**：用户的一句/多行自然语言用例（可含 `{{列}}` 变量），可选数据集（手工行 / JSON / CSV），以及被测页面 URL。
 **输出**：可执行的官方 Playwright Test 步骤 + `stepOrigin`（步骤→NL 行号）+ 真实运行结果 + 逐行/产物/回归证据 + 中文摘要。
+
+增量（v5）：
+
+- **业务语义（复用一段业务流程）**：`semantic` 资源 = 步骤组合 + 参数声明 + NL 维护入口；用例里只写一条
+  `{"action":"semantic","semanticId":"…","args":{…}}`，编译期展开为嵌套 `test.step`（`box:true, params`），**运行期零模型**。
+- **本地用例集目录**：桌面/临时目录下默认 `用例/*.spec.md` + `语义/*.semantic.md` + `数据集/*.csv`
+  （`_meta.json` 的 `dirs` 可改目录名；英文 `cases/semantics/datasets` 作为别名继续被扫描），
+  用 `scripts/workspace.mjs` 与 API 双向同步（六态 diff + 幂等 apply + 冲突策略）；约定见 `references/workspace-layout.md`。
 NL 是**生成输入**，不是第三种 `mode`：`POST /cases` 仍创建 `steps|code` 用例，NL 通过 `nl` 字段或 `PUT …/nl` 附加；
 只有 `accept` 才把生成的 steps 写入用例。
 
@@ -42,6 +50,11 @@ NL 是**生成输入**，不是第三种 `mode`：`POST /cases` 仍创建 `steps
 按顺序执行；每一步失败都要**显式报告**（错误码 + 中文原因 + 已产生的 id），不得跳过或伪造成功。
 
 1. **预检**：`GET /api/health` → `GET /api/v1/meta`（`playwrightSource === "cli"`）→ `GET /api/v1/agents/harnesses`（恰 3 项）。
+   > **登录态预检（v4，必须先做）**：先 `GET /api/v1/cases/{caseId}` 解析 `systemId`（为空则由框架按首个 goto 域名推断，多命中会 422 `SYSTEM_AMBIGUOUS`）→ 读 `GET /api/v1/systems/{systemId}/auth` 的 `strategy` → 读 `GET /api/v1/auth/status?systemId={systemId}` 的 `status`。
+   > - `ready`/`expiring`：按策略直接跑；`expired`：先刷新（local-browser）或改用 setup，直接跑会被 422 `AUTH_PROFILE_EXPIRED`；`missing`：local-browser 缺档案 / setup 缺登录配方；`disabled`：确认是否有意关闭。
+   > - 策略三选一：`local-browser`（项目级 `use.storageState` 注入）/ `setup`（运行前真登录一次，独立 `--project=setup` 跑批）/ `none`。
+   > - **禁止**把账号、密码、token、cookie 值写进 NL 文本或 step 字面量；凭据只用数据集 `{{列}}` 或人工登录。
+   > - 未实现（不要承诺）：**MCP 抓取未实现**（403 `CAPABILITY_DISABLED`，`meta.capabilities.auth.capture.mcp=false`）、**extension 通道未接**（仅 `cdp`）、refresh 仅 `local-browser`、`sessionStorage` 承载 token 的站点请改用 `setup`。详见 `references/auth-profiles.md`。
 2. **创建/更新 NL 用例**：`POST /api/v1/cases`（`mode:"steps"`, `steps:[]`, `nl:{text}`）或对已有用例 `PUT /api/v1/cases/{caseId}/nl`。
    注意：`PATCH /cases/{id}` 不接受 `nl`；NL 只能走 `/nl` 专用端点。
 3. **数据集（可选）**：`POST /api/v1/cases/{caseId}/datasets`（`source:"manual|json|csv"`, `rows`）→ 读取返回的 `columns`。
@@ -68,6 +81,20 @@ NL 是**生成输入**，不是第三种 `mode`：`POST /cases` 仍创建 `steps
 12. **失败修复**：读取失败 item 的 `attempts[].errorHash`、`error`、`artifacts`（trace/screenshot）→ 用 healer 模板诊断 →
     `POST …/nl/generations {generator:"agent", force:true}` 重走 5–11；只有新 run 通过后才能说已修复。
 
+**默认判定（D5：先当用例，别乱沉淀）**：用户没给目录、也没明说用途 → **默认按用例**生成（上面 1–12 步）。
+只有「这段内容会被多条用例复用」且用户确认时，才沉淀为业务语义：给**一句**建议（例：「这段登录流程可以存为业务语义，
+以后多条用例只写一行引用；需要我建吗？」），不要自动创建语义、不要把用户没要求的用例拆成语义。本地目录同理：
+没指定目录 → 默认用例（`用例/`），不要猜「这条应该进语义目录」。
+
+**业务语义（可选，多步骤复用）**：用户要复用一段业务流程（登录 / 下单 / 审批）时，**不要复制**原子步骤：
+
+1. `POST /api/v1/semantics`（`steps:[]` + `nl:{text}` = 草稿态）→ `POST …/nl/generations` → claim →
+   `submit {steps, params?}` → `accept`（**参数契约在此从 `{{变量}}` 派生**，`required` 显式 true）；
+2. 用例里写一条 `{"action":"semantic","semanticId":"…","args":{…}}`；`args` 的值可含 `{{列}}`，语义内部**只认形参**；
+3. 破坏性改参数 → `409 NL_STALE`（消息含「影响 N 个用例」），先修调用点再 `force`；删除仍被引用 → `409 SEMANTIC_IN_USE`；
+4. 失败归因：报告里父步骤 `业务语义 <name>` 下的失败 = 语义问题 → 改语义 NL 重新生成/accept，再重跑
+   （`--heal` 可自动归因并重排生成任务）。完整口径见仓库 `docs/SEMANTICS.md`。
+
 ## 3. API 速查（完整样例见 references/api-cheatsheet.md）
 
 ```bash
@@ -88,7 +115,19 @@ GEN_ID=$(echo "$GEN" | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')
 curl -s -X POST $API/api/v1/nl/generations/$GEN_ID/claim -H 'content-type: application/json' -d '{"leaseSeconds":120}'
 ```
 
+```bash
+# 业务语义（复用）：草稿 → 任务 → claim/submit(params) → accept → 用例引用
+SEM=$(curl -s -X POST $API/api/v1/semantics -H 'content-type: application/json' \
+  -d '{"name":"打开登录页","steps":[],"params":[],"nl":{"text":"打开 {{path}}\n页面上应该看到标题「登录」"}}' \
+  | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).data.id")
+GEN=$(curl -s -X POST $API/api/v1/semantics/$SEM/nl/generations -H 'content-type: application/json' -d '{"generator":"agent"}')
+GEN_ID=$(echo "$GEN" | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).data.id")
+curl -s -X POST $API/api/v1/semantics/$SEM/nl/generations/$GEN_ID/accept -H 'content-type: application/json' -d '{"force":false}'
+curl -s -X POST $API/api/v1/semantics/$SEM/preview          # 只读：产物应含 box:true + params.semanticId
+```
+
 > 直接调用可用 `node scripts/api.mjs GET /api/v1/meta`；脚本会把成功信封解包为 `data`。
+> 语义端点/错误码见 `references/api-cheatsheet.md` §8；语义设计（D1–D9、快照、门禁）见仓库 `docs/SEMANTICS.md`。
 
 ## 4. 数据驱动（`{{列}}`）
 
@@ -117,12 +156,24 @@ node scripts/agent-loop.mjs --scenario=full  # 确定性模拟 agent 跑通 NL�
 node scripts/agent-loop.mjs --scenario=data  # 2 行数据集 + 逐行报告
 node scripts/agent-loop.mjs --scenario=all --base-url=http://127.0.0.1:4174/
 node scripts/agent-loop.mjs --scenario=full --review   # 停在 accept 前，人工确认
+node scripts/agent-loop.mjs --target=semantic       # 语义链路：NL→生成→accept→preview→引用用例→run
+node scripts/agent-loop.mjs --target=auto           # 按队列项 targetKind 分派（semantic 优先）
+node scripts/agent-loop.mjs --scenario=full --heal=requeue  # 失败后按归因重排（语义内失败→重生成语义）
+
+# 本地用例集目录（桌面/临时目录；默认 用例/ 语义/ 数据集/，可在 _meta.dirs 改；六态 diff + 幂等 apply）
+node scripts/workspace.mjs init  --root="%USERPROFILE%\Desktop\my-suite"
+node scripts/workspace.mjs scan  --root="..." [--offline]
+node scripts/workspace.mjs apply --root="..." --on-conflict=skip --generate=semantic-first
 ```
 
 - `--base-url`：被测页面；默认 `http://127.0.0.1:4174/`（可用 `tests/e2e/fixtures/server.mjs --port 4174` 启动）。
 - `--api-base`：框架地址；默认 `$PW_API_BASE` 或 `http://127.0.0.1:8787`。
 - `--review`：默认全自动；加此参数在 accept 前停，保留用例现场（不自动删除）。
 - `--skip-mcp`：跳过框架 MCP 探索（仍走 NL→run 全链路）；正常验收不要跳过。
+- `--target=case|semantic|auto`：显式选链路；`auto` 看队列首个 queued 任务的 `targetKind`（读不到队列时按 case）。
+- `--heal=off|plan|requeue`：失败后归因（`semantic` / `case`）；`plan` 只报告，`requeue` 额外建 `force:true` 生成任务。
+- `workspace.mjs`：`init` / `scan` / `apply`；根目录仅限桌面与 `%TEMP%`；`.pw-sync.json` 记录基线（无 BOM），
+  六态 `added/updated/unchanged/conflict/deleted/invalid`；`--on-conflict=skip|overwrite|new`、`--generate`、`--prune`。
 - `agent-loop.mjs` 是**确定性模拟**，不调用模型、不生成“聪明”步骤；它的 steps 只用于验证 skill/框架链路。
 
 ## 7. 失败与诊断（详见 references/troubleshooting.md）
@@ -135,6 +186,10 @@ node scripts/agent-loop.mjs --scenario=full --review   # 停在 accept 前，人
 | `409 NL_STALE` | NL 文本已改；重新生成，或明确接受旧结果才 `force:true` |
 | `422 NL_SUBMIT_INVALID` | steps schema/列/`stepOrigin` 行号不合法；按 details 修正后重新 submit |
 | `422 NL_NOT_GENERATED` | NL 还是 draft/generating/invalid；先完成 accept |
+| `404 SEMANTIC_NOT_FOUND` | `semanticId` 写错，或快照未固化该语义；重新 validate（刷新闭包） |
+| `422 SEMANTIC_PARAM_MISSING` | 调用点缺必填实参（且无默认值）：补 `args`，或给参数加 `defaultValue` |
+| `422 SEMANTIC_CYCLE` / `SEMANTIC_DEPTH_EXCEEDED` / `SEMANTIC_EXPANSION_LIMIT` | 语义组合结构超限（环 / 深度>3 / 展开>500）：拆环、拆层、拆粒度 |
+| `409 SEMANTIC_IN_USE` | 删除仍被用例引用的语义：先解引用（details 列出 caseId/stepId） |
 | `403 CAPABILITY_DISABLED`（MCP/CLI） | 工具/命令不在白名单或 unsafe 未开；本 skill 不使用 unsafe |
 | run `error`/`failed` | 看 `diagnostics.command/reportPath`、items 的 `errorHash`、artifacts（trace）；按 healer 修复 |
 | 中文 JSON 乱码 | 一律用 UTF-8 解析（Node `JSON.parse`），不要在 PowerShell 里手工拼接中文 |
@@ -154,5 +209,7 @@ node scripts/agent-loop.mjs --scenario=full --review   # 停在 accept 前，人
 - `references/data-driven.md`：数据集、逐行报告
 - `references/agent-handoff.md`：planner/generator/healer 与官方模板来源
 - `references/harness-matrix.md`：三 harness 放置与边界
+- `references/auth-profiles.md`：登录态档案、三策略、抓取通道与失败处置（先解析系统再运行）
 - `references/troubleshooting.md`：常见错误与离线诊断
+- `references/workspace-layout.md`：本地用例集目录（`_meta.json`、front-matter、六态、`.pw-sync.json`、安全边界）
 - `templates/`：官方 `--prompts` 同构模板（带来源注释）

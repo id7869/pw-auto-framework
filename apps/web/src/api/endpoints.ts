@@ -17,6 +17,7 @@ import type {
   Case,
   CaseInput,
   CaseListItem,
+  CaseNlAcceptResult,
   CaseStatus,
   CaseValidateResult,
   CellValue,
@@ -46,8 +47,21 @@ import type {
   RunStatus,
   Scaffold,
   ScaffoldCreateInput,
+  Semantic,
+  SemanticInput,
+  SemanticListItem,
+  SemanticNlAcceptResult,
+  SemanticPatchInput,
+  SemanticUsage,
   Suite,
   SuiteCreateInput,
+  SystemRecord,
+  SystemInput,
+  AuthProfileSummary,
+  AuthSettings,
+  AuthSettingsInput,
+  AuthStatus,
+  AuthProfileUploadInput,
   WorkspaceEntry,
 } from './types.ts';
 
@@ -74,6 +88,21 @@ export interface ListSuitesQuery {
   limit?: number;
   cursor?: string;
   q?: string;
+}
+
+export interface ListSemanticsQuery {
+  limit?: number;
+  cursor?: string;
+  order?: 'asc' | 'desc';
+  q?: string;
+}
+
+export interface ListNlGenerationsQuery {
+  limit?: number;
+  cursor?: string;
+  status?: string;
+  /** v5：按目标类型过滤（缺省 = 全部） */
+  targetKind?: 'case' | 'semantic';
 }
 
 export interface ListRunsQuery {
@@ -138,6 +167,51 @@ export class Api {
 
   meta(): Promise<ApiResult<Meta>> {
     return this.client.get<Meta>('/api/v1/meta');
+  }
+
+  // ── v4 被测系统与登录态 ──────────────────────────────────────────
+  listSystems(query: { limit?: number; cursor?: string; q?: string; enabled?: 'true' | 'false' } = {}): Promise<ApiResult<PageResult<SystemRecord>>> {
+    return this.client.get<PageResult<SystemRecord>>('/api/v1/systems', { query: { ...query } });
+  }
+
+  createSystem(input: SystemInput): Promise<ApiResult<SystemRecord>> {
+    return this.client.post<SystemRecord>('/api/v1/systems', input);
+  }
+
+  patchSystem(systemId: string, input: Partial<SystemInput>): Promise<ApiResult<SystemRecord>> {
+    return this.client.patch<SystemRecord>(`/api/v1/systems/${seg(systemId)}`, input);
+  }
+
+  deleteSystem(systemId: string): Promise<ApiResult<void>> {
+    return this.client.delete<void>(`/api/v1/systems/${seg(systemId)}`);
+  }
+
+  getSystemAuth(systemId: string): Promise<ApiResult<AuthSettings>> {
+    return this.client.get<AuthSettings>(`/api/v1/systems/${seg(systemId)}/auth`);
+  }
+
+  putSystemAuth(systemId: string, input: AuthSettingsInput): Promise<ApiResult<AuthSettings>> {
+    return this.client.put<AuthSettings>(`/api/v1/systems/${seg(systemId)}/auth`, input);
+  }
+
+  refreshSystemAuth(systemId: string): Promise<ApiResult<{ profile: AuthProfileSummary }>> {
+    return this.client.post<{ profile: AuthProfileSummary }>(`/api/v1/systems/${seg(systemId)}/auth/refresh`, {});
+  }
+
+  authStatus(systemId: string): Promise<ApiResult<AuthStatus>> {
+    return this.client.get<AuthStatus>('/api/v1/auth/status', { query: { systemId } });
+  }
+
+  listAuthProfiles(query: { limit?: number; cursor?: string } = {}): Promise<ApiResult<PageResult<AuthProfileSummary>>> {
+    return this.client.get<PageResult<AuthProfileSummary>>('/api/v1/auth/profiles', { query: { ...query } });
+  }
+
+  uploadAuthProfile(input: AuthProfileUploadInput): Promise<ApiResult<AuthProfileSummary>> {
+    return this.client.post<AuthProfileSummary>('/api/v1/auth/profiles', input);
+  }
+
+  deleteAuthProfile(profileId: string): Promise<ApiResult<void>> {
+    return this.client.delete<void>(`/api/v1/auth/profiles/${seg(profileId)}`);
   }
 
   // ── §2 用例 ────────────────────────────────────────────────────────
@@ -208,8 +282,8 @@ export class Api {
     caseId: string,
     generationId: string,
     input: { force?: boolean; code?: boolean } = {},
-  ): Promise<ApiResult<{ case: Case; generation: NlGeneration }>> {
-    return this.client.post<{ case: Case; generation: NlGeneration }>(
+  ): Promise<ApiResult<CaseNlAcceptResult>> {
+    return this.client.post<CaseNlAcceptResult>(
       `/api/v1/cases/${seg(caseId)}/nl/generations/${seg(generationId)}/accept`,
       { force: false, code: false, ...input },
     );
@@ -228,6 +302,107 @@ export class Api {
   /** 只读编译预览（§12.5；必须带 preview=1） */
   previewCaseSpec(caseId: string): Promise<ApiResult<NlSpecPreview>> {
     return this.client.get<NlSpecPreview>(`/api/v1/cases/${seg(caseId)}/spec`, { query: { preview: 1 } });
+  }
+
+  // ── v5：业务语义（多步骤组合复用；§5.7/§5.8）────────────────────────
+  listSemantics(query: ListSemanticsQuery = {}): Promise<ApiResult<PageResult<SemanticListItem>>> {
+    return this.client.get<PageResult<SemanticListItem>>('/api/v1/semantics', { query: { ...query } });
+  }
+
+  /** 草稿态合法：steps 为空时必须提供 nl（先写意图，再由 NL 生成 steps） */
+  createSemantic(input: SemanticInput): Promise<ApiResult<Semantic>> {
+    return this.client.post<Semantic>('/api/v1/semantics', input);
+  }
+
+  getSemantic(semanticId: string): Promise<ApiResult<Semantic>> {
+    return this.client.get<Semantic>(`/api/v1/semantics/${seg(semanticId)}`);
+  }
+
+  /** PATCH 必须带 If-Match: "<version>"（与用例一致，冲突 → 409 VERSION_CONFLICT） */
+  patchSemantic(semanticId: string, version: number, patch: SemanticPatchInput): Promise<ApiResult<Semantic>> {
+    return this.client.patch<Semantic>(`/api/v1/semantics/${seg(semanticId)}`, patch, {
+      headers: { 'If-Match': `"${String(version)}"` },
+    });
+  }
+
+  /** 仍被未软删用例引用 → 409 SEMANTIC_IN_USE（details 带引用用例） */
+  deleteSemantic(semanticId: string): Promise<ApiResult<void>> {
+    return this.client.delete<void>(`/api/v1/semantics/${seg(semanticId)}`);
+  }
+
+  semanticUsage(semanticId: string): Promise<ApiResult<SemanticUsage>> {
+    return this.client.get<SemanticUsage>(`/api/v1/semantics/${seg(semanticId)}/usage`);
+  }
+
+  /** 试编译：只读（不改库、不落盘），复用官方 compile 与语义闭包 */
+  previewSemantic(semanticId: string): Promise<ApiResult<NlSpecPreview>> {
+    return this.client.post<NlSpecPreview>(`/api/v1/semantics/${seg(semanticId)}/preview`, {});
+  }
+
+  getSemanticNl(semanticId: string): Promise<ApiResult<NlSource>> {
+    return this.client.get<NlSource>(`/api/v1/semantics/${seg(semanticId)}/nl`);
+  }
+
+  putSemanticNl(semanticId: string, text: string): Promise<ApiResult<NlSource>> {
+    return this.client.put<NlSource>(`/api/v1/semantics/${seg(semanticId)}/nl`, { text });
+  }
+
+  deleteSemanticNl(semanticId: string): Promise<ApiResult<void>> {
+    return this.client.delete<void>(`/api/v1/semantics/${seg(semanticId)}/nl`);
+  }
+
+  createSemanticNlGeneration(
+    semanticId: string,
+    input: { generator?: 'agent' | 'rule'; hints?: Record<string, string>; force?: boolean } = {},
+  ): Promise<ApiResult<NlGeneration>> {
+    return this.client.post<NlGeneration>(`/api/v1/semantics/${seg(semanticId)}/nl/generations`, {
+      generator: 'agent',
+      ...input,
+    });
+  }
+
+  listSemanticNlGenerations(
+    semanticId: string,
+    query: ListNlGenerationsQuery = {},
+  ): Promise<ApiResult<PageResult<NlGeneration>>> {
+    return this.client.get<PageResult<NlGeneration>>(
+      `/api/v1/semantics/${seg(semanticId)}/nl/generations`,
+      { query: { ...query } },
+    );
+  }
+
+  getSemanticNlGeneration(semanticId: string, generationId: string): Promise<ApiResult<NlGeneration>> {
+    return this.client.get<NlGeneration>(
+      `/api/v1/semantics/${seg(semanticId)}/nl/generations/${seg(generationId)}`,
+    );
+  }
+
+  acceptSemanticNlGeneration(
+    semanticId: string,
+    generationId: string,
+    input: { force?: boolean } = {},
+  ): Promise<ApiResult<SemanticNlAcceptResult>> {
+    return this.client.post<SemanticNlAcceptResult>(
+      `/api/v1/semantics/${seg(semanticId)}/nl/generations/${seg(generationId)}/accept`,
+      { force: false, ...input },
+    );
+  }
+
+  rejectSemanticNlGeneration(
+    semanticId: string,
+    generationId: string,
+    reason: string,
+  ): Promise<ApiResult<NlGeneration>> {
+    return this.client.post<NlGeneration>(
+      `/api/v1/semantics/${seg(semanticId)}/nl/generations/${seg(generationId)}/reject`,
+      { reason },
+    );
+  }
+
+  cancelSemanticNlGeneration(semanticId: string, generationId: string): Promise<ApiResult<NlGeneration>> {
+    return this.client.post<NlGeneration>(
+      `/api/v1/semantics/${seg(semanticId)}/nl/generations/${seg(generationId)}/cancel`,
+    );
   }
 
   // ── §3 数据集 ──────────────────────────────────────────────────────

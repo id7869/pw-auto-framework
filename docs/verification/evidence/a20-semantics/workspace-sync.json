@@ -1,0 +1,179 @@
+{
+  "root": "<系统临时目录，已删除>",
+  "init": {
+    "command": "init",
+    "root": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-a20-ws-q6fKep",
+    "metaPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-a20-ws-q6fKep\\_meta.json",
+    "apiBase": "http://127.0.0.1:8787",
+    "format": "pw-auto-workspace/1",
+    "dirs": {
+      "cases": "用例",
+      "semantics": "语义",
+      "datasets": "数据集"
+    },
+    "created": [
+      "用例",
+      "语义",
+      "数据集"
+    ]
+  },
+  "scan": {
+    "states": {
+      "added": 3,
+      "updated": 0,
+      "unchanged": 0,
+      "conflict": 0,
+      "deleted": 0,
+      "invalid": 0
+    },
+    "plan": [
+      {
+        "kind": "case",
+        "path": "用例/login.spec.md",
+        "name": "登录后看到成功文案（A20 目录同步）",
+        "localHash": "089906eb997d91b7",
+        "state": "added"
+      },
+      {
+        "kind": "semantic",
+        "path": "语义/open-login.semantic.md",
+        "name": "打开登录页（A20 目录同步）",
+        "localHash": "ab30b98cd5446f64",
+        "state": "added"
+      },
+      {
+        "kind": "dataset",
+        "path": "数据集/login.csv",
+        "name": "login",
+        "localHash": "fb894dcd1c55b244",
+        "state": "added",
+        "ownerPath": "用例/login.spec.md"
+      }
+    ],
+    "meta": {
+      "name": "pw-a20-ws-q6fKep",
+      "format": "pw-auto-workspace/1",
+      "systemId": null,
+      "dirs": {
+        "cases": "用例",
+        "semantics": "语义",
+        "datasets": "数据集"
+      }
+    }
+  },
+  "apply": {
+    "actions": [
+      {
+        "state": "added",
+        "kind": "semantic",
+        "path": "语义/open-login.semantic.md",
+        "id": "semantic_f6680115b90b58b6a57a296c8faba40c"
+      },
+      {
+        "state": "added",
+        "kind": "case",
+        "path": "用例/login.spec.md",
+        "id": "case_c0043fa3ac6ba440b3c1a59fef82bea2"
+      },
+      {
+        "state": "added",
+        "kind": "dataset",
+        "path": "数据集/login.csv",
+        "id": "ds_a2df1128a4b7c164a32201111519d0b3"
+      }
+    ],
+    "states": {
+      "added": 3,
+      "updated": 0,
+      "unchanged": 0,
+      "conflict": 0,
+      "deleted": 0,
+      "invalid": 0
+    },
+    "manifestPath": "<temp>/.pw-sync.json"
+  },
+  "secondApply": {
+    "actions": [],
+    "states": {
+      "added": 0,
+      "updated": 0,
+      "unchanged": 3,
+      "conflict": 0,
+      "deleted": 0,
+      "invalid": 0
+    }
+  },
+  "manifest": {
+    "语义/open-login.semantic.md": {
+      "kind": "semantic",
+      "id": "semantic_f6680115b90b58b6a57a296c8faba40c",
+      "name": "打开登录页（A20 目录同步）",
+      "localHash": "ab30b98cd5446f64",
+      "syncedAt": "2026-11-27T06:42:50.496Z",
+      "remoteVersion": 1
+    },
+    "用例/login.spec.md": {
+      "kind": "case",
+      "id": "case_c0043fa3ac6ba440b3c1a59fef82bea2",
+      "name": "登录后看到成功文案（A20 目录同步）",
+      "localHash": "089906eb997d91b7",
+      "syncedAt": "2026-11-27T06:42:50.507Z",
+      "remoteVersion": 1
+    },
+    "数据集/login.csv": {
+      "kind": "dataset",
+      "id": "ds_a2df1128a4b7c164a32201111519d0b3",
+      "name": "login",
+      "localHash": "fb894dcd1c55b244",
+      "syncedAt": "2026-11-27T06:42:50.513Z",
+      "caseId": "case_c0043fa3ac6ba440b3c1a59fef82bea2",
+      "rowsCount": 1
+    }
+  },
+  "aliasDirs": {
+    "states": {
+      "added": 2,
+      "updated": 0,
+      "unchanged": 0,
+      "conflict": 0,
+      "deleted": 0,
+      "invalid": 0
+    },
+    "plan": [
+      {
+        "kind": "case",
+        "path": "cases/alias.spec.md",
+        "name": "别名用例",
+        "localHash": "ec252cb3b1c80f56",
+        "state": "added"
+      },
+      {
+        "kind": "semantic",
+        "path": "semantics/alias.semantic.md",
+        "name": "别名语义",
+        "localHash": "591207ca7b4e78dc",
+        "state": "added"
+      }
+    ]
+  },
+  "legacyFormat": {
+    "states": {
+      "added": 2,
+      "updated": 0,
+      "unchanged": 0,
+      "conflict": 0,
+      "deleted": 0,
+      "invalid": 0
+    },
+    "meta": {
+      "name": "legacy-suite",
+      "format": "schemaVersion:1（旧格式）",
+      "systemId": null,
+      "dirs": {
+        "cases": "用例",
+        "semantics": "语义",
+        "datasets": "数据集"
+      }
+    }
+  }
+}

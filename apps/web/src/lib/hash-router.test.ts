@@ -6,6 +6,7 @@ import {
   hrefForComparison,
   hrefForDatasets,
   hrefForRun,
+  hrefForSemantics,
   hrefForSuites,
   navItemFor,
   parseRoute,
@@ -23,6 +24,7 @@ describe('lib/hash-router：解析固定路由表（架构 §6）', () => {
     expect(parseRoute('#/cases').name).toBe('cases');
     expect(parseRoute('#/cases/new')).toEqual({ name: 'case-new', query: {} });
     expect(parseRoute('#/cases/case_1/edit')).toEqual({ name: 'case-edit', caseId: 'case_1', query: {} });
+    expect(parseRoute('#/semantics')).toEqual({ name: 'semantics', query: {} });
     expect(parseRoute('#/datasets')).toEqual({ name: 'datasets', query: {} });
     expect(parseRoute('#/suites')).toEqual({ name: 'suites', query: {} });
     expect(parseRoute('#/runs').name).toBe('runs');
@@ -54,7 +56,14 @@ describe('lib/hash-router：解析固定路由表（架构 §6）', () => {
     expect(navItemFor(parseRoute('#/cases/case_1/edit'))?.path).toBe('/cases');
     expect(navItemFor(parseRoute('#/runs/run_1'))?.path).toBe('/runs');
     expect(navItemFor(parseRoute('#/regression'))?.path).toBe('/regression');
-    expect(NAV_ITEMS).toHaveLength(7);
+    // v4：新增「被测系统」；v5：新增「业务语义」导航项（共 9 项）
+    expect(NAV_ITEMS).toHaveLength(9);
+    expect(navItemFor(parseRoute('#/systems'))?.path).toBe('/systems');
+    expect(routeTitle(parseRoute('#/systems'))).toBe('被测系统');
+    expect(navItemFor(parseRoute('#/semantics'))?.path).toBe('/semantics');
+    expect(navItemFor(parseRoute('#/semantics'))?.label).toBe('业务语义');
+    expect(routeTitle(parseRoute('#/semantics'))).toBe('业务语义');
+    expect(parseRoute('#/semantics?semanticId=sem_1')).toMatchObject({ name: 'semantics', semanticId: 'sem_1' });
   });
 
   it('buildHref 编码并跳过空值', () => {
@@ -66,6 +75,8 @@ describe('lib/hash-router：解析固定路由表（架构 §6）', () => {
     expect(hrefForRun('run_1')).toBe('#/runs/run_1');
     expect(hrefForDatasets('case_1', 'ds_1')).toBe('#/datasets?caseId=case_1&datasetId=ds_1');
     expect(hrefForSuites('suite_1')).toBe('#/suites?suiteId=suite_1');
+    expect(hrefForSemantics()).toBe('#/semantics');
+    expect(hrefForSemantics('sem_1')).toBe('#/semantics?semanticId=sem_1');
     expect(hrefForComparison('cmp_1')).toBe('#/regression?comparisonId=cmp_1');
   });
 });

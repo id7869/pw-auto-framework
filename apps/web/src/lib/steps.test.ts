@@ -1,24 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { STEP_ACTIONS } from '../api/types.ts';
 import {
+  SEMANTIC_ARG_KEY_PATTERN,
   STEP_ACTION_META,
   changeStepAction,
   createStep,
   defaultTarget,
   emptyTargetFor,
+  missingRequiredSemanticArgs,
   moveStep,
   normalizeStep,
   normalizeSteps,
   removeStep,
   summarizeStep,
   summarizeTarget,
+  syncSemanticArgs,
+  undeclaredSemanticArgs,
   validateStep,
   validateSteps,
 } from './steps.ts';
 
 describe('lib/steps：动作元数据与默认值', () => {
-  it('17 个官方动作全部有元数据', () => {
-    expect(STEP_ACTIONS).toHaveLength(17);
+  it('18 个动作全部有元数据（v5 追加 semantic）', () => {
+    expect(STEP_ACTIONS).toHaveLength(18);
     for (const action of STEP_ACTIONS) {
       const meta = STEP_ACTION_META[action];
       expect(meta.action).toBe(action);
@@ -168,5 +172,79 @@ describe('lib/steps：摘要与合同归一化', () => {
     expect(emptyTargetFor('css')).toEqual({ by: 'css', selector: '' });
     expect(emptyTargetFor('text')).toEqual({ by: 'text', text: '' });
     expect(normalizeSteps([{ id: 's', action: 'goto', url: 'http://x' }])[0]?.url).toBe('http://x');
+  });
+});
+
+describe('lib/steps：业务语义（v5 复用）', () => {
+  const params = [
+    { name: 'username', required: true },
+    { name: 'welcome', required: false, defaultValue: '你好' },
+  ];
+
+  it('语义动作有「复用」分组元数据与默认值', () => {
+    const meta = STEP_ACTION_META.semantic;
+    expect(meta.group).toBe('复用');
+    expect(meta.semantic).toBe(true);
+    expect(meta.label).toBe('业务语义');
+    expect(createStep('semantic', [])).toMatchObject({ id: 'st_1', action: 'semantic', semanticId: '', args: {} });
+  });
+
+  it('切换动作：进入语义保留引用与实参，切走时丢弃', () => {
+    const entered = changeStepAction({ id: 'st_1', action: 'click', target: defaultTarget() }, 'semantic');
+    expect(entered.semanticId).toBe('');
+    expect(entered.args).toEqual({});
+    expect(entered.target).toBeUndefined();
+
+    const withArgs = { ...entered, semanticId: 'sem_1', args: { username: '{{名字}}' } };
+    const back = changeStepAction(withArgs, 'click');
+    expect(back.semanticId).toBeUndefined();
+    expect(back.args).toBeUndefined();
+    expect(changeStepAction(withArgs, 'semantic').args).toEqual({ username: '{{名字}}' });
+  });
+
+  it('semanticId 必填；args 键必须是安全标识符', () => {
+    expect(validateStep({ id: 's', action: 'semantic' }, 0)[0]).toMatchObject({
+      path: 'steps[0].semanticId',
+      message: '第 1 步：请选择被引用的业务语义',
+    });
+    expect(validateStep({ id: 's', action: 'semantic', semanticId: 'sem_1' }, 0)).toEqual([]);
+    const bad = validateStep({ id: 's', action: 'semantic', semanticId: 'sem_1', args: { '1bad': 'x' } }, 2);
+    expect(bad).toHaveLength(1);
+    expect(bad[0]?.path).toBe('steps[2].args.1bad');
+    expect(SEMANTIC_ARG_KEY_PATTERN.test('user_name2')).toBe(true);
+    expect(SEMANTIC_ARG_KEY_PATTERN.test('2user')).toBe(false);
+    expect(SEMANTIC_ARG_KEY_PATTERN.test('user-name')).toBe(false);
+  });
+
+  it('摘要展示语义名与实参（缺名时回落到 id）', () => {
+    const step = { id: 's', action: 'semantic' as const, semanticId: 'sem_1', args: { username: '{{名字}}' } };
+    expect(summarizeStep(step, '登录并进入首页')).toContain('登录并进入首页');
+    expect(summarizeStep(step, '登录并进入首页')).toContain('username={{名字}}');
+    expect(summarizeStep(step)).toContain('sem_1');
+    expect(summarizeStep({ id: 's', action: 'semantic' })).toContain('未选择语义');
+  });
+
+  it('按声明参数对齐实参：保留已填、补默认、丢弃未声明', () => {
+    const step = { id: 's', action: 'semantic' as const, semanticId: 'sem_1', args: { username: 'u', extra: 'x' } };
+    expect(syncSemanticArgs(step, params).args).toEqual({ username: 'u', welcome: '你好' });
+    expect(missingRequiredSemanticArgs({ ...step, args: { welcome: 'y' } }, params)).toEqual(['username']);
+    expect(missingRequiredSemanticArgs({ ...step, args: { username: ' ' } }, params)).toEqual(['username']);
+    expect(undeclaredSemanticArgs(step, params)).toEqual(['extra']);
+    expect(syncSemanticArgs(step, []).args).toEqual({});
+  });
+
+  it('归一化保留 semanticId/args，空值不写入合同字段', () => {
+    const normalized = normalizeStep({
+      id: 's',
+      action: 'semantic',
+      semanticId: ' sem_1 ',
+      args: { username: 'u', ' ': 'drop' },
+      target: defaultTarget(),
+      value: 'ignored',
+    });
+    expect(normalized).toEqual({ id: 's', action: 'semantic', semanticId: 'sem_1', args: { username: 'u' } });
+
+    const empty = normalizeStep({ id: 's', action: 'semantic', semanticId: '  ', args: {} });
+    expect(empty).toEqual({ id: 's', action: 'semantic' });
   });
 });

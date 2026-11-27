@@ -1,0 +1,52 @@
+[
+  {
+    "itemKey": "case_f29836d7b4e2f2e27a2b2bea243c13d4",
+    "caseId": "case_f29836d7b4e2f2e27a2b2bea243c13d4",
+    "rowIndex": null,
+    "title": "A2-契约-1795761744303",
+    "projectName": "pw-auto",
+    "outcome": "expected",
+    "durationMs": 826,
+    "attempts": [
+      {
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 826,
+        "startTime": "2026-11-27T06:42:26.225Z",
+        "error": null,
+        "errorHash": "",
+        "steps": [
+          {
+            "title": "步骤 1/5：打开页面",
+            "durationMs": 100,
+            "error": null
+          },
+          {
+            "title": "步骤 2/5：断言可见",
+            "durationMs": 61,
+            "error": null
+          },
+          {
+            "title": "步骤 3/5：断言文本",
+            "durationMs": 14,
+            "error": null
+          },
+          {
+            "title": "步骤 4/5：按键",
+            "durationMs": 18,
+            "error": null
+          },
+          {
+            "title": "步骤 5/5：设置视口",
+            "durationMs": 13,
+            "error": null
+          }
+        ],
+        "attachments": [],
+        "stdout": "",
+        "stderr": "",
+        "truncated": false
+      }
+    ]
+  }
+]

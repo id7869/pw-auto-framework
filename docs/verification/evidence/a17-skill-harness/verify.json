@@ -1,0 +1,214 @@
+{
+  "ok": true,
+  "skillDir": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test",
+  "apiBase": "http://127.0.0.1:8787",
+  "checkedAt": "2026-11-27T06:40:59.612Z",
+  "checks": [
+    {
+      "name": "skill-file:SKILL.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\SKILL.md"
+    },
+    {
+      "name": "skill-file:references/harness-matrix.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\harness-matrix.md"
+    },
+    {
+      "name": "skill-file:references/nl-to-case.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\nl-to-case.md"
+    },
+    {
+      "name": "skill-file:references/api-cheatsheet.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\api-cheatsheet.md"
+    },
+    {
+      "name": "skill-file:references/data-driven.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\data-driven.md"
+    },
+    {
+      "name": "skill-file:references/agent-handoff.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\agent-handoff.md"
+    },
+    {
+      "name": "skill-file:references/troubleshooting.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\troubleshooting.md"
+    },
+    {
+      "name": "skill-file:references/workspace-layout.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\workspace-layout.md"
+    },
+    {
+      "name": "skill-file:scripts/api.mjs",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\scripts\\api.mjs"
+    },
+    {
+      "name": "skill-file:scripts/verify.mjs",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\scripts\\verify.mjs"
+    },
+    {
+      "name": "skill-file:scripts/agent-loop.mjs",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\scripts\\agent-loop.mjs"
+    },
+    {
+      "name": "skill-file:scripts/workspace.mjs",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\scripts\\workspace.mjs"
+    },
+    {
+      "name": "skill-file:templates/plan.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\templates\\plan.md"
+    },
+    {
+      "name": "skill-file:templates/generate.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\templates\\generate.md"
+    },
+    {
+      "name": "skill-file:templates/heal.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\templates\\heal.md"
+    },
+    {
+      "name": "skill-file:templates/coverage.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\templates\\coverage.md"
+    },
+    {
+      "name": "skill-file:templates/seed.spec.ts",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\templates\\seed.spec.ts"
+    },
+    {
+      "name": "no-installer:install.mjs",
+      "ok": true,
+      "detail": "应为静态资产（无安装器/清单）"
+    },
+    {
+      "name": "no-installer:scripts/install.mjs",
+      "ok": true,
+      "detail": "应为静态资产（无安装器/清单）"
+    },
+    {
+      "name": "no-installer:manifest.json",
+      "ok": true,
+      "detail": "应为静态资产（无安装器/清单）"
+    },
+    {
+      "name": "no-installer:.pw-auto-skill.json",
+      "ok": true,
+      "detail": "应为静态资产（无安装器/清单）"
+    },
+    {
+      "name": "no-installer:install",
+      "ok": true,
+      "detail": "应为静态资产（无安装器/清单）"
+    },
+    {
+      "name": "SKILL.md:<=400-lines",
+      "ok": true,
+      "detail": "实际 215 行"
+    },
+    {
+      "name": "SKILL.md:frontmatter",
+      "ok": true,
+      "detail": "需要 --- frontmatter 且 name: pw-auto-test"
+    },
+    {
+      "name": "SKILL.md:description",
+      "ok": true,
+      "detail": "需要 description"
+    },
+    {
+      "name": "SKILL.md:playwrightVersion-pin",
+      "ok": true,
+      "detail": "需要声明 playwrightVersion: 1.65.0"
+    },
+    {
+      "name": "scripts:exactly-4",
+      "ok": true,
+      "detail": "实际：agent-loop.mjs,api.mjs,verify.mjs,workspace.mjs"
+    },
+    {
+      "name": "scripts:workspace-scan-apply",
+      "ok": true,
+      "detail": "需要 scan/apply 子命令"
+    },
+    {
+      "name": "scripts:workspace-six-states",
+      "ok": true,
+      "detail": "需要六态 diff"
+    },
+    {
+      "name": "framework:health",
+      "ok": true,
+      "detail": "{\"status\":\"ok\",\"uptimeMs\":93860,\"db\":\"ok\",\"version\":\"0.1.0\"}"
+    },
+    {
+      "name": "framework:meta",
+      "ok": true,
+      "detail": "pw-auto-framework"
+    },
+    {
+      "name": "framework:playwrightSource=cli",
+      "ok": true,
+      "detail": "cli（真实探测）"
+    },
+    {
+      "name": "framework:playwright-version-nonempty",
+      "ok": true,
+      "detail": "1.65.0"
+    },
+    {
+      "name": "framework:harnesses-3",
+      "ok": true,
+      "detail": "entries=claude,codex,deepseek"
+    },
+    {
+      "name": "framework:harnesses-entries",
+      "ok": true,
+      "detail": "claude,codex,deepseek"
+    },
+    {
+      "name": "framework:deepseek-officialLoop-null",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "framework:requiresMcp-false",
+      "ok": true,
+      "detail": "[[\"claude\",false],[\"codex\",false],[\"deepseek\",false]]"
+    },
+    {
+      "name": "framework:no-install-state",
+      "ok": true,
+      "detail": "harnesses 不得含 installed/installTargets"
+    },
+    {
+      "name": "framework:no-skills-api",
+      "ok": true,
+      "detail": "HTTP 404"
+    },
+    {
+      "name": "framework:no-agents-loops-GET",
+      "ok": true,
+      "detail": "HTTP 404"
+    },
+    {
+      "name": "framework:no-agents-loops-POST",
+      "ok": true,
+      "detail": "HTTP 404"
+    }
+  ],
+  "failed": []
+}

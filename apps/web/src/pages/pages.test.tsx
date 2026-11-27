@@ -14,6 +14,8 @@ import { RunDetailPage } from './RunDetailPage.tsx';
 import { RegressionPage } from './RegressionPage.tsx';
 import { AgentsPage } from './AgentsPage.tsx';
 import { HealthPage } from './HealthPage.tsx';
+import { SystemsPage } from './SystemsPage.tsx';
+import { NAV_ITEMS, navItemFor, parseRoute, routeTitle } from '../lib/hash-router.ts';
 
 const api = new Api(
   new ApiClient({
@@ -30,6 +32,28 @@ const api = new Api(
 function renderPage(node: ReactElement): string {
   return renderToStaticMarkup(<ApiProvider api={api}>{node}</ApiProvider>);
 }
+
+describe('pages：v4 被测系统路由与登录态面板', () => {
+  it('路由表包含 /systems，标题与导航项就绪', () => {
+    const route = parseRoute('#/systems');
+    expect(route.name).toBe('systems');
+    expect(routeTitle(route)).toBe('被测系统');
+    expect(NAV_ITEMS.some((item) => item.path === '/systems')).toBe(true);
+    expect(navItemFor(route)?.label).toBe('被测系统');
+    expect(parseRoute('#/systems?systemId=sys_1')).toMatchObject({ name: 'systems', systemId: 'sys_1' });
+  });
+
+  it('系统页：标题、加载态与登录态面板骨架', () => {
+    const output = renderPage(<SystemsPage />);
+    expect(output).toContain('被测系统');
+    expect(output).toContain('系统列表');
+    expect(output).toContain('正在加载系统…');
+    expect(output).toContain('新建系统');
+    expect(output).toContain('登录态面板');
+    expect(output).toContain('被测系统页'.slice(0, 0) + '登录态档案');
+  });
+});
+
 
 describe('pages：九个页面 SSR 初始渲染（加载/空态）', () => {
   it('用例列表：标题、新建入口、筛选与加载态', () => {

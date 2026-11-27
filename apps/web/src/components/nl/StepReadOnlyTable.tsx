@@ -7,6 +7,13 @@ import { STEP_ACTION_META, summarizeTarget } from '../../lib/steps.ts';
 import { caseStepSources } from '../../lib/nl.ts';
 import { EmptyState, TableWrap } from '../ui.tsx';
 
+/** 语义步骤实参摘要：key=value；无实参显示 — */
+function formatSemanticArgs(args: Record<string, string> | undefined): string {
+  const entries = Object.entries(args ?? {});
+  if (entries.length === 0) return '—';
+  return entries.map(([key, value]) => `${key}=${value}`).join('；');
+}
+
 export function StepReadOnlyTable({ caseItem }: { caseItem: Case }) {
   const rows = caseStepSources(caseItem);
   if (rows.length === 0) {
@@ -42,10 +49,20 @@ export function StepReadOnlyTable({ caseItem }: { caseItem: Case }) {
               <td>
                 {STEP_ACTION_META[step.action]?.label ?? step.action}
                 <div className="muted mono cell-sub">{step.action}</div>
+                {step.action === 'semantic' && step.label ? <div className="muted cell-sub">{step.label}</div> : null}
               </td>
-              <td>{summarizeTarget(step.target)}</td>
+              <td>
+                {step.action === 'semantic'
+                  ? `业务语义 ${step.semanticId ?? ''}`.trim()
+                  : summarizeTarget(step.target)}
+              </td>
               <td className="mono break-all">
-                {step.value ?? step.url ?? step.key ?? (step.width !== undefined ? `${String(step.width)}×${String(step.height)}` : '—')}
+                {step.action === 'semantic'
+                  ? formatSemanticArgs(step.args)
+                  : (step.value ??
+                    step.url ??
+                    step.key ??
+                    (step.width !== undefined ? `${String(step.width)}×${String(step.height)}` : '—'))}
               </td>
               <td>{step.timeoutMs === undefined ? '默认' : `${String(step.timeoutMs)} 毫秒`}</td>
             </tr>

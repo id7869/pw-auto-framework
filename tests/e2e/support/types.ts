@@ -32,6 +32,10 @@ export interface CaseStep {
   height?: number;
   timeoutMs?: number;
   exact?: boolean;
+  /** v5：action='semantic' 时被引用的业务语义 id */
+  semanticId?: string;
+  /** v5：业务语义实参（值可含 {{列}}） */
+  args?: Record<string, string>;
 }
 
 export interface Case {
@@ -126,6 +130,14 @@ export interface Run {
   idempotencyKey: string | null;
 }
 
+/** test.step 轨迹（官方 JSON 报告 steps[] 的递归形状；语义父步骤带子步骤） */
+export interface StepTrace {
+  title: string;
+  durationMs: number;
+  error: string | null;
+  steps?: StepTrace[];
+}
+
 export interface RunItemAttempt {
   attempt: number;
   status: 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted';
@@ -133,7 +145,7 @@ export interface RunItemAttempt {
   startTime: string;
   error: { message: string; stack?: string; snippet?: string; location?: { file: string; line: number; column: number } } | null;
   errorHash: string;
-  steps: { title: string; durationMs: number; error: string | null }[];
+  steps: StepTrace[];
   attachments: { name: string; contentType: string; artifactId: string | null }[];
   stdout: string;
   stderr: string;
@@ -249,6 +261,13 @@ export interface MetaResponse {
     agents: { entries: AgentEntry[] };
     sse: boolean;
     unsafeTools: boolean;
+    /** v5 增量：业务语义能力（装配后恒返回） */
+    semantics?: {
+      enabled: boolean;
+      count?: number;
+      maxDepth: number;
+      maxExpandedSteps: number;
+    };
   };
 }
 
@@ -353,7 +372,12 @@ export interface StepOrigin {
 
 export interface NlGeneration {
   id: string;
-  caseId: string;
+  /** v5：目标类型（缺省 = case，兼容旧记录） */
+  targetKind?: 'case' | 'semantic';
+  /** v5：目标 id（case 或 semantic） */
+  targetId?: string;
+  /** 兼容别名（targetKind=case 时继续返回） */
+  caseId?: string;
   generator: 'agent' | 'rule';
   status: NlGenerationStatus;
   sourceHash: string;
@@ -405,4 +429,49 @@ export interface AgentEntryInfo {
   entry: AgentEntry;
   loop: 'claude' | 'codex' | null;
   description: string;
+}
+
+// ---------------------------------------------------------------------------
+// v5 业务语义（多步骤组合复用）——字段严格来自 packages/contracts/src/semantic.ts
+// ---------------------------------------------------------------------------
+
+export interface SemanticParam {
+  name: string;
+  description: string;
+  required: boolean;
+  defaultValue?: string;
+}
+
+export interface Semantic {
+  id: string;
+  name: string;
+  description: string;
+  steps: CaseStep[];
+  params: SemanticParam[];
+  nl?: NlSource | null;
+  stepOrigin?: StepOrigin | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+/** 列表项：省略 steps，只给计数 */
+export interface SemanticListItem extends Omit<Semantic, 'steps'> {
+  stepsCount: number;
+  paramsCount: number;
+  hasNl: boolean;
+}
+
+/** GET /semantics/{id}/usage 的一条引用 */
+export interface SemanticCaseReference {
+  caseId: string;
+  caseName: string;
+  stepIds: string[];
+}
+
+export interface SemanticUsage {
+  active: SemanticCaseReference[];
+  deleted: SemanticCaseReference[];
+  activeStepReferences: number;
 }

@@ -1,0 +1,192 @@
+{
+  "full": {
+    "scenario": "full",
+    "baseUrl": "http://127.0.0.1:4174/",
+    "steps": 3,
+    "dataset": null,
+    "generationId": "nlg_7ca2c7f1828c4271f98a0d3c82c06845",
+    "runId": "run_8e283e19aed1472b9da8521f944d805f",
+    "status": "passed",
+    "stats": {
+      "expected": 1,
+      "unexpected": 0,
+      "flaky": 0,
+      "skipped": 0,
+      "durationMs": 2519
+    },
+    "items": [
+      {
+        "itemKey": "case_5f1f14c3108d90b044d2c540d9458d79",
+        "rowIndex": null,
+        "outcome": "expected",
+        "title": "pw-auto-skill-full",
+        "durationMs": 1255,
+        "errorHash": "",
+        "error": ""
+      }
+    ],
+    "artifacts": [
+      {
+        "kind": "spec",
+        "fileName": "case_5f1f14c3108d90b044d2c540d9458d79.spec.ts",
+        "sizeBytes": 798,
+        "itemKey": null
+      },
+      {
+        "kind": "json-report",
+        "fileName": "report.json",
+        "sizeBytes": 5511,
+        "itemKey": null
+      },
+      {
+        "kind": "other",
+        "fileName": ".last-run.json",
+        "sizeBytes": 45,
+        "itemKey": null
+      },
+      {
+        "kind": "stdout",
+        "fileName": "stdout.log",
+        "sizeBytes": 174,
+        "itemKey": null
+      },
+      {
+        "kind": "stderr",
+        "fileName": "stderr.log",
+        "sizeBytes": 327,
+        "itemKey": null
+      }
+    ],
+    "warnings": [],
+    "caseId": "case_5f1f14c3108d90b044d2c540d9458d79",
+    "mcp": {
+      "sessionId": "mcps_fea13f25a8fbc0cad6eb4a2fa807a314",
+      "toolCount": 51,
+      "snapshotBytes": 553
+    },
+    "acceptedSteps": 3,
+    "acceptedStepOrigin": {
+      "s1": {
+        "nlLine": 2
+      },
+      "s2": {
+        "nlLine": 3
+      },
+      "s3": {
+        "nlLine": 4
+      }
+    },
+    "validate": {
+      "stepsCount": 3,
+      "rowsCount": 0,
+      "warnings": []
+    }
+  },
+  "data": {
+    "scenario": "data",
+    "baseUrl": "http://127.0.0.1:4174/",
+    "steps": 2,
+    "dataset": {
+      "id": "ds_37209a82115aca25ad92f69a2049d10a",
+      "columns": [
+        "名字"
+      ],
+      "rowsCount": 2
+    },
+    "generationId": "nlg_575678e26134031636f06982e6231839",
+    "runId": "run_c38229ddfcac2e80ebf38009d2736290",
+    "status": "passed",
+    "stats": {
+      "expected": 2,
+      "unexpected": 0,
+      "flaky": 0,
+      "skipped": 0,
+      "durationMs": 2938
+    },
+    "items": [
+      {
+        "itemKey": "case_1e7517cdf406a13cf1fe4369f2e4ad06#row:0",
+        "rowIndex": 0,
+        "outcome": "expected",
+        "title": "pw-auto-skill-data [row:0]",
+        "durationMs": 1158,
+        "errorHash": "",
+        "error": ""
+      },
+      {
+        "itemKey": "case_1e7517cdf406a13cf1fe4369f2e4ad06#row:1",
+        "rowIndex": 1,
+        "outcome": "expected",
+        "title": "pw-auto-skill-data [row:1]",
+        "durationMs": 240,
+        "errorHash": "",
+        "error": ""
+      }
+    ],
+    "artifacts": [
+      {
+        "kind": "spec",
+        "fileName": "case_1e7517cdf406a13cf1fe4369f2e4ad06.spec.ts",
+        "sizeBytes": 784,
+        "itemKey": null
+      },
+      {
+        "kind": "json-report",
+        "fileName": "report.json",
+        "sizeBytes": 6924,
+        "itemKey": null
+      },
+      {
+        "kind": "other",
+        "fileName": ".last-run.json",
+        "sizeBytes": 45,
+        "itemKey": null
+      },
+      {
+        "kind": "stdout",
+        "fileName": "stdout.log",
+        "sizeBytes": 314,
+        "itemKey": null
+      },
+      {
+        "kind": "stderr",
+        "fileName": "stderr.log",
+        "sizeBytes": 327,
+        "itemKey": null
+      }
+    ],
+    "warnings": [],
+    "caseId": "case_1e7517cdf406a13cf1fe4369f2e4ad06",
+    "mcp": {
+      "sessionId": "mcps_38f807cd2f055289f145d9a994e05f4a",
+      "toolCount": 51,
+      "snapshotBytes": 553
+    },
+    "acceptedSteps": 2,
+    "acceptedStepOrigin": {
+      "s1": {
+        "nlLine": 2
+      },
+      "s2": {
+        "nlLine": 3
+      }
+    },
+    "validate": {
+      "stepsCount": 2,
+      "rowsCount": 2,
+      "warnings": []
+    }
+  },
+  "heal": {
+    "caseId": "case_bc68709193c849b74c8a02f63ba1de48",
+    "brokenRun": "failed",
+    "brokenErrorHash": "904ff7003895c62ba6a536a2cd95a1692081f2f97c0b8669949608d1288dfeed",
+    "healedRun": "passed",
+    "healedOutcome": "expected"
+  },
+  "skillsTree": {
+    "before": 18,
+    "after": 18,
+    "unchanged": true
+  }
+}

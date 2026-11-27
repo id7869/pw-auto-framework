@@ -1,0 +1,20 @@
+{
+  "caseId": "case_06cd3d3ebc6d70eb76844b0bc6c319fe",
+  "datasetId": "ds_034d6529c5de32f80c17eaa231e5ac88",
+  "runId": "run_70bd351e203bc95f42b1a2f1c51b0be7",
+  "stepOrigin": {
+    "u1": {
+      "nlLine": 1
+    },
+    "u2": {
+      "nlLine": 2
+    },
+    "u3": {
+      "nlLine": 3
+    }
+  },
+  "insertion": {
+    "beforeLength": 75,
+    "afterLength": 82
+  }
+}

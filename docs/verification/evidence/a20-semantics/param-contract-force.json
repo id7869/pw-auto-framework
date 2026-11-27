@@ -1,0 +1,54 @@
+{
+  "semanticId": "semantic_ca018de529ebb574413807b94836c8b6",
+  "caseId": "case_8b6fcd1b6facb5b7e33f8ba0e357b0e7",
+  "firstRun": {
+    "id": "run_cec44793369382ff354265bbabe0e02e",
+    "status": "passed"
+  },
+  "paramsBefore": [
+    {
+      "name": "a",
+      "description": "由生成步骤自动派生",
+      "required": true
+    }
+  ],
+  "noForce": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "NL_STALE",
+        "message": "接受该生成结果会改变参数契约，影响 1 个用例（缺少必填实参或存在多余实参）；如确认请传 force:true",
+        "requestId": "req_1ba666aa-7601-47cb-965a-e5747ebe5a57",
+        "details": [
+          {
+            "path": "cases[case_8b6fcd1b6facb5b7e33f8ba0e357b0e7].steps[f1].args",
+            "message": "缺少实参：b；多余实参：a"
+          }
+        ]
+      }
+    }
+  },
+  "forced": {
+    "version": 4,
+    "params": [
+      {
+        "name": "b",
+        "description": "由生成步骤自动派生",
+        "required": true
+      }
+    ]
+  },
+  "afterValidate": {
+    "error": {
+      "code": "SEMANTIC_PARAM_MISSING",
+      "message": "调用业务语义「A20-force-1795761766158-468」缺少必填实参：b（第 1 步）",
+      "requestId": "req_fa5f4710-c919-4568-8e85-08b8f478a718",
+      "details": [
+        {
+          "path": "steps[0].args.b",
+          "message": "缺少业务语义「A20-force-1795761766158-468」的必填参数 b"
+        }
+      ]
+    }
+  }
+}

@@ -33,6 +33,22 @@ const host = argValue('host', '127.0.0.1');
 /** token → 已请求次数（进程内，仅用于 flaky 场景） */
 const flakySeen = new Map();
 
+/**
+ * v4 登录态哨兵：/login(POST) 写入的 httpOnly cookie。
+ * e2e 用它验证「注入生效」与「响应/产物里绝不出现 cookie 值」。
+ */
+const AUTH_COOKIE_NAME = 'pw_session';
+const AUTH_COOKIE_VALUE = process.env['PW_E2E_AUTH_COOKIE'] ?? 'pw-e2e-cookie-sentinel-4f2a';
+const PROTECTED_SENTINEL = '受保护内容已加载（需要登录态）';
+
+function hasAuthCookie(req) {
+  const header = req.headers.cookie ?? '';
+  return header
+    .split(';')
+    .map((part) => part.trim())
+    .includes(`${AUTH_COOKIE_NAME}=${AUTH_COOKIE_VALUE}`);
+}
+
 function escapeHtml(value) {
   return String(value)
     .replaceAll('&', '&amp;')
@@ -121,6 +137,45 @@ const server = createServer((req, res) => {
     });
   </script>`,
       ),
+    );
+    return;
+  }
+
+  // v4：POST /login 写入 httpOnly cookie 并跳转到受保护内容（供登录态抓取/自愈场景使用）
+  if (pathname === '/login' && req.method === 'POST') {
+    // 丢弃表单体：fixture 只关心「提交了登录」这一事实
+    req.resume();
+    res.writeHead(302, {
+      location: '/protected-content',
+      'set-cookie': `${AUTH_COOKIE_NAME}=${AUTH_COOKIE_VALUE}; Path=/; HttpOnly; SameSite=Lax`,
+      'cache-control': 'no-store',
+    });
+    res.end();
+    return;
+  }
+
+  // v4：受保护页（无 cookie → 302 /login；有 cookie → 跳到内容页）
+  if (pathname === '/protected') {
+    res.writeHead(302, {
+      location: hasAuthCookie(req) ? '/protected-content' : '/login?next=%2Fprotected',
+      'cache-control': 'no-store',
+    });
+    res.end();
+    return;
+  }
+
+  // v4：受保护内容（唯一返回哨兵文本的页面；无 cookie 一律 302 到登录页）
+  if (pathname === '/protected-content') {
+    if (!hasAuthCookie(req)) {
+      res.writeHead(302, { location: '/login?next=%2Fprotected-content', 'cache-control': 'no-store' });
+      res.end();
+      return;
+    }
+    send(
+      req,
+      res,
+      200,
+      page('受保护页面', `<h1>受保护页面</h1><p data-testid="protected-content">${PROTECTED_SENTINEL}</p>`),
     );
     return;
   }

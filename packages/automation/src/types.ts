@@ -9,6 +9,8 @@
  * 本文件不定义 HTTP 层字段（id/runId 由 apps/api 生成），只描述执行引擎的输入/输出与统计口径。
  */
 
+import path from 'node:path';
+
 // ---------------------------------------------------------------------------
 // 运行状态 / 选项
 // ---------------------------------------------------------------------------
@@ -36,6 +38,18 @@ export interface EngineProxyOption {
   bypass?: string;
 }
 
+/**
+ * v4：登录态注入开关。
+ *
+ * 目前只支持 state 模式：把存档文件挂到**业务项目**的 use.storageState
+ * （P0 实测：全局 use.storageState 会注入 setup 项目造成 cookie 泄漏，因此不做全局形态）。
+ */
+export interface EngineAuthStateOption {
+  mode: 'state';
+  /** 存档文件绝对路径（runner 运行前会预检存在性与结构） */
+  statePath: string;
+}
+
 /** 调用方可选字段：缺省值由 resolveEngineRunOptions 统一补齐。 */
 export interface EngineRunOptions {
   /** 运行级超时（整次 run，含编译与执行），默认 600000ms。 */
@@ -60,6 +74,8 @@ export interface EngineRunOptions {
   failOnFlaky?: boolean;
   /** 官方 use.proxy 形态。 */
   proxy?: EngineProxyOption;
+  /** v4：登录态注入（缺省 = 不注入，行为与今天完全一致）。 */
+  auth?: EngineAuthStateOption;
 }
 
 /** 内部使用的已补齐选项。 */
@@ -75,6 +91,8 @@ export interface ResolvedEngineRunOptions {
   browser: BrowserName;
   failOnFlaky: boolean;
   proxy?: EngineProxyOption;
+  /** v4：登录态注入（缺省 = 不注入）。 */
+  auth?: EngineAuthStateOption;
 }
 
 export const DEFAULT_ENGINE_RUN_OPTIONS: ResolvedEngineRunOptions = {
@@ -112,6 +130,8 @@ export const STEP_ACTIONS = [
   'expectTitle',
   'screenshot',
   'setViewport',
+  // v5 增量：业务语义（多步骤组合复用）——编译期内联为嵌套 test.step
+  'semantic',
 ] as const;
 export type StepAction = (typeof STEP_ACTIONS)[number];
 
@@ -153,6 +173,10 @@ export interface CaseStep {
   height?: number;
   timeoutMs?: number;
   exact?: boolean;
+  /** v5 增量（业务语义）：被引用的语义 id（1..160） */
+  semanticId?: string;
+  /** v5 增量（业务语义）：实参映射（键 = 语义 params.name；值可含 {{列}} 变量） */
+  args?: Record<string, string>;
 }
 
 export type DataCell = string | number | boolean | null;
@@ -161,6 +185,24 @@ export type DataCell = string | number | boolean | null;
 export interface CaseDataRow {
   rowIndex: number;
   data: Record<string, DataCell>;
+}
+
+/** v5 增量：业务语义参数声明（与 contracts 的 semanticParamSchema 对齐）。 */
+export interface SemanticParamSnapshot {
+  name: string;
+  description?: string;
+  required?: boolean;
+  defaultValue?: string;
+}
+
+/** v5 增量：编译期可用的业务语义闭包（run 快照固化，编译期不再查库）。 */
+export interface SemanticSnapshot {
+  id: string;
+  name: string;
+  version: number;
+  params?: SemanticParamSnapshot[];
+  /** 语义内部步骤（结构同 CaseStep，允许再引用其它语义） */
+  steps: unknown[];
 }
 
 /**
@@ -182,6 +224,11 @@ export interface CaseSnapshot {
   /** 数据集列（可缺省，缺省时由 rows 并集推导）。 */
   columns?: string[];
   datasetId?: string | null;
+  /**
+   * v5 增量：用例引用的业务语义闭包（含递归依赖）。
+   * 缺省 = 旧快照；此时出现 semantic 步骤会在编译期报 SEMANTIC_NOT_FOUND。
+   */
+  semantics?: SemanticSnapshot[];
 }
 
 // ---------------------------------------------------------------------------
@@ -454,6 +501,19 @@ export function resolveEngineRunOptions(options?: EngineRunOptions): ResolvedEng
       server: proxy['server'],
       ...(typeof proxy['bypass'] === 'string' ? { bypass: proxy['bypass'] } : {}),
     };
+  }
+  const auth = input['auth'];
+  if (auth !== undefined && auth !== null) {
+    if (!isRecord(auth)) throw new RangeError('options.auth 必须是对象');
+    if (auth['mode'] !== 'state') throw new RangeError('options.auth.mode 目前只支持 state');
+    const statePath = auth['statePath'];
+    if (typeof statePath !== 'string' || statePath.trim() === '') {
+      throw new RangeError('options.auth.statePath 必须是非空绝对路径');
+    }
+    if (!path.isAbsolute(statePath)) {
+      throw new RangeError('options.auth.statePath 必须是非空绝对路径');
+    }
+    resolved.auth = { mode: 'state', statePath };
   }
   return resolved;
 }

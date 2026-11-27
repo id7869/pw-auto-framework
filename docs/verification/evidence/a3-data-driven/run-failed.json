@@ -1,0 +1,12 @@
+{
+  "id": "run_50b304c20cdfad77de40adfeb2522121",
+  "status": "failed",
+  "stats": {
+    "expected": 2,
+    "unexpected": 1,
+    "flaky": 0,
+    "skipped": 0,
+    "durationMs": 9502
+  },
+  "exitCode": 1
+}

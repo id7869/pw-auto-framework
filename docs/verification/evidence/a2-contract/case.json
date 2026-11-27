@@ -1,0 +1,53 @@
+{
+  "id": "case_f29836d7b4e2f2e27a2b2bea243c13d4",
+  "name": "A2-契约-1795761744303",
+  "description": "验收：编译契约（goto/expectVisible/expectText/press/setViewport）",
+  "mode": "steps",
+  "steps": [
+    {
+      "id": "st_1",
+      "action": "goto",
+      "url": "http://127.0.0.1:4174/"
+    },
+    {
+      "id": "st_2",
+      "action": "expectVisible",
+      "target": {
+        "by": "role",
+        "role": "heading",
+        "name": "演示站"
+      }
+    },
+    {
+      "id": "st_3",
+      "action": "expectText",
+      "target": {
+        "by": "testId",
+        "testId": "hello"
+      },
+      "value": "你好，自动化"
+    },
+    {
+      "id": "st_4",
+      "action": "press",
+      "key": "Enter"
+    },
+    {
+      "id": "st_5",
+      "action": "setViewport",
+      "width": 1024,
+      "height": 768
+    }
+  ],
+  "code": null,
+  "tags": [],
+  "status": "active",
+  "nl": null,
+  "stepOrigin": null,
+  "version": 1,
+  "createdAt": "2026-11-27T06:42:24.305Z",
+  "updatedAt": "2026-11-27T06:42:24.305Z",
+  "deletedAt": null,
+  "systemId": null,
+  "authProfileId": null
+}

@@ -14,13 +14,16 @@ import { AppError, isAppError } from './errors.ts';
 import { sendError, type ResponseHeaders } from './http/respond.ts';
 import { createRequestContext, newRequestId, Router } from './http/router.ts';
 import { tryServeStatic } from './http/static.ts';
+import { registerAuthRoutes } from './routes/auth.ts';
 import { registerCaseRoutes } from './routes/cases.ts';
 import { registerMetaRoutes } from './routes/meta.ts';
 import { registerNlRoutes } from './routes/nl.ts';
 import { registerRegressionRoutes } from './routes/regression.ts';
 import { registerRunRoutes } from './routes/runs.ts';
+import { registerSemanticRoutes } from './routes/semantics.ts';
 import { registerSurfaceRoutes } from './routes/surfaces.ts';
 import { registerSuiteRoutes } from './routes/suites.ts';
+import { registerSystemRoutes } from './routes/systems.ts';
 import { createConsoleLogger, createServices, type AppServices, type Logger } from './services/container.ts';
 
 export interface AppOptions {
@@ -80,7 +83,11 @@ export function createApplication(options: AppOptions = {}): Application {
   registerMetaRoutes(router, handle.services);
   registerCaseRoutes(router, handle.services);
   registerNlRoutes(router, handle.services);
+  // v5：业务语义（多步骤组合复用）资源与 NL 镜像
+  registerSemanticRoutes(router, handle.services);
   registerSuiteRoutes(router, handle.services);
+  registerSystemRoutes(router, handle.services);
+  registerAuthRoutes(router, handle.services);
   registerRunRoutes(router, handle.services);
   registerRegressionRoutes(router, handle.services);
   registerSurfaceRoutes(router, handle.services);
@@ -144,7 +151,8 @@ export function createApplication(options: AppOptions = {}): Application {
       url,
       params: resolution.params,
       requestId,
-      bodyLimitBytes: config.bodyLimitBytes,
+      // v4：路由级上限优先（仅上传路由放宽到 5 MiB），其余仍用全局 1 MiB
+      bodyLimitBytes: resolution.bodyLimitBytes ?? config.bodyLimitBytes,
     });
 
     try {

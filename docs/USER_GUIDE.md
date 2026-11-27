@@ -155,7 +155,62 @@ pnpm -C pw-auto-framework run dev      # 同时启动后端 8787 与前端 5173
 
 ---
 
-## 5. 套件（批量运行）
+## 5. 业务语义（把常用步骤打包复用）
+
+**什么是业务语义**：把「登录」「按订单号搜索」这类多步骤流程存成一个**命名资产**，之后在任意用例里把它当**一个步骤**引用。编译时它展开成官方的嵌套 `test.step`，所以报告里能看到「语义父步骤 + 内部原子子步骤」两层，失败定位不受影响。
+
+### 5.1 建一个语义（两种方式）
+
+- **手编**：`#/semantics` → 新建 → 填名称/描述 → 逐条加步骤（与用例编辑器同一套动作）。
+- **只写业务句子（推荐）**：新建时只填名称 + 一段业务句子，点「生成」→ 外部 agent（或 `agent-loop.mjs`）领取后提交步骤 → 你审阅对照视图并点「**接受**」才真正写入。
+
+业务句子里的 `{{账号}}`、`{{密码}}` **天然就是形参**（语义层没有数据集）；可选参数元数据写在注释行：
+
+```text
+打开 https://demo.example.com/login
+在「用户名」输入 {{账号}}
+在「密码」输入 {{密码}}
+点击「登录」
+页面上应该出现「欢迎」
+# 参数: 密码 必填 默认=admin
+```
+
+> 未接受前旧步骤不变；接受后版本 +1，引用它的用例**下一次运行**自动用新版，历史运行仍按当时快照复现。
+
+### 5.2 在用例里引用
+
+用例编辑器的步骤行选「复用 · 业务语义」→ 选语义 → 按声明参数填实参（实参可以写 `{{列名}}` 绑定数据集）。**语义内部不允许直接写数据集列**，数据一律在调用点绑定。
+
+### 5.3 维护与治理
+
+- **改语义**：`#/semantics` → 编辑（或改业务句子重新生成并接受），每次接受 `version+1`。
+- **影响面**：删改**必填参数**时，接受会返回「影响 N 个用例」，需强制确认；之后那些用例会明确报 `SEMANTIC_PARAM_MISSING`。
+- **删除**：仍被引用时返回 `409 SEMANTIC_IN_USE` 并逐条列出引用用例——先删用例里的该步骤，再删语义。
+- **门禁**：草稿态（未生成/未接受）的语义**不能被引用**（`422 NL_NOT_GENERATED`）；业务句子改过但没重新生成时按旧步骤运行，并给 `SEMANTIC_STALE` 警告（不阻断）。
+
+### 5.4 用本地用例集目录驱动（可选，给 Agent 用）
+
+```text
+my-suit/
+├─ _meta.json      # format=pw-auto-workspace/1、systemId、dirs（默认 用例/语义/数据集）
+├─ 用例/            # 一个文件 = 一条用例
+├─ 语义/            # 一个文件 = 一个语义
+└─ 数据/            # 数据表（CSV/JSON）
+```
+
+```bash
+node skills/pw-auto-test/scripts/workspace.mjs init  --root="%USERPROFILE%\Desktop\my-suit"
+node skills/pw-auto-test/scripts/workspace.mjs scan  --root="%USERPROFILE%\Desktop\my-suit"
+node skills/pw-auto-test/scripts/workspace.mjs apply --root="%USERPROFILE%\Desktop\my-suit" --on-conflict=skip
+```
+
+`scan` 只出差异（create/update/unchanged/conflict/orphan/invalid），`apply` 才写库并更新 `.pw-sync.json`；默认冲突不覆盖。细节见 [SEMANTICS.md](SEMANTICS.md) 与 [workspace-layout.md](../skills/pw-auto-test/references/workspace-layout.md)。
+
+> 非目标（别期待）：语义里的条件分支/循环、单语义重试、语义物化成独立用例、用例一键抽成语义——都不在本期范围。
+
+---
+
+## 6. 套件（批量运行）
 
 1. `#/suites` → 新建套件 → 选择若干用例（有序）。
 2. 点「运行套件」：一次性按顺序执行套件内所有用例。
@@ -166,7 +221,7 @@ pnpm -C pw-auto-framework run dev      # 同时启动后端 8787 与前端 5173
 
 ---
 
-## 6. 运行与实时状态
+## 7. 运行与实时状态
 
 点「运行」后跳到运行详情页，状态机共 6 态：
 
@@ -183,7 +238,7 @@ queued（排队中） → running（运行中） → passed / failed / cancelled
 
 ---
 
-## 7. 看结果：失败怎么读
+## 8. 看结果：失败怎么读
 
 「逐项结果」每条 = 一个 `itemKey`，含：
 
@@ -193,6 +248,8 @@ queued（排队中） → running（运行中） → passed / failed / cancelled
 | `attempts[]` | 每次尝试：状态（`passed/failed/timedOut/skipped/interrupted`）、耗时、错误信息与位置 |
 | `attachments[]` | trace / 截图 等附件 |
 | `errorHash` | 错误指纹（用于对比「错误是否变化」，忽略颜色码与换行差异） |
+
+**业务语义的步骤怎么读**：引用语义的测试，`attempts[].steps[]` 是**树**——外层是语义父步骤（标题形如「复用：登录」），内层才是逐条原子步骤。父步骤失败而子步骤也失败时，`error.location` 会补位指向**用例里的语义调用点**（官方报告不给 location 时由框架派生），据此判断是「语义本身要改」还是「调用参数传错」：前者去 `#/semantics` 改语义，后者改用例实参。详见 [SEMANTICS.md](SEMANTICS.md)。
 
 **flaky 怎么理解**：首次失败、重试通过 → `outcome=flaky`，`attempts` 会有 2 条（第 1 条 failed、第 2 条 passed）。`stats.flaky > 0` 时页面顶部有告警条。若希望 flaky 也算失败，运行时勾选「flaky 视为失败」（`failOnFlaky`）。
 
@@ -216,7 +273,7 @@ node node_modules/@playwright/test/cli.js show-trace <下载下来的 trace.zip>
 
 ---
 
-## 8. 回归：基线 + 对比
+## 9. 回归：基线 + 对比
 
 1. 先跑出一个 **passed** 的运行（只有通过的运行才能设基线）。
 2. 在运行详情或 `#/regression` 里「设为基线」，命名（如「v1.2 基线」）。同一范围（用例/套件）可有多条基线，其中一条是「默认」。
@@ -234,7 +291,7 @@ node node_modules/@playwright/test/cli.js show-trace <下载下来的 trace.zip>
 
 ---
 
-## 9. Agent 交接页（三 harness + 通用 skill）
+## 10. Agent 交接页（三 harness + 通用 skill）
 
 `#/agents` 只展示 **3 个 harness 入口**（没有 6 loop、没有安装按钮），并按 `GET /api/v1/agents/harnesses` 显示各自推荐 skill 路径：
 
@@ -261,7 +318,33 @@ node node_modules/@playwright/test/cli.js show-trace <下载下来的 trace.zip>
 
 ---
 
-## 10. 常见问题（FAQ）
+## 11. 登录态（被测系统与登录配方）
+
+> 独立成页的实现口径、错误码与限制见 [AUTH.md](AUTH.md)；本节只讲怎么用。
+
+**1) 建被测系统**：`#/systems` → 填名称、根地址、归属域名（如 `orders.example.com`，也可带端口）→ 创建。
+域名用于「按首个 goto 推断归属」；多个系统命中同一域名时运行会被拒绝（`SYSTEM_AMBIGUOUS`），需在用例上显式选系统。
+
+**2) 准备登录态档案**（二选一）：
+- **上传**：从浏览器扩展或官方 `state-save` 导出 storageState JSON，粘贴到「登录态档案 → storageState JSON」→ 上传（上限 5 MiB）。
+- **本机浏览器抓取（CDP）**：后端需以 `PW_AUTH_ALLOW_LOCAL_BROWSER=1` 启动，浏览器用 `--remote-debugging-port=9222 --user-data-dir=<专用目录>` 打开并人工登录 → 点「连接本机浏览器（重新抓取）」。
+  只有 CDP 通道能带 IndexedDB；CLI `state-save` 只有 cookies + localStorage。
+
+**3) 选策略并保存**（登录态面板，三选一）：
+- `本机浏览器（自动刷新）`：绑定一份档案，运行时作为**项目级** `use.storageState` 注入（不会影响 setup/其它项目）；过期可刷新。
+- `真登录（setup 预登录）`：选择一条**不绑数据集**的登录配方用例；每次运行前对每个系统串行真登录一次，成功后业务用例走存档。
+- `不使用登录态`：纯公开页面。
+
+**4) 用例侧**：用例编辑器可显式选「所属被测系统」（留空 = 按首个 goto 域名推断）；公开页用例可勾「不使用登录态」。
+
+**5) 看结果**：运行详情页有「登录态来源」卡（运行级 `Run.auth` + 逐用例 `Run.authCases`，只含策略/档案名/时间等元数据，见 [AUTH.md §10](AUTH.md)）；运行列表也有登录态徽标。失败时看 `error.code`——`AUTH_*` 一律是登录态/环境问题，**不要**当作用例断言问题去改断言。
+
+**未实现（别期待）**：MCP 抓取（403 `CAPABILITY_DISABLED`，`meta.capabilities.auth.capture.mcp=false`）、浏览器扩展抓取（仅 cdp）、手动刷新 setup 策略（每次运行自动重跑）、
+`sessionStorage` 承载 token 的站点（请改用 setup 策略）。
+过期策略：`PW_AUTH_EXPIRY_POLICY` 默认 `block`（建 run 时 422 拒绝过期档案）；设为 `warn` 则放行，并在运行诊断里写一条中文警告。
+刷新行为：`local-browser` 的「连接本机浏览器（重新抓取）」是**原地覆盖**同一份档案（档案数不增长，id 不变）。
+
+## 12. 常见问题（FAQ）
 
 **Q：前端页面空白/一直转圈？**
 A：确认后端已在 8787 运行（打开 <http://127.0.0.1:8787/api/health> 应返回 JSON）；前端代理默认指向 8787，可用 `PW_API_BASE` 覆盖后重启 vite。
@@ -283,6 +366,18 @@ A：分两种情况：
 
 **Q：生成好了，为什么运行说 `422 NL_NOT_GENERATED` / `409 NL_STALE`？**
 A：`NL_NOT_GENERATED` = 还没生成、正在生成或生成失败；`NL_STALE` = 生成后又改了业务句子。前者请完成"生成→采纳"，后者请重新生成并采纳（或显式允许用旧步骤跑）。
+
+**Q：用例保存/运行提示 `422 NL_NOT_GENERATED`，但我明明建了语义？**
+A：语义还是**草稿态**（只有业务句子、没生成或没接受）。到 `#/semantics` 点「生成」→ 由 agent 提交 → 你点「接受」，之后用例才能引用。
+
+**Q：语义改完，为什么这次运行还是旧行为？**
+A：接受新版本后，**下一次新建的运行**才用新版；已跑完的历史运行固化的是当时快照（用于复现与对比）。若业务句子改过但没重新生成，校验与运行诊断会给 `SEMANTIC_STALE` 警告（不阻断）。
+
+**Q：删除语义提示 `409 SEMANTIC_IN_USE`？**
+A：还有用例在引用它（错误详情会列出具体用例）。先在这些用例里删掉该语义步骤，再删语义。
+
+**Q：登录态相关报错（`AUTH_*`）要不要改用例？**
+A：不要。`AUTH_*` 一律是登录态/环境问题，按 [AUTH.md §8](AUTH.md) 处置（过期先刷新或改用 setup 策略），改用例断言只会掩盖问题。
 
 **Q：删除用例会连带删掉历史运行吗？**
 A：不会。删除是软删除，历史运行已固化用例快照，仍可查看与对比。

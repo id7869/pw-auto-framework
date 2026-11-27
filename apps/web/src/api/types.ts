@@ -55,6 +55,12 @@ export interface Meta {
     agents: { entries: AgentEntry[] };
     sse: boolean;
     unsafeTools: boolean;
+    /** v4 增量（可选）：被测系统与登录态能力 */
+    auth?: {
+      enabled: boolean;
+      systems: number;
+      capture: { upload: boolean; cli: boolean; mcp: boolean; localBrowser: boolean };
+    };
   };
 }
 
@@ -90,6 +96,8 @@ export const STEP_ACTIONS = [
   'expectTitle',
   'screenshot',
   'setViewport',
+  // v5 增量：业务语义（多步骤组合复用）。编译期把语义内联为嵌套 test.step，不新增官方 API
+  'semantic',
 ] as const;
 
 export type StepAction = (typeof STEP_ACTIONS)[number];
@@ -158,7 +166,12 @@ export type NlGenerator = 'agent' | 'rule';
 
 export interface NlGeneration {
   id: string;
-  caseId: string;
+  /** v5：目标类型（缺省 = case，兼容旧记录） */
+  targetKind?: 'case' | 'semantic';
+  /** v5：目标 id（case 或 semantic 的 id） */
+  targetId?: string;
+  /** 兼容别名：targetKind=case 时服务端继续输出 caseId */
+  caseId?: string;
   generator: NlGenerator;
   status: NlGenerationStatus;
   sourceHash: string;
@@ -207,6 +220,10 @@ export interface Step {
   height?: number;
   timeoutMs?: number;
   exact?: boolean;
+  /** v5：semantic 步骤引用的业务语义 id（1..160） */
+  semanticId?: string;
+  /** v5：实参映射（键 = 语义 params.name；值可含 {{列}} 变量） */
+  args?: Record<string, string>;
 }
 
 export type CaseMode = 'steps' | 'code';
@@ -230,6 +247,10 @@ export interface Case {
   nl?: NlSource | null;
   /** stepId → NL 行号（accept 写入） */
   stepOrigin?: StepOrigin | null;
+  /** v4：登录态归属（systemId 为 null = 未归属；authMode=none = 不使用登录态） */
+  systemId?: string | null;
+  authMode?: 'inherit' | 'none';
+  authProfileId?: string | null;
 }
 
 /** 列表项：省略 steps/code，仅给 stepsCount（见 §2.3） */
@@ -246,6 +267,10 @@ export interface CaseInput {
   status?: CaseStatus;
   /** POST /cases 可选 NL 初值；PATCH 不接受 */
   nl?: { text: string };
+  /** v4：登录态归属（全部可选；null 表示清空） */
+  systemId?: string | null;
+  authMode?: 'inherit' | 'none';
+  authProfileId?: string | null;
 }
 
 /** POST /cases/{id}/validate 响应（§2.8） */
@@ -255,6 +280,84 @@ export interface CaseValidateResult {
   stepsCount: number;
   rowsCount: number;
   warnings: { code: string; message: string; stepId?: string }[];
+}
+
+// ── v5：业务语义（多步骤组合复用 + NL 维护）──────────────────────────────
+
+/** 语义参数声明（键 = 参数名，安全标识符；值可被调用点 args 覆盖） */
+export interface SemanticParam {
+  name: string;
+  description?: string;
+  required?: boolean;
+  defaultValue?: string;
+}
+
+/** 业务语义资源（GET /semantics/{id}） */
+export interface Semantic {
+  id: string;
+  name: string;
+  description: string;
+  steps: Step[];
+  params: SemanticParam[];
+  /** NL 维护入口（与用例同构；草稿态可只有 nl 没有 steps） */
+  nl?: NlSource | null;
+  stepOrigin?: StepOrigin | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+/** 列表项：省略 steps，只给计数（GET /semantics，§5.7） */
+export type SemanticListItem = Omit<Semantic, 'steps'> & {
+  stepsCount: number;
+  paramsCount: number;
+  hasNl: boolean;
+};
+
+/** POST /semantics 请求体（草稿态：steps 为空 + nl 合法） */
+export interface SemanticInput {
+  name: string;
+  description?: string;
+  steps?: Step[];
+  params?: SemanticParam[];
+  nl?: { text: string };
+}
+
+/** PATCH /semantics/{id} 请求体（至少一个字段） */
+export interface SemanticPatchInput {
+  name?: string;
+  description?: string;
+  steps?: Step[];
+  params?: SemanticParam[];
+}
+
+/** 一条用例对某语义的引用（删除被引用 → 409 SEMANTIC_IN_USE 的 details 来源） */
+export interface SemanticCaseReference {
+  caseId: string;
+  caseName: string;
+  stepIds: string[];
+  deletedAt: string | null;
+}
+
+/** GET /semantics/{id}/usage */
+export interface SemanticUsage {
+  semanticId: string;
+  active: SemanticCaseReference[];
+  deleted: SemanticCaseReference[];
+  activeStepReferences: number;
+}
+
+/** 语义生成任务 accept 的结果（targetKind=semantic） */
+export interface SemanticNlAcceptResult {
+  semantic: Semantic;
+  generation: NlGeneration;
+}
+
+/** 用例生成任务 accept 的结果（保持既有形状） */
+export interface CaseNlAcceptResult {
+  case: Case;
+  generation: NlGeneration;
 }
 
 /** 数据集资源，见 §3.1 */
@@ -365,7 +468,12 @@ export interface Run {
   caseId: string | null;
   suiteId: string | null;
   datasetId: string | null;
-  options: RunOptions;
+  /** v4：options.authProfileId 为本次运行强制指定的登录态档案（缺省 = 按系统继承） */
+  options: RunOptions & { authProfileId?: string | null };
+  /** v4：本次运行的登录态解析摘要（无登录态/未解析 → null） */
+  auth?: RunAuthSnapshot | null;
+  /** v4：逐用例解析明细（套件运行时多条目） */
+  authCases?: RunAuthCase[];
   status: RunStatus;
   queuePosition: number | null;
   requestedAt: string;
@@ -492,6 +600,113 @@ export interface BaselineCreateInput {
   note?: string;
   createdBy?: BaselineCreator;
 }
+
+// ── v4：被测系统与登录态 ────────────────────────────────────────────────
+
+/** 被测系统（登录态归属单元） */
+export interface SystemRecord {
+  id: string;
+  name: string;
+  baseUrl: string;
+  domains: string[];
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface SystemInput {
+  name: string;
+  baseUrl: string;
+  domains?: string[];
+  enabled?: boolean;
+}
+
+export type AuthStrategy = 'local-browser' | 'setup' | 'none';
+export type AuthLocalSource = 'cdp' | 'extension';
+export type AuthProfileSource = 'upload' | 'cdp' | 'cli' | 'mcp';
+export type AuthStatusValue = 'ready' | 'expiring' | 'expired' | 'missing' | 'disabled' | 'unknown';
+
+/** 登录态档案摘要（只含元数据，不含任何 cookie 值） */
+export interface AuthProfileSummary {
+  id: string;
+  name: string;
+  source: AuthProfileSource;
+  savedAt: string;
+  expiresAt: string | null;
+  sizeBytes: number;
+  sha256: string;
+  domains: string[];
+  origins: string[];
+  hasIndexedDB: boolean;
+  verifiedAt: string | null;
+  verifyUrl: string | null;
+}
+
+/** 系统级登录态设置 */
+export interface AuthSettings {
+  strategy: AuthStrategy;
+  profileId: string | null;
+  loginCaseId: string | null;
+  localSource: AuthLocalSource;
+  allowLocalBrowser: boolean;
+  autoRefresh: boolean;
+  verifyUrl: string | null;
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export interface AuthSettingsInput {
+  strategy: AuthStrategy;
+  profileId?: string | null;
+  loginCaseId?: string | null;
+  localSource?: AuthLocalSource;
+  allowLocalBrowser?: boolean;
+  autoRefresh?: boolean;
+  verifyUrl?: string | null;
+  enabled?: boolean;
+}
+
+/** GET /auth/status（UI 徽标与 Healer 门禁共用） */
+export interface AuthStatus {
+  systemId: string;
+  settings: AuthSettings;
+  status: AuthStatusValue;
+  profile: AuthProfileSummary | null;
+  ageMs: number | null;
+  expiresInMs: number | null;
+  refreshable: boolean;
+  localBrowserAvailable: boolean;
+  reason: string | null;
+}
+
+export type AuthResolution = 'default' | 'case' | 'run' | 'suite' | 'local-refresh' | 'setup' | 'none';
+
+/** v4：run 级登录态解析摘要（元数据 only：无 cookie、无路径） */
+export interface RunAuthSnapshot {
+  strategy: AuthStrategy;
+  profileId: string | null;
+  profileName: string | null;
+  source: AuthProfileSource | null;
+  savedAt: string | null;
+  expiresAt: string | null;
+  resolution?: AuthResolution;
+}
+
+/** v4：逐用例登录态解析结果 */
+export interface RunAuthCase {
+  caseId: string;
+  systemId: string | null;
+  authMode?: 'inherit' | 'none';
+  plan: RunAuthSnapshot;
+}
+
+export interface AuthProfileUploadInput {
+  name: string;
+  storageState: { cookies: unknown[]; origins: unknown[] };
+  verifyUrl?: string;
+}
+
 
 /** 回归对比，见 §6.2 */
 export interface ComparisonSummary {

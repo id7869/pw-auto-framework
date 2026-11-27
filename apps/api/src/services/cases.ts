@@ -30,6 +30,7 @@ import * as caseRepo from '../repositories/cases.ts';
 import * as datasetRepo from '../repositories/datasets.ts';
 import { writeAudit } from '../repositories/audit.ts';
 import type { NlService } from './nl.ts';
+import { assertSemanticRefsRunnable, collectSemanticClosure, collectSemanticWarnings } from './semantic-closure.ts';
 
 export interface CaseServiceDeps {
   db: DatabaseSync;
@@ -149,6 +150,8 @@ export class CaseService {
       },
       null,
     );
+    // v5 保存门禁：引用的业务语义必须存在且可编译（草稿态 → 422 NL_NOT_GENERATED）
+    assertSemanticRefsRunnable(this.db, normalized.steps);
     const created = caseRepo.insertCase(this.db, {
       name: input.name,
       description: input.description,
@@ -156,6 +159,9 @@ export class CaseService {
       steps: normalized.steps,
       code: normalized.code,
       tags: dedupeTags(input.tags),
+      ...(input.systemId === undefined ? {} : { systemId: input.systemId }),
+      ...(input.authMode === undefined ? {} : { authMode: input.authMode }),
+      ...(input.authProfileId === undefined ? {} : { authProfileId: input.authProfileId }),
       ...(input.nl === undefined ? {} : { nl: this.nl.buildInitialRecord(input.nl.text) }),
     });
     writeAudit(this.db, {
@@ -178,6 +184,8 @@ export class CaseService {
       tags: patch.tags !== undefined ? dedupeTags(patch.tags) : current.tags,
     };
     const normalized = normalizeShape(merged, null);
+    // v5 保存门禁（PATCH 同样拦截草稿态语义）
+    assertSemanticRefsRunnable(this.db, normalized.steps);
     const updated = caseRepo.updateCase(this.db, id, expectedVersion, {
       name: merged.name,
       description: merged.description,
@@ -186,6 +194,9 @@ export class CaseService {
       code: normalized.code,
       tags: merged.tags,
       status: patch.status,
+      ...(patch.systemId === undefined ? {} : { systemId: patch.systemId }),
+      ...(patch.authMode === undefined ? {} : { authMode: patch.authMode }),
+      ...(patch.authProfileId === undefined ? {} : { authProfileId: patch.authProfileId }),
     });
     writeAudit(this.db, {
       actor,
@@ -211,6 +222,14 @@ export class CaseService {
     const nlWarnings = this.nl.gate(found.id, 'validate', false).map((warning) => ({
       code: warning.code,
       message: warning.message,
+    }));
+    // v5：语义闭包（含递归依赖）必须在 caseSnapshot 里，缺省会让官方编译误报 SEMANTIC_NOT_FOUND
+    const semantics = collectSemanticClosure(this.db, found.steps);
+    // v5：被引用语义的 NL 已过期（stale）→ 只告警（仍用上次 accept 的步骤校验/运行）
+    const semanticWarnings = collectSemanticWarnings(this.db, found.steps).map((warning) => ({
+      code: warning.code,
+      message: warning.message,
+      ...(warning.stepId === undefined ? {} : { stepId: warning.stepId }),
     }));
     // 与真实运行（POST /runs）一致的数据集解析：只取启用行，列集合来自数据集；
     // 必须随 caseSnapshot 一起传给官方 compile —— 否则引擎看不到列，会把合法变量误报为 UNKNOWN_COLUMN（F2）。
@@ -259,6 +278,7 @@ export class CaseService {
             steps: found.steps,
             code: found.code,
             tags: found.tags,
+            semantics,
             ...(datasetSnapshot === null
               ? {}
               : { rows: datasetSnapshot.rows, columns: datasetSnapshot.columns, datasetId: datasetSnapshot.id }),
@@ -279,7 +299,7 @@ export class CaseService {
           compiledSpecPath: null,
           stepsCount: result.stepsCount,
           rowsCount,
-          warnings: [...nlWarnings, ...warnings, ...engineWarnings, ...engineErrors],
+          warnings: [...nlWarnings, ...semanticWarnings, ...warnings, ...engineWarnings, ...engineErrors],
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -288,7 +308,7 @@ export class CaseService {
           compiledSpecPath: null,
           stepsCount: found.steps.length,
           rowsCount,
-          warnings: [...nlWarnings, ...warnings, { code: 'ENGINE_ERROR', message: `官方编译校验失败：${message}` }],
+          warnings: [...nlWarnings, ...semanticWarnings, ...warnings, { code: 'ENGINE_ERROR', message: `官方编译校验失败：${message}` }],
         };
       }
     }
@@ -300,6 +320,7 @@ export class CaseService {
       rowsCount,
       warnings: [
         ...nlWarnings,
+        ...semanticWarnings,
         ...warnings,
         {
           code: 'ENGINE_UNAVAILABLE',

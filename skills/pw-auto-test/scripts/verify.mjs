@@ -65,9 +65,11 @@ async function checkSkillFiles(checks) {
     'references/data-driven.md',
     'references/agent-handoff.md',
     'references/troubleshooting.md',
+    'references/workspace-layout.md',
     'scripts/api.mjs',
     'scripts/verify.mjs',
     'scripts/agent-loop.mjs',
+    'scripts/workspace.mjs',
     'templates/plan.md',
     'templates/generate.md',
     'templates/heal.md',
@@ -95,13 +97,21 @@ async function checkSkillFiles(checks) {
     `需要声明 playwrightVersion: ${EXPECTED_PLAYWRIGHT}`,
   );
 
-  // 静态资产自证：目录下不得出现 .js 安装脚本以外的构建/安装产物（本包只允许 3 个脚本）。
+  // 静态资产自证：本包只允许 4 个脚本（api / verify / agent-loop / workspace），不得出现安装器或构建产物。
   const scriptFiles = (await readdir(join(SKILL_DIR, 'scripts')).catch(() => [])).filter((name) => name.endsWith('.mjs'));
   check(
     checks,
-    'scripts:exactly-3',
-    scriptFiles.sort().join(',') === 'agent-loop.mjs,api.mjs,verify.mjs',
+    'scripts:exactly-4',
+    scriptFiles.sort().join(',') === 'agent-loop.mjs,api.mjs,verify.mjs,workspace.mjs',
     `实际：${scriptFiles.sort().join(',')}`,
+  );
+  const workspaceScript = await readText(join(SKILL_DIR, 'scripts', 'workspace.mjs')).catch(() => '');
+  check(checks, 'scripts:workspace-scan-apply', workspaceScript.includes("'scan'") && workspaceScript.includes("'apply'"), '需要 scan/apply 子命令');
+  check(
+    checks,
+    'scripts:workspace-six-states',
+    ['added', 'updated', 'unchanged', 'conflict', 'deleted', 'invalid'].every((state) => workspaceScript.includes(`'${state}'`)),
+    '需要六态 diff',
   );
 }
 

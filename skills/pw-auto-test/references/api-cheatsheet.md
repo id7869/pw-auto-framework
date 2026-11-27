@@ -6,6 +6,10 @@
 - 所有请求 `content-type: application/json`；UTF-8。
 - 时间 UTC ISO-8601；`itemKey`：无数据集=`caseId`，有数据集=`caseId#row:N`。
 
+## 0. 登录态（v4）
+
+登录态端点、三策略、抓取与失败处置见 `references/auth-profiles.md`（实现口径与未实现项见仓库 `docs/AUTH.md`）。
+速记：`GET /api/v1/systems` · `GET|PUT /api/v1/systems/{id}/auth` · `GET /api/v1/auth/status?systemId=` · `GET|POST /api/v1/auth/profiles` · `POST /api/v1/auth/profiles/capture` · `GET|DELETE /api/v1/auth/profiles/{id}`。
 ## 1. 预检
 
 ```bash
@@ -144,6 +148,10 @@ curl -s -X DELETE $API/api/v1/mcp/sessions/$SID
 | `NL_GENERATION_CONFLICT` | 409 | 已有活跃任务/租约失效/状态不允许 |
 | `NL_GENERATION_TIMEOUT` | 500 | 生成任务排队/租约重试超限 |
 | `NL_SUBMIT_INVALID` | 422 | 提交的 steps/列/stepOrigin 非法 |
+| `SEMANTIC_NOT_FOUND` | 404 | 业务语义不存在/已删除；快照未固化该语义 |
+| `SEMANTIC_IN_USE` | 409 | 删除仍被未软删用例引用的语义（details 列引用用例） |
+| `SEMANTIC_PARAM_MISSING` | 422 | 语义必填实参缺失（且参数无 defaultValue） |
+| `SEMANTIC_CYCLE` / `SEMANTIC_DEPTH_EXCEEDED` / `SEMANTIC_EXPANSION_LIMIT` | 422 | 语义组合：环 / 嵌套 >3 / 展开 >500 |
 | `NL_RULE_FALLBACK_DISABLED` | 403 | 规则兜底默认关闭 |
 | `HARNESS_NOT_SUPPORTED` | 422 | 旧 loop/未知 entry（只接 claude/codex/deepseek） |
 | `CAPABILITY_DISABLED` | 403 | MCP/CLI 白名单、unsafe 未开启 |
@@ -166,7 +174,50 @@ const run = await api.createRun({ target: { kind: 'case', caseId: created.id } }
 const done = await api.waitForRun(run.id);
 ```
 
-## 8. 官方依据
+## 8. 业务语义（v5：多步骤组合复用 + NL 维护）
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /api/v1/semantics` | 列表（`limit/cursor/order/q`）；项含 `stepsCount/paramsCount/hasNl` |
+| `POST /api/v1/semantics` | `{name, description?, steps?, params?, nl?:{text}}` → 201（草稿态：`steps:[]`+`nl`） |
+| `GET/PATCH/DELETE /api/v1/semantics/{id}` | `PATCH` 需 `If-Match: <version>`；`DELETE` 被引用 → 409 `SEMANTIC_IN_USE` |
+| `GET /api/v1/semantics/{id}/usage` | `{active[], deleted[], activeStepReferences}` |
+| `POST /api/v1/semantics/{id}/preview` | 试编译（只读）：`{text, stepsCount, rowsCount, warnings}`；产物含 `box: true, params: {semanticId,…}` |
+| `GET/PUT/DELETE /api/v1/semantics/{id}/nl` | 语义 NL 文本（与用例 NL 同构） |
+| `POST/GET /api/v1/semantics/{id}/nl/generations` | 语义生成任务（`202 queued`） |
+| `POST …/nl/generations/{genId}/accept` | `{force?}`：写回 `steps/params/stepOrigin/nl`（参数契约在此派生） |
+| `POST …/{genId}/reject` · `/cancel` | `{reason}` / 仅 `queued|running` |
+| `GET /api/v1/nl/generations?status=queued&targetKind=semantic` | 共用队列；claim/submit 仍走 `/api/v1/nl/generations/{id}/…` |
+
+```bash
+SEM=$(curl -s -X POST $API/api/v1/semantics -H 'content-type: application/json' -d '{
+  "name":"打开登录页","steps":[],"params":[],
+  "nl":{"text":"打开 {{path}}\n页面上应该看到标题「登录」"}
+}' | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).data.id")
+
+GEN=$(curl -s -X POST $API/api/v1/semantics/$SEM/nl/generations -H 'content-type: application/json' -d '{"generator":"agent"}')
+GEN_ID=$(echo "$GEN" | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).data.id")
+# claim/submit 与用例相同；语义 submit 额外支持 params（仅键名校验、不落库）
+# accept 后参数契约由步骤里的 {{变量}} 派生（required 显式 true）
+curl -s -X POST $API/api/v1/semantics/$SEM/nl/generations/$GEN_ID/accept \
+  -H 'content-type: application/json' -d '{"force":false}'
+
+# 引用：用例里写一条 semantic 步骤（args 可含 {{列}}）
+curl -s -X POST $API/api/v1/cases -H 'content-type: application/json' -d "{
+  \"name\":\"复用登录\",\"mode\":\"steps\",\"steps\":[
+    {\"id\":\"s1\",\"action\":\"semantic\",\"semanticId\":\"$SEM\",\"args\":{\"path\":\"/login\"}}]
+}"
+```
+
+- 快照：`validate` / `spec?preview=1` / `POST /runs` 会把语义**闭包（含递归依赖）**写进 `caseSnapshot.semantics`；
+  旧快照缺该字段 → 编译期 `SEMANTIC_NOT_FOUND`。
+- 引用门禁：语义仍是草稿（无 steps / nl=draft|generating|invalid）→ `422 NL_NOT_GENERATED`；必填实参缺失 → `422 SEMANTIC_PARAM_MISSING`；成环 `422 SEMANTIC_CYCLE`、超 3 层 `422 SEMANTIC_DEPTH_EXCEEDED`（在 `preview` / `validate` / 建 run 时拦）。
+- 语义 NL stale（文本改过未重新生成）**不阻断**：`validate` 返回 `warnings[{code:"SEMANTIC_STALE"}]`，运行时写 `run.diagnostics.warnings`；要修就改语义 NL → 生成 → accept。
+- `meta.capabilities.semantics = { enabled, count, maxDepth, maxExpandedSteps }`（strict 契约）；生成任务队列（`/api/v1/nl/generations`）支持 `targetKind` 维度过滤。
+- 语义 **不支持 code 模式**；submit 的 `params` 只做键名校验、不落库；参数契约由 accept 派生并做影响面扫描（`409 NL_STALE`）。
+- 本地用例集目录（`_meta.json` + `.pw-sync.json` + 六态同步）见 `references/workspace-layout.md`。
+
+## 9. 官方依据
 
 - CLI/Test：`https://playwright.dev/docs/test-cli`
 - MCP：`https://playwright.dev/mcp`

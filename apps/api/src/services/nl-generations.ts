@@ -1,9 +1,13 @@
 /**
- * NL 生成任务服务（R6）：7 态状态机 + 租约/超时/互斥 + submit 校验 + accept 人审门禁。
+ * NL 生成任务服务（R6 + v5）：7 态状态机 + 租约/超时/互斥 + submit 校验 + accept 人审门禁。
  * 契约：api-contract §12.3；设计：docs/NL_AGENT_SKILL_DESIGN.md §2.2/§4.2。
  *
  * 三方边界：本服务**不做生成**（不调模型）；harness 通过 claim → submit 提交结果，
- * 人工/上层通过 accept 才写入用例（唯一写 steps 的路径）。
+ * 人工/上层通过 accept 才写入用例/语义（唯一写 steps 的路径）。
+ *
+ * v5 泛化：目标从「固定 case」升级为 (targetKind, targetId)，case | semantic 共用同一套状态机：
+ * - *ForTarget 为通用入口；*ForCase 保留为薄封装（既有路由/测试零改动）；
+ * - 语义 accept 额外做「参数派生 + 影响面扫描」：破坏性参数变更需 force，否则 409 NL_STALE。
  */
 
 import type { DatabaseSync } from 'node:sqlite';
@@ -19,9 +23,12 @@ import {
   type NlGenerationListQuery,
   type NlGenerationQueueQuery,
   type NlSourceRecord,
+  type NlTargetKind,
   type NlWarning,
   type Page,
   type RejectNlGenerationRequest,
+  type Semantic,
+  type SemanticParam,
   type Step,
   type StepOrigin,
   type SubmitNlGenerationRequest,
@@ -34,15 +41,31 @@ import { nlSourceHash } from '../nl/model.ts';
 import * as caseRepo from '../repositories/cases.ts';
 import * as datasetRepo from '../repositories/datasets.ts';
 import * as nlRepo from '../repositories/nl-generations.ts';
+import * as semanticRepo from '../repositories/semantics.ts';
 import { writeAudit } from '../repositories/audit.ts';
 import { isoNow, sha256Hex } from '../utils.ts';
 import type { NlService } from './nl.ts';
+import { canonicalSemanticParams, deriveSemanticParams, scanSemanticImpact } from './semantic-closure.ts';
 
 export interface NlGenerationServiceDeps {
   db: DatabaseSync;
   config: AppConfig;
   nl: NlService;
 }
+
+/** case 目标的 accept 结果（保持 R6 形状） */
+export interface CaseAcceptResult {
+  case: Case;
+  generation: NlGeneration;
+}
+
+/** semantic 目标的 accept 结果（语义资源 + 任务） */
+export interface SemanticAcceptResult {
+  semantic: Semantic;
+  generation: NlGeneration;
+}
+
+export type NlAcceptResult = CaseAcceptResult | SemanticAcceptResult;
 
 function nowMs(): number {
   return Date.now();
@@ -94,10 +117,23 @@ export class NlGenerationService {
     this.nl = deps.nl;
   }
 
+  /** 任务归属目标（v5 之前的记录没有 targetKind，按 case 处理） */
+  private targetOf(generation: NlGeneration): { kind: NlTargetKind; id: string } {
+    const kind = generation.targetKind ?? 'case';
+    const id = generation.targetId ?? generation.caseId ?? '';
+    return { kind, id };
+  }
+
   require(caseId: string, generationId: string): NlGeneration {
+    return this.requireForTarget('case', caseId, generationId);
+  }
+
+  requireForTarget(targetKind: NlTargetKind, targetId: string, generationId: string): NlGeneration {
     this.recoverExpired();
     const generation = nlRepo.getNlGenerationById(this.db, generationId);
-    if (!generation || generation.caseId !== caseId) {
+    if (!generation) throw new AppError('NOT_FOUND', `NL 生成任务不存在：${generationId}`);
+    const target = this.targetOf(generation);
+    if (target.kind !== targetKind || target.id !== targetId) {
       throw new AppError('NOT_FOUND', `NL 生成任务不存在：${generationId}`);
     }
     return generation;
@@ -112,9 +148,13 @@ export class NlGenerationService {
   }
 
   listForCase(caseId: string, query: NlGenerationListQuery): Page<NlGeneration> {
+    return this.listForTarget('case', caseId, query);
+  }
+
+  listForTarget(targetKind: NlTargetKind, targetId: string, query: NlGenerationListQuery): Page<NlGeneration> {
     this.recoverExpired();
-    this.nl.requireCase(caseId);
-    return nlRepo.listNlGenerationsForCase(this.db, caseId, query);
+    this.nl.requireTarget(targetKind, targetId);
+    return nlRepo.listNlGenerationsForTarget(this.db, targetKind, targetId, query);
   }
 
   queue(query: NlGenerationQueueQuery): Page<NlGeneration> {
@@ -134,11 +174,23 @@ export class NlGenerationService {
   }
 
   create(caseId: string, input: CreateNlGenerationRequest, actor: string): NlGeneration {
+    return this.createForTarget('case', caseId, input, actor);
+  }
+
+  createForTarget(
+    targetKind: NlTargetKind,
+    targetId: string,
+    input: CreateNlGenerationRequest,
+    actor: string,
+  ): NlGeneration {
     this.recoverExpired();
-    const found = this.nl.requireCase(caseId);
-    const stored = caseRepo.getCaseNlRecord(this.db, caseId);
-    if (!stored || stored.record === null || stored.record.text.trim() === '') {
-      throw new AppError('NL_NOT_GENERATED', '该用例没有 NL 文本，无法创建生成任务');
+    const target = this.nl.requireTarget(targetKind, targetId);
+    const stored = this.nl.recordForTarget(targetKind, targetId);
+    if (stored.record === null || stored.record.text.trim() === '') {
+      throw new AppError(
+        'NL_NOT_GENERATED',
+        targetKind === 'case' ? '该用例没有 NL 文本，无法创建生成任务' : '该业务语义没有 NL 文本，无法创建生成任务',
+      );
     }
     if (input.generator === 'rule' && !this.config.nlRuleFallbackEnabled) {
       throw new AppError(
@@ -146,12 +198,14 @@ export class NlGenerationService {
         '规则兜底生成默认关闭（PW_ENABLE_NL_RULE_FALLBACK=0）；请使用 generator="agent" 由外部 harness 生成',
       );
     }
-    const active = nlRepo.activeNlGenerationForCase(this.db, caseId);
+    const active = nlRepo.activeNlGenerationForTarget(this.db, targetKind, targetId);
     if (active) {
       if (!input.force) {
-        throw new AppError('NL_GENERATION_CONFLICT', `该用例已有活跃生成任务（${active.status}）：${active.id}`, [
-          { path: 'force', message: '如需重新生成请传 force:true（会取消旧任务）' },
-        ]);
+        throw new AppError(
+          'NL_GENERATION_CONFLICT',
+          `该${targetKind === 'case' ? '用例' : '业务语义'}已有活跃生成任务（${active.status}）：${active.id}`,
+          [{ path: 'force', message: '如需重新生成请传 force:true（会取消旧任务）' }],
+        );
       }
       nlRepo.updateNlGeneration(this.db, active.id, { status: 'cancelled' }, isoNow());
     }
@@ -163,13 +217,15 @@ export class NlGenerationService {
       this.db,
       id,
       {
-        caseId,
+        targetKind,
+        targetId,
         generator: input.generator,
         status: 'queued',
         sourceHash: nlSourceHash(record.text),
-        caseName: found.name,
+        caseName: target.name,
         nlText: record.text,
-        datasetColumns: this.nl.defaultDatasetColumns(caseId),
+        // 数据集列是 case 专属概念；语义没有数据集，恒为空
+        datasetColumns: targetKind === 'case' ? this.nl.defaultDatasetColumns(targetId) : [],
         ...(input.hints === undefined ? {} : { hints: input.hints }),
         origin: input.generator === 'rule' ? 'rule' : null,
       },
@@ -179,7 +235,7 @@ export class NlGenerationService {
       actor,
       action: 'nl.generation.create',
       target: id,
-      detail: { caseId, generator: input.generator, force: input.force },
+      detail: { targetKind, targetId, generator: input.generator, force: input.force },
     });
     return created;
   }
@@ -218,6 +274,8 @@ export class NlGenerationService {
 
   submit(generationId: string, input: SubmitNlGenerationRequest, actor: string): NlGeneration {
     const generation = this.get(generationId);
+    const target = this.targetOf(generation);
+    const isSemantic = target.kind === 'semantic';
 
     // ready 状态租约语义（F1）：
     // - 提交成功后租约「到期」但保留 leaseId 作为幂等凭据（leaseExpiresAt=null，不可再 claim）；
@@ -260,6 +318,25 @@ export class NlGenerationService {
         { path: 'steps', message: '不能为空' },
       ]);
     }
+    if (isSemantic) {
+      // 语义没有数据集、也不支持 code 模式：把非法组合挡在 ready 之前
+      if (input.datasetId !== undefined) {
+        throw new AppError('NL_SUBMIT_INVALID', '语义生成任务不接受 datasetId（业务语义没有数据集）', [
+          { path: 'datasetId', message: '语义目标不得指定数据集' },
+        ]);
+      }
+      if (input.code !== undefined && input.code !== null && input.code.trim() !== '') {
+        throw new AppError('NL_SUBMIT_INVALID', '语义生成任务不支持 code 模式（只能提交 steps）', [
+          { path: 'code', message: '语义目标必须为 null' },
+        ]);
+      }
+      if (steps.length === 0) {
+        throw new AppError('NL_SUBMIT_INVALID', '语义生成结果必须包含至少 1 个步骤', [
+          { path: 'steps', message: '不能为空' },
+        ]);
+      }
+      this.assertSemanticSubmitParams(target.id, steps, input.params);
+    }
     const issues = splitStepIssues(validateSteps(steps));
     if (issues.errors.length > 0) {
       throw new AppError(
@@ -270,10 +347,10 @@ export class NlGenerationService {
     }
 
     // 数据集列校验（datasetId 优先；否则用任务创建时快照的默认数据集列）
-    let columns = generation.datasetColumns;
-    if (input.datasetId !== undefined) {
+    let columns = isSemantic ? [] : generation.datasetColumns;
+    if (!isSemantic && input.datasetId !== undefined) {
       const dataset = datasetRepo.getDatasetById(this.db, input.datasetId);
-      if (!dataset || dataset.caseId !== generation.caseId) {
+      if (!dataset || dataset.caseId !== target.id) {
         throw new AppError('NL_SUBMIT_INVALID', 'datasetId 无效：不存在或不属于该用例', [
           { path: 'datasetId', message: '用例不匹配' },
         ]);
@@ -317,16 +394,67 @@ export class NlGenerationService {
       actor,
       action: 'nl.generation.submit',
       target: generation.id,
-      detail: { stepsCount: steps.length, warnings: warnings.length },
+      detail: { targetKind: target.kind, targetId: target.id, stepsCount: steps.length, warnings: warnings.length },
     });
     return updated;
   }
 
-  accept(caseId: string, generationId: string, input: AcceptNlGenerationRequest, actor: string): {
-    case: Case;
-    generation: NlGeneration;
-  } {
-    const generation = this.require(caseId, generationId);
+  /**
+   * 语义目标 submit 的 params 校验（v5）：
+   * params 的键必须是「目标语义自身」或「提交步骤里引用的语义」已声明的参数名，
+   * 否则视为 harness 自行发明参数 → 422（不静默落库；语义参数在 accept 时由步骤派生）。
+   */
+  private assertSemanticSubmitParams(
+    semanticId: string,
+    steps: readonly Step[],
+    params: Record<string, string> | undefined,
+  ): void {
+    if (params === undefined) return;
+    const allowed = new Set<string>();
+    const target = semanticRepo.getSemanticById(this.db, semanticId);
+    for (const param of target?.params ?? []) allowed.add(param.name);
+    for (const step of steps) {
+      if (step.action !== 'semantic' || step.semanticId === undefined) continue;
+      const referenced = semanticRepo.getSemanticById(this.db, step.semanticId);
+      for (const param of referenced?.params ?? []) allowed.add(param.name);
+    }
+    const unknown = Object.keys(params).filter((key) => !allowed.has(key));
+    if (unknown.length > 0) {
+      throw new AppError(
+        'NL_SUBMIT_INVALID',
+        `params 含未声明的参数名：${unknown.join('、')}（业务语义的参数契约由被引用语义的 params 决定）`,
+        unknown.map((key) => ({ path: `params.${key}`, message: '未在目标语义或其引用语义中声明' })),
+      );
+    }
+  }
+
+  accept(
+    caseId: string,
+    generationId: string,
+    input: AcceptNlGenerationRequest,
+    actor: string,
+  ): CaseAcceptResult {
+    return this.acceptForTarget('case', caseId, generationId, input, actor) as CaseAcceptResult;
+  }
+
+  acceptForTarget(
+    targetKind: NlTargetKind,
+    targetId: string,
+    generationId: string,
+    input: AcceptNlGenerationRequest,
+    actor: string,
+  ): NlAcceptResult {
+    if (targetKind === 'semantic') return this.acceptSemantic(targetId, generationId, input, actor);
+    return this.acceptCase(targetId, generationId, input, actor);
+  }
+
+  private acceptCase(
+    caseId: string,
+    generationId: string,
+    input: AcceptNlGenerationRequest,
+    actor: string,
+  ): CaseAcceptResult {
+    const generation = this.requireForTarget('case', caseId, generationId);
     const found = this.nl.requireCase(caseId);
 
     if (generation.status === 'accepted') {
@@ -386,8 +514,132 @@ export class NlGenerationService {
     return { case: accepted.updated, generation: accepted.acceptedGeneration };
   }
 
+  /**
+   * 语义 accept：参数派生 + 影响面扫描 + 原子写回。
+   *
+   * 步骤（顺序即错误优先级）：
+   * 1) 任务必须属于该语义且为 ready；
+   * 2) NL 文本存在且 hash 一致（否则 409 NL_STALE，需 force）；
+   * 3) 生成步骤通过步骤级校验，且非空（语义不支持 code）；
+   * 4) 从步骤派生参数（required 显式 true）；
+   * 5) 参数契约有变化时扫描引用用例：缺必填实参/多余实参 → 影响面；未 force → 409 NL_STALE（消息含用例数）；
+   * 6) 单事务：任务 accepted + 语义 steps/params/stepOrigin/nl + version+1 + 审计；失败整体回滚。
+   */
+  private acceptSemantic(
+    semanticId: string,
+    generationId: string,
+    input: AcceptNlGenerationRequest,
+    actor: string,
+  ): SemanticAcceptResult {
+    const generation = this.requireForTarget('semantic', semanticId, generationId);
+    const current = semanticRepo.requireSemantic(this.db, semanticId);
+
+    if (generation.status === 'accepted') {
+      return { semantic: current, generation };
+    }
+    if (generation.status !== 'ready') {
+      throw new AppError('NL_GENERATION_CONFLICT', `仅 ready 任务可接受（当前：${generation.status}）`);
+    }
+
+    const stored = this.nl.recordForTarget('semantic', semanticId);
+    if (stored.record === null) {
+      throw new AppError('NL_NOT_GENERATED', '业务语义 NL 文本已被删除，无法接受生成结果');
+    }
+    const currentHash = nlSourceHash(stored.record.text);
+    if (generation.sourceHash !== currentHash && !input.force) {
+      throw new AppError('NL_STALE', 'NL 文本已修改，生成结果已过期；如确认接受旧结果请传 force:true', [
+        { path: 'force', message: '接受过期结果需显式 force' },
+      ]);
+    }
+
+    const steps = (generation.steps ?? []) as Step[];
+    if (steps.length === 0) {
+      throw new AppError('NL_SUBMIT_INVALID', '语义生成结果必须包含至少 1 个步骤（语义不支持 code 模式）', [
+        { path: 'steps', message: '不能为空' },
+      ]);
+    }
+    const issues = splitStepIssues(validateSteps(steps));
+    if (issues.errors.length > 0) {
+      throw new AppError(
+        'NL_SUBMIT_INVALID',
+        issues.errors[0]?.message ?? '步骤校验失败',
+        issues.errors.map((issue) => ({ path: issue.path, message: issue.message })),
+      );
+    }
+
+    // 参数派生：步骤里出现的 {{变量}} 即该语义的入参契约（required 必须显式 true）
+    const nextParams: SemanticParam[] = deriveSemanticParams(steps, current.params);
+    const paramsChanged = canonicalSemanticParams(nextParams) !== canonicalSemanticParams(current.params);
+    const impact = paramsChanged ? scanSemanticImpact(this.db, semanticId, nextParams) : [];
+    const affectedCases = new Set(impact.map((item) => item.caseId));
+    if (impact.length > 0 && !input.force) {
+      throw new AppError(
+        'NL_STALE',
+        `接受该生成结果会改变参数契约，影响 ${affectedCases.size} 个用例（缺少必填实参或存在多余实参）；如确认请传 force:true`,
+        impact.map((item) => ({
+          path: `cases[${item.caseId}].steps[${item.stepId}].args`,
+          message: [
+            item.missing.length > 0 ? `缺少实参：${item.missing.join('、')}` : '',
+            item.extra.length > 0 ? `多余实参：${item.extra.join('、')}` : '',
+          ]
+            .filter(Boolean)
+            .join('；'),
+        })),
+      );
+    }
+
+    const nextNl: NlSourceRecord = {
+      ...stored.record,
+      origin: generation.generator,
+      generatorVersion: generation.generatorVersion,
+      warnings: generation.warnings,
+      generatedAt: isoNow(),
+      updatedAt: stored.record.updatedAt,
+      sourceHash: currentHash,
+    };
+    // 单事务：任务 accepted + 语义写回（steps/params/stepOrigin/nl）+ version+1 + 审计；失败整体回滚
+    const accepted = withTransaction(this.db, () => {
+      const acceptedGeneration = nlRepo.updateNlGeneration(
+        this.db,
+        generation.id,
+        { status: 'accepted', acceptedAt: isoNow() },
+        isoNow(),
+      );
+      const updated = semanticRepo.applySemanticNlGeneration(this.db, semanticId, {
+        steps,
+        params: nextParams,
+        stepOrigin: generation.stepOrigin ?? null,
+        nl: nextNl,
+      });
+      writeAudit(this.db, {
+        actor,
+        action: 'semantic.accept',
+        target: generation.id,
+        detail: {
+          semanticId,
+          stepsCount: steps.length,
+          paramsCount: nextParams.length,
+          force: input.force,
+          affectedCases: affectedCases.size,
+        },
+      });
+      return { updated, acceptedGeneration };
+    });
+    return { semantic: accepted.updated, generation: accepted.acceptedGeneration };
+  }
+
   reject(caseId: string, generationId: string, input: RejectNlGenerationRequest, actor: string): NlGeneration {
-    const generation = this.require(caseId, generationId);
+    return this.rejectForTarget('case', caseId, generationId, input, actor);
+  }
+
+  rejectForTarget(
+    targetKind: NlTargetKind,
+    targetId: string,
+    generationId: string,
+    input: RejectNlGenerationRequest,
+    actor: string,
+  ): NlGeneration {
+    const generation = this.requireForTarget(targetKind, targetId, generationId);
     if (generation.status !== 'ready') {
       throw new AppError('NL_GENERATION_CONFLICT', `仅 ready 任务可拒绝（当前：${generation.status}）`);
     }
@@ -401,12 +653,21 @@ export class NlGenerationService {
       },
       isoNow(),
     );
-    writeAudit(this.db, { actor, action: 'nl.generation.reject', target: generation.id, detail: { reason: input.reason } });
+    writeAudit(this.db, {
+      actor,
+      action: 'nl.generation.reject',
+      target: generation.id,
+      detail: { targetKind, targetId, reason: input.reason },
+    });
     return updated;
   }
 
   cancel(caseId: string, generationId: string, actor: string): NlGeneration {
-    const generation = this.require(caseId, generationId);
+    return this.cancelForTarget('case', caseId, generationId, actor);
+  }
+
+  cancelForTarget(targetKind: NlTargetKind, targetId: string, generationId: string, actor: string): NlGeneration {
+    const generation = this.requireForTarget(targetKind, targetId, generationId);
     if (generation.status !== 'queued' && generation.status !== 'running') {
       throw new AppError('NL_GENERATION_CONFLICT', `仅 queued/running 任务可取消（当前：${generation.status}）`);
     }
@@ -416,7 +677,12 @@ export class NlGenerationService {
       { status: 'cancelled', leaseId: null, leaseExpiresAt: null },
       isoNow(),
     );
-    writeAudit(this.db, { actor, action: 'nl.generation.cancel', target: generation.id });
+    writeAudit(this.db, {
+      actor,
+      action: 'nl.generation.cancel',
+      target: generation.id,
+      detail: { targetKind, targetId },
+    });
     return updated;
   }
 

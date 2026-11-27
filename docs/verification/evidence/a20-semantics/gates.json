@@ -1,0 +1,93 @@
+{
+  "cycle": {
+    "saved": 200,
+    "preview": {
+      "error": {
+        "code": "SEMANTIC_CYCLE",
+        "message": "业务语义存在循环引用：semantic_877ab559c8da5bf8292b3e2570cd7bbf → semantic_56bed75ef6314588817ccc2a1d204fc6 → semantic_877ab559c8da5bf8292b3e2570cd7bbf",
+        "requestId": "req_068dd3a4-a039-4a8e-93f6-5d60f56aaa68",
+        "details": [
+          {
+            "path": "steps[0].semanticId",
+            "message": "循环引用会在编译期内联时无限展开，必须打断"
+          }
+        ]
+      }
+    },
+    "case": {
+      "error": {
+        "code": "SEMANTIC_CYCLE",
+        "message": "业务语义存在循环引用：semantic_877ab559c8da5bf8292b3e2570cd7bbf → semantic_56bed75ef6314588817ccc2a1d204fc6 → semantic_877ab559c8da5bf8292b3e2570cd7bbf",
+        "requestId": "req_aee068fe-6650-4fd9-9b58-9b3668abb39c",
+        "details": [
+          {
+            "path": "steps[0].semanticId",
+            "message": "循环引用会在编译期内联时无限展开，必须打断"
+          }
+        ]
+      }
+    }
+  },
+  "missingParam": {
+    "validate": {
+      "error": {
+        "code": "SEMANTIC_PARAM_MISSING",
+        "message": "调用业务语义「A20-缺参-1795761758825-595」缺少必填实参：path（第 1 步）",
+        "requestId": "req_cff22d8c-d7d2-4639-b1a9-6f5b19414f89",
+        "details": [
+          {
+            "path": "steps[0].args.path",
+            "message": "缺少业务语义「A20-缺参-1795761758825-595」的必填参数 path"
+          }
+        ]
+      }
+    },
+    "run": {
+      "error": {
+        "code": "SEMANTIC_PARAM_MISSING",
+        "message": "调用业务语义「A20-缺参-1795761758825-595」缺少必填实参：path（第 1 步）",
+        "requestId": "req_69b1cda2-c718-49b5-b152-43f1f6fa4f94",
+        "details": [
+          {
+            "path": "steps[0].args.path",
+            "message": "缺少业务语义「A20-缺参-1795761758825-595」的必填参数 path"
+          }
+        ]
+      }
+    }
+  },
+  "depth": {
+    "preview": {
+      "error": {
+        "code": "SEMANTIC_DEPTH_EXCEEDED",
+        "message": "业务语义嵌套超过 3 层：semantic_d488a2309fe1772e7f16cf5d7d31192c → semantic_842d464595953981f8c41e262aebcc49 → semantic_7cf95e8ad77c20f97505279969547c9f → semantic_8f6a234f18892d2e4775e0910bad8469",
+        "requestId": "req_5c88dfae-1bdd-4cda-b3e2-c8610d685d7c",
+        "details": [
+          {
+            "path": "steps[0].semanticId",
+            "message": "嵌套深度上限 3"
+          }
+        ]
+      }
+    },
+    "case": {
+      "error": {
+        "code": "SEMANTIC_DEPTH_EXCEEDED",
+        "message": "业务语义嵌套超过 3 层：semantic_d488a2309fe1772e7f16cf5d7d31192c → semantic_842d464595953981f8c41e262aebcc49 → semantic_7cf95e8ad77c20f97505279969547c9f → semantic_8f6a234f18892d2e4775e0910bad8469",
+        "requestId": "req_1929175b-8e77-410f-98a7-bc03f7f928ec",
+        "details": [
+          {
+            "path": "steps[0].semanticId",
+            "message": "嵌套深度上限 3"
+          }
+        ]
+      }
+    },
+    "chain": [
+      "semantic_8f6a234f18892d2e4775e0910bad8469",
+      "semantic_7cf95e8ad77c20f97505279969547c9f",
+      "semantic_842d464595953981f8c41e262aebcc49",
+      "semantic_d488a2309fe1772e7f16cf5d7d31192c"
+    ]
+  }
+}

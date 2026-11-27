@@ -4,7 +4,14 @@
  * - `GET /api/v1/meta`（前端设置页 / e2e 断言）
  */
 
-import { AGENT_ENTRIES, APP_NAME, APP_VERSION, type HealthResponse, type MetaResponse } from '@pw-auto/contracts';
+import {
+  AGENT_ENTRIES,
+  APP_NAME,
+  APP_VERSION,
+  SEMANTIC_LIMITS,
+  type HealthResponse,
+  type MetaResponse,
+} from '@pw-auto/contracts';
 import { BODY_LIMIT_BYTES } from '../config.ts';
 import { sendData } from '../http/respond.ts';
 import type { Router } from '../http/router.ts';
@@ -59,6 +66,25 @@ export function registerMetaRoutes(router: Router, services: AppServices): void 
         agents: { entries: [...AGENT_ENTRIES] },
         sse: true,
         unsafeTools: config.enableUnsafeTools,
+        // v5：业务语义（多步骤组合复用）——只读统计 + 编译期硬上限（契约已声明，不再用交叉类型绕过）
+        semantics: {
+          enabled: true,
+          count: services.semantics.count(),
+          maxDepth: SEMANTIC_LIMITS.maxDepth,
+          maxExpandedSteps: SEMANTIC_LIMITS.maxExpandedSteps,
+        },
+        // v4：被测系统与登录态能力（capture 明细按环境探测，不虚构）
+        auth: {
+          // v4 M11：总开关关闭时对外声明不可用（注入也会被 planForCase 关闭）
+          enabled: config.authEnabled !== false && services.engine.engine !== null,
+          systems: services.systems.count(),
+          capture: {
+            upload: true,
+            cli: services.surfaces.cli !== null,
+            mcp: false,
+            localBrowser: config.authAllowLocalBrowser,
+          },
+        },
       },
     };
     sendData(ctx.res, 200, payload, ctx.requestId);

@@ -1,0 +1,9 @@
+{
+  "harnessRoot": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\work\\harness-skills-1795761689943",
+  "placed": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\work\\harness-skills-1795761689943\\.claude\\skills\\pw-auto-test",
+  "filesBefore": 18,
+  "digestBefore": "f42689e8f95757f296252298d183c7753556d4a3681d262cbefdcf4fe67aa5f9",
+  "digestAfter": "f42689e8f95757f296252298d183c7753556d4a3681d262cbefdcf4fe67aa5f9",
+  "verifyOk": true,
+  "unchangedByVerify": true
+}

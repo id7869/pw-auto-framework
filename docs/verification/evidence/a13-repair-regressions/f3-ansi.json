@@ -1,0 +1,12 @@
+{
+  "runId": "run_a25a9e7d54872836f60e15c109817383",
+  "status": "failed",
+  "rawHasAnsi": true,
+  "rawMessageLength": 1081,
+  "displayedLength": 969,
+  "displayedHasAnsi": false,
+  "htmlHasAnsi": false,
+  "copyRawButtonVisible": true,
+  "rawExcerpt": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('hello')\nExpected: \u001b[32m\"必然不匹配的文案（A13-F3）\"\u001b[39m\nReceived: \u001b[31m\"你好，自动化\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('hello') with timeout 500",
+  "displayedExcerpt": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  getByTestId('hello')\nExpected: \"必然不匹配的文案（A13-F3）\"\nReceived: \"你好，自动化\"\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toHaveText\" getByTestId('hello') with timeout 5000ms\n  - waiting for getByTestId('hello')\n    14 × locator resolved to <p data-te"
+}

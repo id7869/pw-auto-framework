@@ -11,6 +11,8 @@ import {
   RunItemsTable,
   RunMetaPanel,
   RunStatsGrid,
+  RunStepList,
+  normalizeRunSteps,
 } from './RunPanels.tsx';
 
 const run: Run = {
@@ -299,5 +301,54 @@ describe('components/RunPanels（SSR 渲染）', () => {
     expect(output).toContain('missing.zip');
     expect(output).toContain('产物未登记或已被清理');
     expect(output).not.toContain('按附件名/类型匹配到产物');
+  });
+
+  it('递归展示业务语义父步骤与内部子步骤（v5）', () => {
+    const firstAttempt = item.attempts[0]!;
+    const nested: RunItemAttempt = {
+      ...firstAttempt,
+      steps: [
+        { title: '步骤 1/2：打开页面', durationMs: 12, error: null },
+        {
+          title: '业务语义「登录并进入首页」',
+          durationMs: 120,
+          error: '内部断言失败',
+          steps: [
+            { title: '步骤 1/2：填写用户名', durationMs: 20, error: null },
+            {
+              title: '业务语义「进入首页」',
+              durationMs: 30,
+              error: null,
+              steps: [{ title: '步骤 1/1：断言可见「欢迎」', durationMs: 8, error: null }],
+            },
+          ],
+        },
+      ],
+    };
+    const output = renderToStaticMarkup(<AttemptCard attempt={nested} itemKey={item.itemKey} artifacts={[]} contentUrl={() => '#'} />);
+    expect(output).toContain('业务语义「登录并进入首页」');
+    expect(output).toContain('填写用户名');
+    expect(output).toContain('业务语义「进入首页」');
+    expect(output).toContain('断言可见「欢迎」');
+    expect(output).toContain('内部断言失败');
+    expect(output).toContain('step-children');
+    expect(output).toContain('业务语义父步骤可展开内部子步骤');
+  });
+
+  it('嵌套步骤防御性解析：丢弃非对象/缺标题的脏数据', () => {
+    expect(normalizeRunSteps([{ title: 'ok', durationMs: 1, error: null, steps: ['bad', { nested: true }] }])).toEqual([
+      { title: 'ok', durationMs: 1, error: null },
+    ]);
+    expect(normalizeRunSteps('not-an-array')).toEqual([]);
+    expect(normalizeRunSteps([{ title: '', durationMs: 1 }])).toEqual([]);
+  });
+
+  it('RunStepList 只渲染官方报告字段（不重算状态）', () => {
+    const output = renderToStaticMarkup(
+      <RunStepList steps={[{ title: '外层', durationMs: 5, error: null, steps: [{ title: '内层', durationMs: 2, error: null }] }]} />,
+    );
+    expect(output).toContain('外层');
+    expect(output).toContain('内层');
+    expect(output).toContain('step-children');
   });
 });

@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "INVALID_STEP",
+    "message": "第 2 步（click）缺少 target（目标定位器）",
+    "requestId": "req_13ae99b6-2e44-4dd6-925a-37f7bfae98c1",
+    "details": [
+      {
+        "path": "steps[1].target",
+        "message": "第 2 步（click）缺少 target（目标定位器）"
+      }
+    ]
+  }
+}

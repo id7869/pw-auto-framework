@@ -1,0 +1,112 @@
+{
+  "run": {
+    "id": "run_b960d7e8cbd7d7fb1e64dce598e80ddb",
+    "status": "passed",
+    "stats": {
+      "expected": 0,
+      "unexpected": 0,
+      "flaky": 1,
+      "skipped": 0,
+      "durationMs": 9232
+    },
+    "exitCode": 0,
+    "items": [
+      {
+        "itemKey": "case_c87086d008172807b1065dafd745a4ce",
+        "caseId": "case_c87086d008172807b1065dafd745a4ce",
+        "rowIndex": null,
+        "title": "A6-flaky-1795761850630",
+        "projectName": "pw-auto",
+        "outcome": "flaky",
+        "durationMs": 6285,
+        "attempts": [
+          {
+            "attempt": 0,
+            "status": "failed",
+            "durationMs": 5502,
+            "startTime": "2026-11-27T06:44:12.984Z",
+            "error": {
+              "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('flaky-banner')\nExpected: \u001b[32m\"服务\u001b[7m已恢复\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"服务\u001b[7m暂时不可用（只失败一次）\u001b[27m\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('flaky-banner') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('flaky-banner')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"flaky-banner\">服务暂时不可用（只失败一次）</p>\u001b[22m\n\u001b[2m       - unexpected value \"服务暂时不可用（只失败一次）\"\u001b[22m\n\n\n  15 |       });\n  16 |       await test.step(\"步骤 2/2：断言文本\", async () => {\n> 17 |         await expect(page.getByTestId(\"flaky-banner\")).toHaveText(\"服务已恢复\");\n     |                                                        ^\n  18 |       });\n  19 |     });\n  20 |   });\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_b960d7e8cbd7d7fb1e64dce598e80ddb\\case-0\\specs\\case_c87086d008172807b1065dafd745a4ce.spec.ts:17:56\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_b960d7e8cbd7d7fb1e64dce598e80ddb\\case-0\\specs\\case_c87086d008172807b1065dafd745a4ce.spec.ts:16:7",
+              "location": {
+                "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_b960d7e8cbd7d7fb1e64dce598e80ddb\\case-0\\specs\\case_c87086d008172807b1065dafd745a4ce.spec.ts",
+                "line": 17,
+                "column": 56
+              }
+            },
+            "errorHash": "99e87d9651f24d94b5472bddf689a1ce2d03c0237dc034aa45402d108610dad6",
+            "steps": [
+              {
+                "title": "步骤 1/2：打开页面",
+                "durationMs": 66,
+                "error": null
+              },
+              {
+                "title": "步骤 2/2：断言文本",
+                "durationMs": 5036,
+                "error": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('flaky-banner')\nExpected: \u001b[32m\"服务\u001b[7m已恢复\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"服务\u001b[7m暂时不可用（只失败一次）\u001b[27m\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('flaky-banner') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('flaky-banner')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"flaky-banner\">服务暂时不可用（只失败一次）</p>\u001b[22m\n\u001b[2m       - unexpected value \"服务暂时不可用（只失败一次）\"\u001b[22m\n"
+              }
+            ],
+            "attachments": [
+              {
+                "name": "screenshot",
+                "contentType": "image/png",
+                "artifactId": null
+              },
+              {
+                "name": "error-context",
+                "contentType": "text/markdown",
+                "artifactId": null
+              },
+              {
+                "name": "trace",
+                "contentType": "application/zip",
+                "artifactId": null
+              }
+            ],
+            "stdout": "",
+            "stderr": "",
+            "truncated": false
+          },
+          {
+            "attempt": 1,
+            "status": "passed",
+            "durationMs": 783,
+            "startTime": "2026-11-27T06:44:20.117Z",
+            "error": null,
+            "errorHash": "",
+            "steps": [
+              {
+                "title": "步骤 1/2：打开页面",
+                "durationMs": 63,
+                "error": null
+              },
+              {
+                "title": "步骤 2/2：断言文本",
+                "durationMs": 52,
+                "error": null
+              }
+            ],
+            "attachments": [],
+            "stdout": "",
+            "stderr": "",
+            "truncated": false
+          }
+        ]
+      }
+    ]
+  },
+  "failOnFlaky": {
+    "run": {
+      "id": "run_adc81269e058769f2a091009a344089c",
+      "status": "failed",
+      "stats": {
+        "expected": 0,
+        "unexpected": 0,
+        "flaky": 1,
+        "skipped": 0,
+        "durationMs": 8261
+      },
+      "exitCode": 1
+    }
+  }
+}

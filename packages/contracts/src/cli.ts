@@ -1,7 +1,8 @@
 /**
  * CLI 执行合同（官方 `playwright cli` 子进程）。权威来源：docs/api-contract.md §9。
  *
- * 纪律：argv[0] 必须是白名单命令；安装类/连接真实浏览器类命令一律禁止；
+ * 纪律：argv[0] 必须是白名单命令；安装类命令一律禁止；连接真实浏览器类（attach）
+ * 需 confirm + PW_AUTH_ALLOW_LOCAL_BROWSER=1（见 CLI_LOCAL_ATTACH_COMMANDS，t5 在此之上再门禁）；
  * 命令通过 `spawn(exe, argv, {shell:false})` 传递（Windows 禁止拼接命令行）。
  */
 
@@ -83,11 +84,18 @@ export const CLI_ALLOW_COMMANDS = [
   'network-state-set',
 ] as const;
 
-/** 需二次确认（且需 PW_ENABLE_UNSAFE_TOOLS=1） */
-export const CLI_NEEDS_CONFIRM_COMMANDS = ['run-code', 'eval'] as const;
+/**
+ * 需二次确认的命令（且多数还需 PW_ENABLE_UNSAFE_TOOLS=1）。
+ * v4：attach 从 deny 移入此处——连接本机真实浏览器是“登录态抓取”的既定通道，
+ * 但必须显式 confirm + PW_AUTH_ALLOW_LOCAL_BROWSER=1（由 apps/api 的 CLI 服务二次门禁）。
+ */
+export const CLI_NEEDS_CONFIRM_COMMANDS = ['run-code', 'eval', 'attach'] as const;
 
-/** 禁止（安装副作用 / 连接本机真实浏览器 / 未证实命令） */
-export const CLI_DENY_COMMANDS = ['install', 'install-browser', 'attach', 'config-print'] as const;
+/** 禁止（安装副作用 / 未证实命令）；v4 起 attach 不再在此列，见 CLI_LOCAL_ATTACH_COMMANDS */
+export const CLI_DENY_COMMANDS = ['install', 'install-browser', 'config-print'] as const;
+
+/** v4 增量：连接本机真实浏览器的命令（需 confirm + PW_AUTH_ALLOW_LOCAL_BROWSER） */
+export const CLI_LOCAL_ATTACH_COMMANDS = ['attach'] as const;
 
 export const cliCommandRoleSchema = z.enum(['allow', 'needsConfirm', 'deny']);
 
@@ -108,6 +116,10 @@ export const cliExecRequestSchema = z
     workDir: z.string().min(1).max(1024).optional(),
     timeoutMs: z.number().int().min(1000).max(120000).default(30000),
     confirm: z.boolean().default(false),
+    /** v4 增量：持久化浏览器上下文（抓取/复用登录态时使用） */
+    persistent: z.boolean().optional(),
+    /** v4 增量：持久化 profile 目录名（服务层限定在受控目录下） */
+    profile: z.string().min(1).max(120).optional(),
   })
   .strict();
 

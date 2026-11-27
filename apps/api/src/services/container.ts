@@ -17,6 +17,8 @@ import { probePlaywrightVersion, resolvePlaywrightCliPath, type PlaywrightVersio
 import { markStaleMcpSessions } from '../repositories/mcp.ts';
 import { loadSurfaces } from '../surfaces.ts';
 import { AgentService } from './agents.ts';
+import { AuthService } from './auth.ts';
+import { SystemService } from './systems.ts';
 import { CaseService } from './cases.ts';
 import { CliService } from './cli.ts';
 import { DatasetService } from './datasets.ts';
@@ -25,6 +27,7 @@ import { NlGenerationService } from './nl-generations.ts';
 import { NlService } from './nl.ts';
 import { BaselineService, ComparisonService } from './regression.ts';
 import { RunService } from './runs.ts';
+import { SemanticService } from './semantics.ts';
 import { SuiteService } from './suites.ts';
 
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
@@ -61,9 +64,14 @@ export interface AppServices {
   agents: AgentService;
   mcp: McpService;
   cli: CliService;
+  /** v4：被测系统与登录态 */
+  systems: SystemService;
+  auth: AuthService;
   /** NL 用例（R6） */
   nl: NlService;
   nlGenerations: NlGenerationService;
+  /** v5：业务语义（多步骤组合复用） */
+  semantics: SemanticService;
   healthCheck(): 'ok' | 'error';
 }
 
@@ -112,12 +120,37 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
   }
 
   const nl = new NlService({ db, config, engine });
+  // v5：语义服务只依赖 db/engine/nl（生成任务由 NlGenerationService 的 *ForTarget 承担，避免构造环）
+  const semantics = new SemanticService({ db, engine, nl });
   const cases = new CaseService({ db, engine, nl });
   const datasets = new DatasetService(db);
   const suites = new SuiteService(db);
+
+  // v4：系统/登录态服务。runs 依赖 auth，auth 又要查询“正在跑的 run 占用了哪些档案”，
+  // 因此用一个可变持有者打破构造顺序（运行期才解引用，绝不会在构造期间调用）。
+  const runsHolder: { current: RunService | null } = { current: null };
+  const systems = new SystemService({ db });
+  const cli = new CliService({
+    db,
+    surfaces,
+    dataDir: config.dataDir,
+    enableUnsafeTools: config.enableUnsafeTools,
+    authAllowLocalBrowser: config.authAllowLocalBrowser,
+    log: (message) => logger('info', message),
+  });
+  const auth = new AuthService({
+    db,
+    config,
+    engine,
+    cli,
+    activeProfileIds: () => runsHolder.current?.activeAuthProfileIds() ?? new Set<string>(),
+    log: (message) => logger('info', message),
+  });
+
   const runs = new RunService({
     db,
     nl,
+    auth,
     engine,
     config: {
       dataDir: config.dataDir,
@@ -131,6 +164,7 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     },
     log: (message) => logger('info', message),
   });
+  runsHolder.current = runs;
   const baselines = new BaselineService(db);
   const comparisons = new ComparisonService(db);
   const agents = new AgentService({
@@ -147,14 +181,6 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     maxSessions: config.mcpMaxSessions,
     log: (message) => logger('info', message),
   });
-  const cli = new CliService({
-    db,
-    surfaces,
-    dataDir: config.dataDir,
-    enableUnsafeTools: config.enableUnsafeTools,
-    log: (message) => logger('info', message),
-  });
-
   runs.recover();
   const nlGenerations = new NlGenerationService({ db, config, nl });
   const nlRecovery = nlGenerations.recover();
@@ -183,8 +209,11 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     agents,
     mcp,
     cli,
+    systems,
+    auth,
     nl,
     nlGenerations,
+    semantics,
     healthCheck: () => (checkDatabase(db) ? 'ok' : 'error'),
   };
 

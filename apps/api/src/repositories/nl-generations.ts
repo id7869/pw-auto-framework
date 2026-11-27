@@ -1,6 +1,10 @@
 /**
  * NL 生成任务仓储（nl_generations 表；7 态 + 租约 + 快照）。
  * 契约：docs/api-contract.md §12.3 / 附录 A.8、§11 增量表。
+ *
+ * v5 泛化：目标从「固定 case」升级为 (target_kind, target_id)，支持 case | semantic 双目标。
+ * 既有 case 语义的入口（*ForCase）保留为薄封装，避免上层 services 一次性全改；
+ * 新增 *ForTarget 入口供语义（semantic）目标复用同一套状态机。
  */
 
 import type { DatabaseSync } from 'node:sqlite';
@@ -12,18 +16,24 @@ import type {
   NlGenerator,
   NlOrigin,
   NlSourceRecord,
+  NlTargetKind,
   NlWarning,
   Page,
   StepOrigin,
 } from '@pw-auto/contracts';
 import { paginate } from '../db/paginate.ts';
 import { get, run, type SqlValue } from '../db/sql.ts';
+import { AppError } from '../errors.ts';
 import { jsonText, safeJsonParse } from '../utils.ts';
 import { buildNlLines, deriveNlStatus, nlSourceHash } from '../nl/model.ts';
 
+/** 缺省目标类型：兼容 v5 前的数据与调用方（旧记录全部是 case 目标） */
+const DEFAULT_TARGET_KIND: NlTargetKind = 'case';
+
 interface NlGenerationRow {
   id: string;
-  case_id: string;
+  target_kind: string;
+  target_id: string;
   generator: string;
   status: string;
   source_hash: string;
@@ -52,9 +62,13 @@ interface NlGenerationRow {
 
 function mapGeneration(row: NlGenerationRow): NlGeneration {
   const hints = safeJsonParse<Record<string, string> | null>(row.hints_json, null);
+  const targetKind = row.target_kind as NlTargetKind;
   return {
     id: row.id,
-    caseId: row.case_id,
+    targetKind,
+    targetId: row.target_id,
+    // 兼容别名：case 目标继续输出 caseId（v5 前的调用方按该字段断言）
+    ...(targetKind === 'case' ? { caseId: row.target_id } : {}),
     generator: row.generator as NlGenerator,
     status: row.status as NlGenerationStatus,
     sourceHash: row.source_hash,
@@ -83,7 +97,12 @@ function mapGeneration(row: NlGenerationRow): NlGeneration {
 }
 
 export interface InsertNlGenerationInput {
-  caseId: string;
+  /** v5 增量：目标类型（缺省 = case，兼容 v5 前的调用方） */
+  targetKind?: NlTargetKind;
+  /** v5 增量：目标 id（case 或 semantic 的 id）；与兼容别名 caseId 至少提供一个 */
+  targetId?: string;
+  /** 兼容别名（v5 前只有 case 目标）：targetKind=case 时可只传 caseId */
+  caseId?: string;
   generator: NlGenerator;
   status: NlGenerationStatus;
   sourceHash: string;
@@ -94,15 +113,29 @@ export interface InsertNlGenerationInput {
   origin?: NlOrigin | null;
 }
 
+/** 解析目标：targetId 优先，其次兼容别名 caseId；两者皆缺 → 422（不静默写空） */
+function resolveTarget(input: InsertNlGenerationInput): { kind: NlTargetKind; id: string } {
+  const kind = input.targetKind ?? DEFAULT_TARGET_KIND;
+  const id = input.targetId ?? input.caseId;
+  if (id === undefined || id === '') {
+    throw new AppError('VALIDATION_FAILED', '生成任务缺少目标 id：必须提供 targetId（或兼容别名 caseId）', [
+      { path: 'targetId', message: '目标 id 不能为空' },
+    ]);
+  }
+  return { kind, id };
+}
+
 export function insertNlGeneration(db: DatabaseSync, id: string, input: InsertNlGenerationInput, now: string): NlGeneration {
+  const target = resolveTarget(input);
   run(
     db,
-    `INSERT INTO nl_generations(id, case_id, generator, status, source_hash, origin, lease_attempts,
+    `INSERT INTO nl_generations(id, target_kind, target_id, generator, status, source_hash, origin, lease_attempts,
        case_name, nl_text, dataset_columns_json, hints_json, warnings_json, fallback, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '[]', 0, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '[]', 0, ?, ?)`,
     [
       id,
-      input.caseId,
+      target.kind,
+      target.id,
       input.generator,
       input.status,
       input.sourceHash,
@@ -125,13 +158,15 @@ export function getNlGenerationById(db: DatabaseSync, id: string): NlGeneration 
   return row ? mapGeneration(row) : null;
 }
 
-export function listNlGenerationsForCase(
+/** 某目标的历史任务（v5：target_kind/target_id 双列定位；targetKind 由参数限定，query.targetKind 不参与） */
+export function listNlGenerationsForTarget(
   db: DatabaseSync,
-  caseId: string,
+  targetKind: NlTargetKind,
+  targetId: string,
   query: NlGenerationListQuery,
 ): Page<NlGeneration> {
-  const where = ['case_id = ?'];
-  const params: SqlValue[] = [caseId];
+  const where = ['target_kind = ?', 'target_id = ?'];
+  const params: SqlValue[] = [targetKind, targetId];
   const statuses = query.status === undefined ? null : query.status.split(',').map((item) => item.trim()).filter(Boolean);
   if (statuses !== null && statuses.length > 0) {
     where.push(`status IN (${statuses.map(() => '?').join(',')})`);
@@ -152,12 +187,26 @@ export function listNlGenerationsForCase(
   });
 }
 
+/** 兼容入口：case 目标的列表（等价于 listNlGenerationsForTarget(db, 'case', caseId, query)） */
+export function listNlGenerationsForCase(
+  db: DatabaseSync,
+  caseId: string,
+  query: NlGenerationListQuery,
+): Page<NlGeneration> {
+  return listNlGenerationsForTarget(db, 'case', caseId, query);
+}
+
 export function listNlQueue(db: DatabaseSync, statuses: readonly string[], query: NlGenerationQueueQuery): Page<NlGeneration> {
   const where: string[] = [];
   const params: SqlValue[] = [];
   if (statuses.length > 0) {
     where.push(`status IN (${statuses.map(() => '?').join(',')})`);
     params.push(...statuses);
+  }
+  // v5：队列可按目标类型过滤（缺省 = 全部；旧记录 target_kind 已回填为 case）
+  if (query.targetKind !== undefined) {
+    where.push('target_kind = ?');
+    params.push(query.targetKind);
   }
   return paginate<NlGeneration>({
     db,
@@ -174,32 +223,57 @@ export function listNlQueue(db: DatabaseSync, statuses: readonly string[], query
   });
 }
 
-export function activeNlGenerationForCase(db: DatabaseSync, caseId: string): NlGeneration | null {
+export function activeNlGenerationForTarget(
+  db: DatabaseSync,
+  targetKind: NlTargetKind,
+  targetId: string,
+): NlGeneration | null {
   const row = get<NlGenerationRow>(
     db,
-    `SELECT * FROM nl_generations WHERE case_id = ? AND status IN ('queued','running','ready')
+    `SELECT * FROM nl_generations WHERE target_kind = ? AND target_id = ? AND status IN ('queued','running','ready')
      ORDER BY created_at DESC, id DESC LIMIT 1`,
-    [caseId],
+    [targetKind, targetId],
   );
   return row ? mapGeneration(row) : null;
+}
+
+export function latestAcceptedNlGenerationForTarget(
+  db: DatabaseSync,
+  targetKind: NlTargetKind,
+  targetId: string,
+): NlGeneration | null {
+  const row = get<NlGenerationRow>(
+    db,
+    `SELECT * FROM nl_generations WHERE target_kind = ? AND target_id = ? AND status = 'accepted'
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [targetKind, targetId],
+  );
+  return row ? mapGeneration(row) : null;
+}
+
+export function latestNlGenerationForTarget(
+  db: DatabaseSync,
+  targetKind: NlTargetKind,
+  targetId: string,
+): NlGeneration | null {
+  const row = get<NlGenerationRow>(
+    db,
+    'SELECT * FROM nl_generations WHERE target_kind = ? AND target_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
+    [targetKind, targetId],
+  );
+  return row ? mapGeneration(row) : null;
+}
+
+export function activeNlGenerationForCase(db: DatabaseSync, caseId: string): NlGeneration | null {
+  return activeNlGenerationForTarget(db, 'case', caseId);
 }
 
 export function latestAcceptedNlGeneration(db: DatabaseSync, caseId: string): NlGeneration | null {
-  const row = get<NlGenerationRow>(
-    db,
-    `SELECT * FROM nl_generations WHERE case_id = ? AND status = 'accepted' ORDER BY created_at DESC, id DESC LIMIT 1`,
-    [caseId],
-  );
-  return row ? mapGeneration(row) : null;
+  return latestAcceptedNlGenerationForTarget(db, 'case', caseId);
 }
 
 export function latestNlGeneration(db: DatabaseSync, caseId: string): NlGeneration | null {
-  const row = get<NlGenerationRow>(
-    db,
-    'SELECT * FROM nl_generations WHERE case_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
-    [caseId],
-  );
-  return row ? mapGeneration(row) : null;
+  return latestNlGenerationForTarget(db, 'case', caseId);
 }
 
 export interface NlGenerationPatch {
@@ -274,22 +348,29 @@ export function updateNlGeneration(db: DatabaseSync, id: string, patch: NlGenera
   return updated;
 }
 
-/** 由 cases 表读取 stepOrigin（避免 cases repo ↔ nl repo 循环依赖） */
-function stepOriginOfCase(db: DatabaseSync, caseId: string): StepOrigin | null {
-  const row = get<{ step_origin_json: string | null }>(db, 'SELECT step_origin_json FROM cases WHERE id = ?', [caseId]);
+/**
+ * 由目标表读取 stepOrigin（避免仓储之间的循环依赖）。
+ * case → cases.step_origin_json；semantic → semantics.step_origin_json。
+ */
+function stepOriginOfTarget(db: DatabaseSync, targetKind: NlTargetKind, targetId: string): StepOrigin | null {
+  const row =
+    targetKind === 'case'
+      ? get<{ step_origin_json: string | null }>(db, 'SELECT step_origin_json FROM cases WHERE id = ?', [targetId])
+      : get<{ step_origin_json: string | null }>(db, 'SELECT step_origin_json FROM semantics WHERE id = ?', [targetId]);
   if (!row || row.step_origin_json === null) return null;
   return safeJsonParse<StepOrigin | null>(row.step_origin_json, null);
 }
 
-/** 读取时派生 NlSource（status/lines/warnings 由任务历史 + 文本哈希唯一决定） */
-export function deriveNlSourceForCase(
+/** 读取时派生 NlSource（status/lines 由任务历史 + 文本哈希唯一决定）；v5：目标类型可指定 */
+export function deriveNlSourceForTarget(
   db: DatabaseSync,
-  caseId: string,
+  targetKind: NlTargetKind,
+  targetId: string,
   record: NlSourceRecord,
 ): NlSourceRecord & { status: ReturnType<typeof deriveNlStatus>; lines: ReturnType<typeof buildNlLines> } {
-  const active = activeNlGenerationForCase(db, caseId);
-  const accepted = latestAcceptedNlGeneration(db, caseId);
-  const latest = latestNlGeneration(db, caseId);
+  const active = activeNlGenerationForTarget(db, targetKind, targetId);
+  const accepted = latestAcceptedNlGenerationForTarget(db, targetKind, targetId);
+  const latest = latestNlGenerationForTarget(db, targetKind, targetId);
   const currentHash = nlSourceHash(record.text);
   const status = deriveNlStatus({
     text: record.text,
@@ -303,6 +384,15 @@ export function deriveNlSourceForCase(
     ...record,
     sourceHash: currentHash,
     status,
-    lines: buildNlLines(record.text, stepOriginOfCase(db, caseId), unmapped),
+    lines: buildNlLines(record.text, stepOriginOfTarget(db, targetKind, targetId), unmapped),
   };
+}
+
+/** 兼容入口：case 目标的 NlSource 派生 */
+export function deriveNlSourceForCase(
+  db: DatabaseSync,
+  caseId: string,
+  record: NlSourceRecord,
+): NlSourceRecord & { status: ReturnType<typeof deriveNlStatus>; lines: ReturnType<typeof buildNlLines> } {
+  return deriveNlSourceForTarget(db, 'case', caseId, record);
 }

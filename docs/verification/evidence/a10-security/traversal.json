@@ -1,0 +1,41 @@
+{
+  "payload": {
+    "status": 413,
+    "body": {
+      "error": {
+        "code": "PAYLOAD_TOO_LARGE",
+        "message": "请求体超过上限 1024 KiB",
+        "requestId": "req_83c572c9-b874-4fc3-a8d8-5c5dd7bcc8dd"
+      }
+    }
+  },
+  "pathParamIgnored": {
+    "status": 200,
+    "bytes": 666,
+    "artifactSize": 666
+  },
+  "traversalArtifactId": {
+    "status": 404,
+    "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"产物不存在：../../package.json\",\"requestId\":\"req_1ba42319-1366-4043-a4ed-0cde3ab40a51\"}}"
+  },
+  "workspaceWindows": {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "尚无脚手架产物，请先 POST /api/v1/agents/scaffolds",
+        "requestId": "req_699476e4-5d81-4c35-bc4e-5dad1cad5f00"
+      }
+    }
+  },
+  "workspaceUp": {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "尚无脚手架产物，请先 POST /api/v1/agents/scaffolds",
+        "requestId": "req_fb90c23a-5850-4f19-a6d1-8864a6081239"
+      }
+    }
+  }
+}

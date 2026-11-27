@@ -78,6 +78,46 @@ export const metaResponseSchema = z
           .strict(),
         sse: z.boolean(),
         unsafeTools: z.boolean(),
+        /**
+         * v4 增量（保持 optional，纯增量）：被测系统与登录态能力。
+         * 旧响应（不返回该字段）仍然合法；t5 装配后恒返回。
+         */
+        auth: z
+          .object({
+            enabled: z.boolean(),
+            /** 已配置的被测系统数量（只读统计；不含名称/地址） */
+            systems: z.number().int().nonnegative(),
+            capture: z
+              .object({
+                /** 手工上传 storageState */
+                upload: z.boolean(),
+                /** 官方 CLI state-save（P0 实测：仅 cookies + localStorage） */
+                cli: z.boolean(),
+                /** 官方 MCP storage 能力组 */
+                mcp: z.boolean(),
+                /** 本机浏览器 CDP 抓取（唯一可能带 IndexedDB 的通道） */
+                localBrowser: z.boolean(),
+              })
+              .strict(),
+          })
+          .strict()
+          .optional(),
+        /**
+         * v5 增量（保持 optional，纯增量）：业务语义（多步骤组合复用）。
+         * 旧响应（不返回该字段）仍然合法；语义能力装配后恒返回。
+         */
+        semantics: z
+          .object({
+            enabled: z.boolean(),
+            /** 已装配的（未软删）业务语义数量：只读统计（可选，不虚构） */
+            count: z.number().int().nonnegative().optional(),
+            /** 编译期展开深度上限（与 SEMANTIC_LIMITS.maxDepth 同源，禁止写死不同数字） */
+            maxDepth: z.number().int().min(1),
+            /** 编译期展开后的原子步骤上限（SEMANTIC_LIMITS.maxExpandedSteps） */
+            maxExpandedSteps: z.number().int().min(1),
+          })
+          .strict()
+          .optional(),
       })
       .strict(),
   })
@@ -89,6 +129,8 @@ export const browserNameSchema = z.enum(BROWSERS);
 
 /** 服务端能力探测结果（内部用，同时决定 /meta 的 enabled 字段） */
 export interface SurfaceAvailability {
+  /** v4 增量：被测系统 + 登录态能力（capture 明细由服务层按环境探测） */
+  auth: boolean;
   mcp: boolean;
   cli: boolean;
   agents: boolean;

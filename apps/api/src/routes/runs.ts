@@ -27,7 +27,9 @@ export function registerRunRoutes(router: Router, services: AppServices): void {
   router.post('/api/v1/runs', async (ctx) => {
     const key = idempotencyKeyOf(ctx);
     const body = await ctx.json<CreateRunRequest>(createRunRequestSchema);
-    const result = services.runs.create(body, key, ctx.actor);
+    // v4：建 run 前做登录态预检（不可用/过期/配方缺失 → 4xx，不落库）
+    const authWarnings = await services.runs.precheckAuth(body);
+    const result = services.runs.create(body, key, ctx.actor, authWarnings);
     sendData(ctx.res, result.replayed ? 200 : 202, result.run, ctx.requestId, idempotencyHeaders(key, result.replayed));
   });
 

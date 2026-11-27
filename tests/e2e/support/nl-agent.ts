@@ -4,14 +4,18 @@
  * 只做协议级动作：创建生成任务 → claim（租约）→ submit（steps + stepOrigin）→（可选）accept。
  * 不调用任何模型端点，不直连浏览器；所有断言留在 spec 内。
  */
-import type { Case, CaseStep, NlGeneration, NlSource } from './types.ts';
+import type { Case, CaseStep, NlGeneration, NlSource, Semantic } from './types.ts';
 import {
   acceptNlGeneration,
+  acceptSemanticNlGeneration,
   claimNlGeneration,
   createNlGeneration,
+  createSemanticNlGeneration,
   getCase,
   getNl,
+  getSemanticNl,
   listNlGenerationsForCase,
+  listSemanticNlGenerations,
   submitNlGeneration,
   unwrap,
 } from './api.ts';
@@ -23,6 +27,8 @@ export interface AgentSubmission {
   stepOrigin?: Record<string, { nlLine: number }>;
   datasetId?: string;
   generatorVersion?: string;
+  /** v5：语义目标的参数取值（键必须是目标语义或其引用语义已声明的参数名） */
+  params?: Record<string, string>;
 }
 
 export interface GenerationBundle {
@@ -102,4 +108,52 @@ export async function readNl(caseId: string): Promise<NlSource> {
 
 export async function readCase(caseId: string): Promise<Case> {
   return getCase(caseId);
+}
+
+// ── 业务语义（v5）：与用例共用同一生成状态机，只是目标类型不同 ──────────────────
+
+/** 创建语义生成任务（202 queued） */
+export async function createSemanticGeneration(semanticId: string): Promise<NlGeneration> {
+  return unwrap<NlGeneration>(await createSemanticNlGeneration(semanticId, { generator: 'agent' }));
+}
+
+/** 领取并提交：把语义的 queued 任务推进到 ready（模拟外部 agent） */
+export async function completeQueuedSemanticGeneration(
+  semanticId: string,
+  submission: AgentSubmission,
+): Promise<NlGeneration> {
+  const list = generationItems(await listSemanticNlGenerations(semanticId));
+  const queued = list
+    .filter((item) => item.status === 'queued')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .at(-1);
+  if (queued === undefined) throw new Error('没有可领取的 queued 语义生成任务');
+  const claimed = unwrap<NlGeneration>(await claimNlGeneration(queued.id));
+  return unwrap<NlGeneration>(
+    await submitNlGeneration(queued.id, {
+      leaseId: claimed.leaseId ?? '',
+      steps: submission.steps ?? [],
+      generatorVersion: submission.generatorVersion ?? 'pw-e2e-agent/1.0.0',
+      ...(submission.stepOrigin === undefined ? {} : { stepOrigin: submission.stepOrigin }),
+      ...(submission.code === undefined ? {} : { code: submission.code }),
+      ...(submission.warnings === undefined ? {} : { warnings: submission.warnings }),
+      ...(submission.params === undefined ? {} : { params: submission.params }),
+    }),
+  );
+}
+
+/** 提交后接受（人审门禁路径），返回接受后的语义 */
+export async function acceptSemantic(
+  semanticId: string,
+  generationId: string,
+  body: { force?: boolean } = {},
+): Promise<Semantic> {
+  const result = unwrap<{ semantic: Semantic; generation: NlGeneration }>(
+    await acceptSemanticNlGeneration(semanticId, generationId, body),
+  );
+  return result.semantic;
+}
+
+export async function readSemanticNl(semanticId: string): Promise<NlSource> {
+  return unwrap<NlSource>(await getSemanticNl(semanticId));
 }

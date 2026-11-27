@@ -1,0 +1,4 @@
+chrome(global) baseline=16 after=16
+chrome(dataDir marker) after=0
+session=mcps_17ed6b3225631eec8d912155e9a2ede1 workDir=C:\Users\chengyx\AppData\Local\Temp\pw-e2e-acceptance\data\mcp\mcps_17ed6b3225631eec8d912155e9a2ede1
+getAfterClose=200

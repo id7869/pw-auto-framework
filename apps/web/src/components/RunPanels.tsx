@@ -3,7 +3,7 @@
  * 只展示后端返回的官方 JSON 报告派生字段，不在前端重算状态。
  */
 import { useState } from 'react';
-import type { Artifact, Run, RunItem, RunItemAttempt, RunStats } from '../api/types.ts';
+import type { Artifact, Run, RunItem, RunItemAttempt, RunItemStep, RunStats } from '../api/types.ts';
 import { ARTIFACT_KIND_LABELS, BASELINE_SCOPE_LABELS, ATTEMPT_STATUS_LABELS } from '../lib/labels.ts';
 import { formatArgv } from '../lib/argv.ts';
 import { stripAnsi } from '../lib/ansi.ts';
@@ -290,22 +290,8 @@ export function AttemptCard({
       )}
       {attempt.steps.length > 0 ? (
         <div className="attempt-steps">
-          <p className="label">步骤（官方 test.step）</p>
-          <ol>
-            {attempt.steps.map((step, index) => (
-              <li key={`${step.title}:${String(index)}`}>
-                <span className={step.error ? 'step-failed' : undefined}>
-                  <PlainText text={step.title} />
-                </span>
-                <span className="muted"> · {formatDuration(step.durationMs)}</span>
-                {step.error ? (
-                  <div className="step-error">
-                    <PlainText text={step.error} />
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ol>
+          <p className="label">步骤（官方 test.step；业务语义父步骤可展开内部子步骤）</p>
+          <RunStepList steps={attempt.steps} />
         </div>
       ) : null}
       {attempt.attachments.length > 0 ? (
@@ -357,6 +343,53 @@ export function AttemptCard({
         </details>
       ) : null}
     </article>
+  );
+}
+
+/**
+ * 防御性解析官方 JSON 报告的嵌套步骤：只保留 title/durationMs/error/steps。
+ * 业务语义在编译期展开为嵌套 test.step（box + params），父步骤的 steps 即内部子步骤。
+ */
+export function normalizeRunSteps(raw: unknown): RunItemStep[] {
+  if (!Array.isArray(raw)) return [];
+  const steps: RunItemStep[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const title = typeof record['title'] === 'string' ? record['title'] : '';
+    if (title === '') continue;
+    const rawDuration = record['durationMs'];
+    const durationMs =
+      typeof rawDuration === 'number' && Number.isFinite(rawDuration) ? rawDuration : 0;
+    const error = typeof record['error'] === 'string' ? record['error'] : null;
+    const children = normalizeRunSteps(record['steps']);
+    steps.push({ title, durationMs, error, ...(children.length > 0 ? { steps: children } : {}) });
+  }
+  return steps;
+}
+
+/** 递归渲染步骤树（父步骤 → 内部子步骤），不重算状态、只展示官方报告字段 */
+export function RunStepList({ steps, depth = 0 }: { steps: RunItemStep[]; depth?: number }) {
+  return (
+    <ol className={depth > 0 ? 'step-children' : undefined}>
+      {steps.map((step, index) => {
+        const children = normalizeRunSteps(step.steps);
+        return (
+          <li key={`${step.title}:${String(index)}`}>
+            <span className={step.error ? 'step-failed' : undefined}>
+              <PlainText text={step.title} />
+            </span>
+            <span className="muted"> · {formatDuration(step.durationMs)}</span>
+            {step.error ? (
+              <div className="step-error">
+                <PlainText text={step.error} />
+              </div>
+            ) : null}
+            {children.length > 0 ? <RunStepList steps={children} depth={depth + 1} /> : null}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 

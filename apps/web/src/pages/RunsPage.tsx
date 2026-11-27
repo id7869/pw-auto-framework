@@ -12,6 +12,7 @@ import { navigate, useRoute } from '../hooks/use-route.ts';
 import { formatDateTime, runDurationMs, shortId } from '../lib/format.ts';
 import { RUN_STATUS_LABELS } from '../lib/labels.ts';
 import { hrefForRun } from '../lib/hash-router.ts';
+import { AuthBadges } from '../components/AuthBadges.tsx';
 import { RunDialog } from '../components/RunDialog.tsx';
 import {
   ConfirmButton,
@@ -232,7 +233,8 @@ export function RunsPage() {
                           {run.datasetId ? <div className="muted mono break-all cell-sub">数据集 {run.datasetId}</div> : null}
                         </td>
                         <td>
-                          <StatusPill status={run.status} />
+                          <StatusPill status={run.status} />{' '}
+                      <AuthBadges plan={run.auth} />
                           {run.queuePosition !== null ? <div className="muted">排队位次 {run.queuePosition}</div> : null}
                           {run.cancelRequestedAt && cancellable ? <div className="field-warning">已请求取消</div> : null}
                         </td>

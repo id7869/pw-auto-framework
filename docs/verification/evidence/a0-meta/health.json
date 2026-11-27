@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "headers": {
+    "cache-control": "no-store",
+    "connection": "keep-alive",
+    "content-length": "132",
+    "content-type": "application/json; charset=utf-8",
+    "date": "Fri, 27 Nov 2026 06:39:28 GMT",
+    "keep-alive": "timeout=5",
+    "x-request-id": "req_6b9c0065-6c94-496c-8a28-0b9dbbc3a1cc"
+  },
+  "data": {
+    "status": "ok",
+    "uptimeMs": 2627,
+    "db": "ok",
+    "version": "0.1.0"
+  }
+}

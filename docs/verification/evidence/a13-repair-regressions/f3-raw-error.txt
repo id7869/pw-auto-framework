@@ -1,0 +1,23 @@
+Error: [2mexpect([22m[31mlocator[39m[2m).[22mtoHaveText[2m([22m[32mexpected[39m[2m)[22m failed
+
+Locator:  getByTestId('hello')
+Expected: [32m"必然不匹配的文案（A13-F3）"[39m
+Received: [31m"你好，自动化"[39m
+Timeout:  5000ms
+
+Call log:
+[2m  - Expect "toHaveText" getByTestId('hello') with timeout 5000ms[22m
+[2m  - waiting for getByTestId('hello')[22m
+[2m    14 × locator resolved to <p data-testid="hello">你好，自动化</p>[22m
+[2m       - unexpected value "你好，自动化"[22m
+
+
+  15 |       });
+  16 |       await test.step("步骤 2/2：断言文本", async () => {
+> 17 |         await expect(page.getByTestId("hello")).toHaveText("必然不匹配的文案（A13-F3）");
+     |                                                 ^
+  18 |       });
+  19 |     });
+  20 |   });
+    at C:\Users\chengyx\AppData\Local\Temp\pw-e2e-acceptance\data\runs\run_a25a9e7d54872836f60e15c109817383\case-0\specs\case_c529ceeff9a93ba7430974567003badc.spec.ts:17:49
+    at C:\Users\chengyx\AppData\Local\Temp\pw-e2e-acceptance\data\runs\run_a25a9e7d54872836f60e15c109817383\case-0\specs\case_c529ceeff9a93ba7430974567003badc.spec.ts:16:7

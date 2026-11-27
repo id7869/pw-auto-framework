@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import {
   CLI_ALLOW_COMMANDS,
   CLI_DENY_COMMANDS,
+  CLI_LOCAL_ATTACH_COMMANDS,
   CLI_NEEDS_CONFIRM_COMMANDS,
   classifyCliCommand,
   type CliCommandsResponse,
@@ -27,6 +28,8 @@ export interface CliServiceDeps {
   surfaces: SurfaceBundle;
   dataDir: string;
   enableUnsafeTools: boolean;
+  /** v4：是否允许接管本机真实浏览器（attach / CDP 抓取），默认 false */
+  authAllowLocalBrowser?: boolean;
   log: (message: string) => void;
 }
 
@@ -35,6 +38,7 @@ export class CliService {
   private readonly surfaces: SurfaceBundle;
   private readonly dataDir: string;
   private readonly enableUnsafeTools: boolean;
+  private readonly authAllowLocalBrowser: boolean;
   private readonly log: (message: string) => void;
   private readonly cliRoot: string;
   private readonly defaultWorkDir: string;
@@ -44,6 +48,7 @@ export class CliService {
     this.surfaces = deps.surfaces;
     this.dataDir = deps.dataDir;
     this.enableUnsafeTools = deps.enableUnsafeTools;
+    this.authAllowLocalBrowser = deps.authAllowLocalBrowser === true;
     this.log = deps.log;
     this.cliRoot = ensureDir(join(this.dataDir, 'cli'));
     this.defaultWorkDir = this.cliRoot;
@@ -66,15 +71,22 @@ export class CliService {
     const command = input.argv[0] ?? '';
     const role = classifyCliCommand(command);
     if (role === 'deny') {
-      throw new AppError('CAPABILITY_DISABLED', `命令被禁止：${command}（安装类/连接本机真实浏览器类命令不允许通过 API 执行）`);
+      throw new AppError('CAPABILITY_DISABLED', `命令被禁止：${command}（安装类/未证实命令不允许通过 API 执行）`);
     }
     if (role === 'unknown') {
       throw new AppError('CAPABILITY_DISABLED', `命令不在白名单内：${command}`);
     }
+    // v4：接管本机真实浏览器（attach）必须显式开启，默认关闭 → 403（先于 needsConfirm 判定）
+    if ((CLI_LOCAL_ATTACH_COMMANDS as readonly string[]).includes(command) && !this.authAllowLocalBrowser) {
+      throw new AppError(
+        'CAPABILITY_DISABLED',
+        `命令 ${command} 需显式开启本机浏览器接管（PW_AUTH_ALLOW_LOCAL_BROWSER=1）`,
+      );
+    }
     if (role === 'needsConfirm' && (!this.enableUnsafeTools || input.confirm !== true)) {
       throw new AppError(
         'CAPABILITY_DISABLED',
-        `命令 ${command} 等价任意代码执行：需 PW_ENABLE_UNSAFE_TOOLS=1 且请求体 confirm:true`,
+        `命令 ${command} 需二次确认：需 PW_ENABLE_UNSAFE_TOOLS=1 且请求体 confirm:true`,
       );
     }
 

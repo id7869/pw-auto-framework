@@ -209,8 +209,10 @@ test.describe('A17 通用 skill 与官方入口安全', () => {
     expect(cliCommands.status).toBe(200);
     const commands = unwrap<{ allow: string[]; needsConfirm: string[]; deny: string[] }>(cliCommands);
     expect(commands.allow.length).toBe(72);
-    expect(commands.needsConfirm.length).toBe(2);
-    expect(commands.deny.length).toBe(4);
+    // v4：attach 由 deny 移入 needsConfirm → 档位为 3/3（与 a8-cli.spec.ts:79-80、surfaces.test.ts:482-483 同一口径）
+    // 精确值断言（不放宽为 >=/动态长度），以后改档位必须同步这三处，防止悄悄漏测
+    expect(commands.needsConfirm.length).toBe(3);
+    expect(commands.deny.length).toBe(3);
     const unsafeCli = await http('POST', '/api/v1/cli/exec', { body: { argv: ['run-code', 'console.log(1)'] } });
     expect(unsafeCli.status).toBe(403);
     expect(errorCodeOf(unsafeCli)).toBe('CAPABILITY_DISABLED');

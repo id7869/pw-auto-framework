@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useApi } from '../api/context.tsx';
 import type { ApiErrorInfo } from '../api/http.ts';
-import type { Case, CaseValidateResult, Dataset } from '../api/types.ts';
+import type { Case, CaseValidateResult, Dataset, SemanticListItem } from '../api/types.ts';
 import type { PageResult } from '../api/types.ts';
 import { useApiResource } from '../hooks/use-api-resource.ts';
 import { navigate, useRoute } from '../hooks/use-route.ts';
@@ -25,6 +25,7 @@ import { RunDialog } from '../components/RunDialog.tsx';
 import { NlCaseEditor } from './NlCaseEditor.tsx';
 import {
   Card,
+  CheckboxField,
   CodeText,
   ErrorState,
   FormErrors,
@@ -40,7 +41,17 @@ import {
 const EMPTY_DATASETS: PageResult<Dataset> = { items: [], nextCursor: null, hasMore: false };
 
 function emptyCaseForm(): CaseFormValues {
-  return { name: '', description: '', mode: 'steps', steps: [], code: '', tagsText: '', status: 'active' };
+  return {
+    name: '',
+    description: '',
+    mode: 'steps',
+    steps: [],
+    code: '',
+    tagsText: '',
+    status: 'active',
+    systemId: '',
+    authMode: 'inherit',
+  };
 }
 
 function fromCase(item: Case): CaseFormValues {
@@ -52,6 +63,8 @@ function fromCase(item: Case): CaseFormValues {
     code: item.code ?? '',
     tagsText: formatTagsInput(item.tags ?? []),
     status: item.status === 'archived' ? 'archived' : 'active',
+    systemId: item.systemId ?? '',
+    authMode: item.authMode === 'none' ? 'none' : 'inherit',
   };
 }
 
@@ -90,6 +103,13 @@ export function CaseEditorPage() {
   const datasetsResource = useApiResource<PageResult<Dataset>>(
     () => (caseId ? api.listDatasets(caseId, { limit: 100 }) : Promise.resolve({ ok: true as const, data: EMPTY_DATASETS })),
     [caseId],
+  );
+  // v4：系统下拉（决定登录态继承来源）
+  const systems = useApiResource(() => api.listSystems({ limit: 50 }), []);
+  // v5：可引用的业务语义（步骤编辑器用它渲染语义选择器与已声明参数）
+  const semantics = useApiResource<PageResult<SemanticListItem>>(
+    () => api.listSemantics({ limit: 100, order: 'asc' }),
+    [],
   );
 
   useEffect(() => {
@@ -317,6 +337,26 @@ export function CaseEditorPage() {
 
       <Card title="基本信息" description="名称必填；标签用于筛选，可为空。">
         <div className="form-grid">
+          <SelectField
+            id="case-system"
+            label="所属被测系统"
+            value={form.systemId ?? ''}
+            onChange={(value) => setField('systemId', value)}
+            options={[
+              { value: '', label: '（按首个 goto 域名自动推断）' },
+              ...systems.data?.items.map((system) => ({ value: system.id, label: system.name })) ?? [],
+            ]}
+            hint="决定登录态继承来源；推断命中多个系统时运行会被拒绝（SYSTEM_AMBIGUOUS）。"
+            disabled={saving}
+          />
+          <CheckboxField
+            id="case-auth-none"
+            label="不使用登录态"
+            checked={form.authMode === 'none'}
+            onChange={(checked) => setField('authMode', checked ? 'none' : 'inherit')}
+            hint="勾选后即使所属系统配置了登录态，本用例也不注入（公开页面用例）。"
+            disabled={saving}
+          />
           <TextField
             id="case-name"
             label="用例名称"
@@ -399,6 +439,8 @@ export function CaseEditorPage() {
             steps={form.steps}
             errors={errors}
             disabled={saving}
+            semantics={semantics.data?.items ?? []}
+            semanticsLoading={semantics.loading}
             onChange={(steps) => setField('steps', steps)}
           />
         ) : (

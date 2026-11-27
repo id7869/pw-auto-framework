@@ -1,0 +1,20 @@
+cwd=C:\Users\chengyx\AppData\Local\Temp\pw-e2e-acceptance\work\cli-direct
+version exit=0 stdout=Version 1.65.0
+list exit=0 stdout=(no browsers)
+open exit=0 stdout=### Browser `pw-e2e-direct` opened with pid 21648.
+### Ran Playwright code
+```js
+await page.goto('http://127.0.0.1:4174/?a=1&b=2');
+```
+### Page
+- Page URL: http://127.0.0.1:4174/?a=1&b=2
+- Page Title: 演示站
+- Console: 1 errors, 0 warnings
+### Snapshot
+- [Snapshot](.playwright-cli\page-2026-11-27T06-44-39-661Z.yml)
+### Events
+- New console entries: .playwright-cli\console-2026-11-27T06-44-39-522Z.lo stderr=(node:7120) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+snapshot exit=0 stdoutLen=1551
+close exit=0
+kill-all exit=0

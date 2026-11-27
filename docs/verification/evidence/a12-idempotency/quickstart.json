@@ -1,0 +1,71 @@
+{
+  "ok": true,
+  "caseId": "case_23d3d1c9c5fe4d3043e58bc650855885",
+  "runId": "run_2c5b8bfe239684556604cce33f0bc371",
+  "status": "passed",
+  "statusSequence": [
+    "running",
+    "passed"
+  ],
+  "stats": {
+    "expected": 1,
+    "unexpected": 0,
+    "flaky": 0,
+    "skipped": 0,
+    "durationMs": 2108
+  },
+  "itemKey": "case_23d3d1c9c5fe4d3043e58bc650855885",
+  "itemOutcome": "expected",
+  "endpointsUsed": [
+    "POST /api/v1/cases",
+    "POST /api/v1/runs",
+    "GET /api/v1/runs/run_:id",
+    "GET /api/v1/runs/run_:id/items"
+  ],
+  "totalCalls": 7,
+  "calls": [
+    {
+      "method": "POST",
+      "path": "/api/v1/cases",
+      "status": 201,
+      "durationMs": 78
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/runs",
+      "status": 202,
+      "durationMs": 9
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371",
+      "status": 200,
+      "durationMs": 8
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371",
+      "status": 200,
+      "durationMs": 7
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371",
+      "status": 200,
+      "durationMs": 5
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371",
+      "status": 200,
+      "durationMs": 5
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371/items?limit=100",
+      "status": 200,
+      "durationMs": 3
+    }
+  ],
+  "durationMs": 3350
+}

@@ -1,0 +1,77 @@
+{
+  "snapshot": [
+    {
+      "role": "generic",
+      "active": true,
+      "ref": "e1",
+      "children": [
+        {
+          "role": "heading",
+          "name": "演示站",
+          "level": 1,
+          "ref": "e2"
+        },
+        {
+          "role": "paragraph",
+          "ref": "e3",
+          "text": "你好，自动化"
+        },
+        {
+          "role": "list",
+          "ref": "e4",
+          "children": [
+            {
+              "role": "listitem",
+              "ref": "e5",
+              "text": "第一项"
+            },
+            {
+              "role": "listitem",
+              "ref": "e6",
+              "text": "第二项"
+            },
+            {
+              "role": "listitem",
+              "ref": "e7",
+              "text": "第三项"
+            }
+          ]
+        },
+        {
+          "role": "generic",
+          "ref": "e8",
+          "children": [
+            {
+              "role": "generic",
+              "ref": "e9",
+              "text": "名字"
+            },
+            {
+              "role": "textbox",
+              "name": "名字",
+              "ref": "e10"
+            },
+            {
+              "role": "generic",
+              "ref": "e11",
+              "text": "备注"
+            },
+            {
+              "role": "textbox",
+              "name": "备注",
+              "ref": "e12"
+            },
+            {
+              "role": "button",
+              "name": "提交",
+              "ref": "e13"
+            }
+          ]
+        },
+        {
+          "role": "paragraph"
+        }
+      ]
+    }
+  ]
+}

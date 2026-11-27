@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { Step } from '../api/types.ts';
+import type { SemanticListItem, Step } from '../api/types.ts';
 import { StepEditor } from './StepEditor.tsx';
 import { validateSteps } from '../lib/steps.ts';
 
@@ -57,5 +57,79 @@ describe('components/StepEditor（SSR 渲染）', () => {
     const output = renderToStaticMarkup(<StepEditor steps={steps} errors={[]} onChange={() => undefined} disabled />);
     expect(output).toContain('disabled');
     expect(output).toContain('disabled=""');
+  });
+});
+
+const semantics: SemanticListItem[] = [
+  {
+    id: 'sem_1',
+    name: '登录并进入首页',
+    description: '打开登录页、填写用户名、点击登录',
+    params: [
+      { name: 'username', required: true, description: '登录用户名' },
+      { name: 'welcome', defaultValue: '你好' },
+    ],
+    version: 1,
+    createdAt: '2026-11-27T02:00:00.000Z',
+    updatedAt: '2026-11-27T02:00:00.000Z',
+    deletedAt: null,
+    stepsCount: 4,
+    paramsCount: 2,
+    hasNl: true,
+  },
+];
+
+describe('components/StepEditor：业务语义行（v5）', () => {
+  it('选择器 + 仅按已声明参数渲染入参 + 步数预览', () => {
+    const semanticSteps: Step[] = [
+      { id: 'st_1', action: 'semantic', semanticId: 'sem_1', args: { username: '{{名字}}' } },
+    ];
+    const output = renderToStaticMarkup(
+      <StepEditor steps={semanticSteps} errors={[]} semantics={semantics} onChange={() => undefined} />,
+    );
+    expect(output).toContain('第 1 步 · 业务语义');
+    expect(output).toContain('引用的业务语义');
+    expect(output).toContain('登录并进入首页（4 步 / 2 参数）');
+    // 只渲染已声明的两个参数，不渲染任意参数名
+    expect(output).toContain('参数 username（必填）');
+    expect(output).toContain('参数 welcome');
+    expect(output).toContain('{{名字}}');
+    expect(output).toContain('编译后展开 4 步');
+    expect(output).not.toContain('参数 phone');
+    // semantic 步骤没有 target 定位器
+    expect(output).not.toContain('目标定位器');
+  });
+
+  it('缺少必填实参与多余实参给出提示', () => {
+    const semanticSteps: Step[] = [
+      { id: 'st_1', action: 'semantic', semanticId: 'sem_1', args: { extra: 'x' } },
+    ];
+    const output = renderToStaticMarkup(
+      <StepEditor steps={semanticSteps} errors={[]} semantics={semantics} onChange={() => undefined} />,
+    );
+    expect(output).toContain('缺少必填实参：username');
+    expect(output).toContain('存在未声明的实参：extra');
+  });
+
+  it('未选择语义时提示必填；没有可引用语义时给出业务语义页入口', () => {
+    const output = renderToStaticMarkup(
+      <StepEditor steps={[{ id: 'st_1', action: 'semantic' }]} errors={[]} semantics={[]} onChange={() => undefined} />,
+    );
+    expect(output).toContain('请选择业务语义');
+    expect(output).toContain('还没有可引用的业务语义');
+    expect(output).toContain('#/semantics');
+  });
+
+  it('引用已失效（不在列表中）时给出提示', () => {
+    const output = renderToStaticMarkup(
+      <StepEditor
+        steps={[{ id: 'st_1', action: 'semantic', semanticId: 'sem_missing' }]}
+        errors={[]}
+        semantics={semantics}
+        onChange={() => undefined}
+      />,
+    );
+    expect(output).toContain('引用的业务语义不在列表中');
+    expect(output).toContain('sem_missing');
   });
 });

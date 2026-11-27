@@ -1,0 +1,57 @@
+[
+  {
+    "entry": "claude",
+    "label": "Claude Code",
+    "officialLoop": "claude",
+    "requiresMcp": false,
+    "skillPaths": [
+      {
+        "scope": "project",
+        "path": "<repo>/.claude/skills/pw-auto-test/"
+      },
+      {
+        "scope": "user",
+        "path": "~/.claude/skills/pw-auto-test/"
+      }
+    ],
+    "notes": "通用 skill：skills/pw-auto-test/（用户自行放置，框架不安装）；官方 loop=claude"
+  },
+  {
+    "entry": "codex",
+    "label": "Codex CLI",
+    "officialLoop": "codex",
+    "requiresMcp": false,
+    "skillPaths": [
+      {
+        "scope": "user",
+        "path": "~/.codex/skills/pw-auto-test/"
+      },
+      {
+        "scope": "project",
+        "path": "<repo>/.codex/skills/pw-auto-test/"
+      },
+      {
+        "scope": "shared",
+        "path": "~/.agents/skills/pw-auto-test/"
+      }
+    ],
+    "notes": "落点依据 openai/codex 源码；.agents/skills 运行时加载待证实"
+  },
+  {
+    "entry": "deepseek",
+    "label": "DeepSeek Harness",
+    "officialLoop": null,
+    "requiresMcp": false,
+    "skillPaths": [
+      {
+        "scope": "user",
+        "path": "~/.dsh/skills/pw-auto-test/"
+      },
+      {
+        "scope": "shared",
+        "path": "<repo>/.agents/skills/pw-auto-test/"
+      }
+    ],
+    "notes": "官方 6 loop 无 deepseek（officialLoop:null）；能力=官方 --prompts 同构模板 + skill + AGENTS.md"
+  }
+]

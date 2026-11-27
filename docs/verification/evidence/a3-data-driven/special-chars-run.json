@@ -1,0 +1,48 @@
+{
+  "id": "run_4ec21168999214f7a4dfa5f24ec0d50e",
+  "status": "passed",
+  "stats": {
+    "expected": 1,
+    "unexpected": 0,
+    "flaky": 0,
+    "skipped": 0,
+    "durationMs": 1939
+  },
+  "items": [
+    {
+      "itemKey": "case_fcd8f293c9b0f0b1a672a0557e12872a#row:0",
+      "caseId": "case_fcd8f293c9b0f0b1a672a0557e12872a",
+      "rowIndex": 0,
+      "title": "A3-特殊字符-1795761790829 [row:0]",
+      "projectName": "pw-auto",
+      "outcome": "expected",
+      "durationMs": 812,
+      "attempts": [
+        {
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 812,
+          "startTime": "2026-11-27T06:43:12.644Z",
+          "error": null,
+          "errorHash": "",
+          "steps": [
+            {
+              "title": "步骤 1/2：打开页面",
+              "durationMs": 126,
+              "error": null
+            },
+            {
+              "title": "步骤 2/2：断言文本",
+              "durationMs": 66,
+              "error": null
+            }
+          ],
+          "attachments": [],
+          "stdout": "",
+          "stderr": "",
+          "truncated": false
+        }
+      ]
+    }
+  ]
+}

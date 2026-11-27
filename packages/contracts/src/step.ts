@@ -27,6 +27,8 @@ export const STEP_ACTIONS = [
   'expectTitle',
   'screenshot',
   'setViewport',
+  // v5 增量：业务语义（多步骤组合复用）；引用在编译期内联展开，不新增 Playwright API
+  'semantic',
 ] as const;
 
 export type StepAction = (typeof STEP_ACTIONS)[number];
@@ -35,6 +37,12 @@ export const stepActionSchema = z.enum(STEP_ACTIONS);
 
 export const WAIT_FOR_STATES = ['visible', 'hidden', 'attached', 'detached'] as const;
 export type WaitForState = (typeof WAIT_FOR_STATES)[number];
+
+/**
+ * 业务语义参数名 / 引用 args 键的合法格式（v5 增量）。
+ * 编译期内联时它们会成为 JS 对象键与参数名，因此必须是安全标识符（禁止空格/引号/连字符/中文）。
+ */
+export const SEMANTIC_ARG_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export const stepSchema = z
   .object({
@@ -51,6 +59,10 @@ export const stepSchema = z
     height: z.number().int().min(100).max(4096).optional(),
     timeoutMs: z.number().int().min(0).max(120000).optional(),
     exact: z.boolean().optional(),
+    /** v5 增量（业务语义）：被引用的语义 id（1..160，与 resourceIdSchema 一致） */
+    semanticId: z.string().min(1).max(160).optional(),
+    /** v5 增量（业务语义）：实参映射（键 = 语义 params.name；值可含 {{列}} 变量） */
+    args: z.record(z.string().min(1).max(64), z.string().max(8192)).optional(),
   })
   .strict();
 
@@ -98,6 +110,8 @@ export function collectStepVariables(step: Step): string[] {
         texts.push(step.target.text);
     }
   }
+  // v5：semantic 步骤的实参值同样可引用数据集列（{{列名}}）
+  if (step.args) texts.push(...Object.values(step.args));
   const variables: string[] = [];
   for (const text of texts) {
     for (const name of extractVariables(text)) {
@@ -124,6 +138,8 @@ export function describeStep(step: Step): string {
       return step.target ? `在 ${describeTarget(step.target)} 按键 ${step.key ?? ''}`.trim() : `页面按键 ${step.key ?? ''}`.trim();
     case 'waitFor':
       return `等待 ${step.target ? describeTarget(step.target) : '页面'} 状态 ${step.state ?? 'visible'}`;
+    case 'semantic':
+      return `业务语义 ${step.semanticId ?? ''}`.trim();
     default:
       return `${step.action} ${describeTarget(step.target)}`.trim();
   }
@@ -247,6 +263,18 @@ export function validateSteps(steps: readonly Step[]): StepIssue[] {
           issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（setViewport）缺少 width/height`, path: `${path}.width`, stepId });
         }
         break;
+      case 'semantic': {
+        // v5：semanticId 必填；args 键必须是安全标识符（编译期内联为对象键/参数名）
+        if (step.semanticId === undefined) {
+          issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（semantic）缺少 semanticId（被引用的业务语义 id）`, path: `${path}.semanticId`, stepId });
+        }
+        for (const key of Object.keys(step.args ?? {})) {
+          if (!SEMANTIC_ARG_KEY_PATTERN.test(key)) {
+            issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（semantic）的 args 键不合法：${key}（只允许字母/数字/下划线，且不能以数字开头）`, path: `${path}.args.${key}`, stepId });
+          }
+        }
+        break;
+      }
       case 'screenshot':
         break;
     }

@@ -1,0 +1,4 @@
+exit=0
+stdout=Version 1.65.0
+
+stderr=

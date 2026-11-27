@@ -19,6 +19,7 @@ import {
   type EnvironmentFingerprint,
   type RunDiagnostics,
   type RunOptions,
+  type RunAuthCase,
 } from '@pw-auto/contracts';
 import { paginate } from '../db/paginate.ts';
 import { all, get, run, type SqlValue } from '../db/sql.ts';
@@ -93,6 +94,35 @@ const DEFAULT_ENVIRONMENT: EnvironmentFingerprint = {
   timezone: 'unknown',
 };
 
+/**
+ * v4：从运行快照还原逐用例登录态解析结果。
+ * 只回元数据（策略/档案名/savedAt/expiresAt/resolution），**不含** cookie、文件内容与任何路径。
+ */
+function authFieldsOf(snapshotJson: string): Pick<Run, 'auth' | 'authCases'> {
+  const snapshot = safeJsonParse<{ authPlan?: RunAuthCase[] } | null>(snapshotJson, null);
+  const plans = Array.isArray(snapshot?.authPlan) ? snapshot.authPlan : [];
+  if (plans.length === 0) return {};
+  const authCases: RunAuthCase[] = plans.map((item) => ({
+    caseId: item.caseId,
+    systemId: item.systemId,
+    ...(item.authMode === undefined ? {} : { authMode: item.authMode }),
+    plan: item.plan,
+  }));
+  const first = JSON.stringify(authCases[0]?.plan ?? null);
+  const uniform = authCases.every((item) => JSON.stringify(item.plan) === first);
+  return { authCases, auth: uniform ? (authCases[0]?.plan ?? null) : null };
+}
+
+/**
+ * v4 R3：Healer 门禁——只有业务失败才允许 heal；任何 AUTH_* 归因（登录态问题）一律 false。
+ * 外部 healer 工具链必须消费该字段：false 时拒绝自动修复，先修登录态。
+ */
+function healableOf(status: RunStatus, error: RunError | null): Pick<Run, 'healable'> {
+  // 非 AUTH_* 的失败（断言失败 / 引擎级错误）都允许 heal；登录态归因一律禁止。
+  const authBlocked = error !== null && error.code.startsWith('AUTH_');
+  return { healable: (status === 'failed' || status === 'error') && !authBlocked };
+}
+
 function mapRun(row: RunRow): Run {
   return {
     id: row.id,
@@ -126,6 +156,8 @@ function mapRun(row: RunRow): Run {
     error: safeJsonParse<RunError | null>(row.error_json, null),
     diagnostics: { ...DEFAULT_DIAGNOSTICS, ...safeJsonParse<RunDiagnostics>(row.diagnostics_json, DEFAULT_DIAGNOSTICS) },
     idempotencyKey: row.idempotency_key,
+    ...authFieldsOf(row.case_snapshot_json),
+    ...healableOf(row.status as RunStatus, safeJsonParse<RunError | null>(row.error_json, null)),
   };
 }
 

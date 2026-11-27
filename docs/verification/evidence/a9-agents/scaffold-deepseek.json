@@ -1,0 +1,37 @@
+{
+  "id": "scf_7e13d04f3642d58d45392e08b48dcee2",
+  "loop": null,
+  "entry": "deepseek",
+  "officialLoop": null,
+  "prompts": true,
+  "targetDir": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\agents\\scf_7e13d04f3642d58d45392e08b48dcee2",
+  "status": "completed",
+  "command": [],
+  "files": [
+    {
+      "path": "prompts/coverage.md",
+      "sizeBytes": 294,
+      "sha256": "27a44f0a6e5975e4af395b1772fc87cac41b292b6f0ad4fda659df19404f6a9c"
+    },
+    {
+      "path": "prompts/generate.md",
+      "sizeBytes": 398,
+      "sha256": "8c824ef305814f3c8ea5933ff1ba15b71aa3537dd9cacb6c1b3045e7b75b53c8"
+    },
+    {
+      "path": "prompts/heal.md",
+      "sizeBytes": 436,
+      "sha256": "3726a7da252a1762c1be278820f5500b558b8f813a8e2026ffed60b85e64b2dc"
+    },
+    {
+      "path": "prompts/plan.md",
+      "sizeBytes": 463,
+      "sha256": "458cf719ca051b3a29edf5a28e11b9eb773efbcd7fed97a822348543082934ad"
+    }
+  ],
+  "missing": [],
+  "notes": "deepseek 无官方 Playwright loop（officialLoop:null）；未执行 init-agents，已写入框架内与官方 --prompts 同构的 4 个交接模板（source=framework）",
+  "error": null,
+  "createdAt": "2026-11-27T06:44:51.100Z",
+  "finishedAt": "2026-11-27T06:44:51.105Z"
+}

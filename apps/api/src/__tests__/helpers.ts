@@ -41,6 +41,11 @@ export function testConfig(dataDir: string, overrides: Partial<AppConfig> = {}):
     nlGenerationTimeoutMs: 900000,
     nlLeaseTimeoutMs: 120000,
     nlRuleFallbackEnabled: false,
+    authEnabled: true,
+  authAllowLocalBrowser: false,
+    authCdpEndpoint: 'http://127.0.0.1:9222',
+    authExpiryPolicy: 'block',
+    authCaptureTtlMs: 600000,
     ...overrides,
   };
 }

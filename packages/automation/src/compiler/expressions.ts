@@ -13,6 +13,11 @@ import { TARGET_TYPES } from '../types.ts';
 
 export interface ExpressionCompileContext {
   columns: ReadonlySet<string>;
+  /**
+   * v5 增量（业务语义）：形参绑定（name → JS 表达式）。
+   * 提供时该作用域只认形参：数据集列不可见（列只允许在调用点 args 里绑定）。
+   */
+  params?: ReadonlyMap<string, string>;
   warnings: CompileWarning[];
   issues: CompileIssue[];
   stepId?: string;
@@ -85,19 +90,39 @@ export function compileValueExpression(
     const column = rawName.trim();
     if (column === '') {
       pushIssue(ctx, 'UNKNOWN_COLUMN', '变量占位符中的列名不能为空', pathSuffix);
+      parts.push(jsonLiteral(''));
     } else if (column.length > 60 || /[{}]/.test(column)) {
       pushIssue(ctx, 'UNKNOWN_COLUMN', `变量列名不合法：${column}`, pathSuffix);
-    } else if (!ctx.columns.has(column)) {
-      pushIssue(
-        ctx,
-        'UNKNOWN_COLUMN',
-        `步骤引用了不存在的数据列「${column}」；可用列：${[...ctx.columns].join('、') || '（无）'}`,
-        pathSuffix,
-        { column, availableColumns: [...ctx.columns] },
-      );
+      parts.push(jsonLiteral(''));
+    } else if (ctx.params !== undefined) {
+      // 语义内部：{{x}} 一律是形参；数据集列不可见（列只允许在调用点绑定）
+      const bound = ctx.params.get(column);
+      if (bound === undefined) {
+        pushIssue(
+          ctx,
+          'INVALID_STEP',
+          `业务语义内部只能引用已声明的形参；未声明「${column}」（可用形参：${[...ctx.params.keys()].join('、') || '（无）'}）`,
+          pathSuffix,
+          { param: column, availableParams: [...ctx.params.keys()] },
+        );
+        parts.push(jsonLiteral(''));
+      } else {
+        parts.push(bound);
+        dynamic = true;
+      }
+    } else {
+      if (!ctx.columns.has(column)) {
+        pushIssue(
+          ctx,
+          'UNKNOWN_COLUMN',
+          `步骤引用了不存在的数据列「${column}」；可用列：${[...ctx.columns].join('、') || '（无）'}`,
+          pathSuffix,
+          { column, availableColumns: [...ctx.columns] },
+        );
+      }
+      parts.push(`String(row[${jsonLiteral(column)}])`);
+      dynamic = true;
     }
-    parts.push(`String(row[${jsonLiteral(column)}])`);
-    dynamic = true;
     lastIndex = match.index + match[0].length;
   }
   const tail = value.slice(lastIndex);

@@ -1,0 +1,130 @@
+[
+  {
+    "itemKey": "case_2dfafbf7f4b68472e04a5a20f99445f6#row:0",
+    "caseId": "case_2dfafbf7f4b68472e04a5a20f99445f6",
+    "rowIndex": 0,
+    "title": "A3-数据驱动-1795761780047 [row:0]",
+    "projectName": "pw-auto",
+    "outcome": "expected",
+    "durationMs": 790,
+    "attempts": [
+      {
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 790,
+        "startTime": "2026-11-27T06:43:01.847Z",
+        "error": null,
+        "errorHash": "",
+        "steps": [
+          {
+            "title": "步骤 1/2：打开页面",
+            "durationMs": 92,
+            "error": null
+          },
+          {
+            "title": "步骤 2/2：断言文本",
+            "durationMs": 60,
+            "error": null
+          }
+        ],
+        "attachments": [],
+        "stdout": "",
+        "stderr": "",
+        "truncated": false
+      }
+    ]
+  },
+  {
+    "itemKey": "case_2dfafbf7f4b68472e04a5a20f99445f6#row:1",
+    "caseId": "case_2dfafbf7f4b68472e04a5a20f99445f6",
+    "rowIndex": 1,
+    "title": "A3-数据驱动-1795761780047 [row:1]",
+    "projectName": "pw-auto",
+    "outcome": "unexpected",
+    "durationMs": 5275,
+    "attempts": [
+      {
+        "attempt": 0,
+        "status": "failed",
+        "durationMs": 5275,
+        "startTime": "2026-11-27T06:43:02.810Z",
+        "error": {
+          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('hello')\nExpected: \u001b[32m\"错误文本（本行必须失败）\"\u001b[39m\nReceived: \u001b[31m\"你好，李四\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('hello') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('hello')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"hello\">你好，李四</p>\u001b[22m\n\u001b[2m       - unexpected value \"你好，李四\"\u001b[22m\n\n\n  27 |       });\n  28 |       await test.step(\"步骤 2/2：断言文本\", async () => {\n> 29 |         await expect(page.getByTestId(\"hello\")).toHaveText(String(row[\"期望\"]));\n     |                                                 ^\n  30 |       });\n  31 |     });\n  32 |   });\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_50b304c20cdfad77de40adfeb2522121\\case-0\\specs\\case_2dfafbf7f4b68472e04a5a20f99445f6.spec.ts:29:49\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_50b304c20cdfad77de40adfeb2522121\\case-0\\specs\\case_2dfafbf7f4b68472e04a5a20f99445f6.spec.ts:28:7",
+          "location": {
+            "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_50b304c20cdfad77de40adfeb2522121\\case-0\\specs\\case_2dfafbf7f4b68472e04a5a20f99445f6.spec.ts",
+            "line": 29,
+            "column": 49
+          }
+        },
+        "errorHash": "18ad0fba046e0fb29b83e5601debb05316d61626d73645d14e389bbdc22639fb",
+        "steps": [
+          {
+            "title": "步骤 1/2：打开页面",
+            "durationMs": 78,
+            "error": null
+          },
+          {
+            "title": "步骤 2/2：断言文本",
+            "durationMs": 5017,
+            "error": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('hello')\nExpected: \u001b[32m\"错误文本（本行必须失败）\"\u001b[39m\nReceived: \u001b[31m\"你好，李四\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('hello') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('hello')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"hello\">你好，李四</p>\u001b[22m\n\u001b[2m       - unexpected value \"你好，李四\"\u001b[22m\n"
+          }
+        ],
+        "attachments": [
+          {
+            "name": "screenshot",
+            "contentType": "image/png",
+            "artifactId": null
+          },
+          {
+            "name": "error-context",
+            "contentType": "text/markdown",
+            "artifactId": null
+          },
+          {
+            "name": "trace",
+            "contentType": "application/zip",
+            "artifactId": null
+          }
+        ],
+        "stdout": "",
+        "stderr": "",
+        "truncated": false
+      }
+    ]
+  },
+  {
+    "itemKey": "case_2dfafbf7f4b68472e04a5a20f99445f6#row:2",
+    "caseId": "case_2dfafbf7f4b68472e04a5a20f99445f6",
+    "rowIndex": 2,
+    "title": "A3-数据驱动-1795761780047 [row:2]",
+    "projectName": "pw-auto",
+    "outcome": "expected",
+    "durationMs": 804,
+    "attempts": [
+      {
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 804,
+        "startTime": "2026-11-27T06:43:09.434Z",
+        "error": null,
+        "errorHash": "",
+        "steps": [
+          {
+            "title": "步骤 1/2：打开页面",
+            "durationMs": 101,
+            "error": null
+          },
+          {
+            "title": "步骤 2/2：断言文本",
+            "durationMs": 58,
+            "error": null
+          }
+        ],
+        "attachments": [],
+        "stdout": "",
+        "stderr": "",
+        "truncated": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,25 @@
+{
+  "stats": {
+    "startTime": "2026-11-27T06:42:25.467Z",
+    "duration": 1946.291,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "specTitles": [
+    "A2-契约-1795761744303"
+  ],
+  "tests": [
+    {
+      "status": "expected",
+      "results": [
+        {
+          "status": "passed",
+          "duration": 826,
+          "steps": 5
+        }
+      ]
+    }
+  ]
+}

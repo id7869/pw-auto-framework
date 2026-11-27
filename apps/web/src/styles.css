@@ -1314,6 +1314,13 @@ textarea.input {
   padding-left: 1.3em;
 }
 
+.step-children {
+  margin: 2px 0 2px 0;
+  padding-left: 1.2em;
+  border-left: 2px solid var(--border, #d8dde6);
+  list-style: circle;
+}
+
 .step-failed {
   color: var(--danger);
   font-weight: 600;
@@ -1703,6 +1710,14 @@ textarea.input {
   gap: 6px;
   font-size: 0.76rem;
   color: var(--muted);
+}
+
+.semantic-box {
+  border-left: 3px solid var(--accent, #2f6feb);
+}
+
+.semantic-name {
+  font-weight: 600;
 }
 
 .nl-columns {

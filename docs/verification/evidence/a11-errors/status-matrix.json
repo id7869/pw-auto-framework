@@ -1,0 +1,70 @@
+{
+  "notFound": {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "用例不存在或已删除：case_missing_e2e",
+        "requestId": "req_455d72f8-31cd-4d51-a767-2af5f7cd6507"
+      }
+    }
+  },
+  "methodNotAllowed": {
+    "status": 405,
+    "allow": "GET",
+    "body": {
+      "error": {
+        "code": "METHOD_NOT_ALLOWED",
+        "message": "该端点仅支持：GET",
+        "requestId": "req_48827b5d-92a4-41e0-9c12-215b174b5f08"
+      }
+    }
+  },
+  "unsupportedMediaType": {
+    "status": 415,
+    "body": {
+      "error": {
+        "code": "UNSUPPORTED_MEDIA_TYPE",
+        "message": "请求体必须是 application/json",
+        "requestId": "req_00ef8ae5-d03a-4485-9d3f-bf5002e155d0"
+      }
+    }
+  },
+  "invalidJson": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "INVALID_JSON",
+        "message": "请求体不是合法 JSON",
+        "requestId": "req_a25d20e9-3d99-4a57-88a7-7bfa12cf32e5"
+      }
+    }
+  },
+  "versionConflict": {
+    "first": 200,
+    "second": 409,
+    "body": {
+      "error": {
+        "code": "VERSION_CONFLICT",
+        "message": "用例已被修改（当前版本 2，请求版本 1），请刷新后重试",
+        "requestId": "req_93910445-8890-4732-8c07-3efbf57f32f9"
+      }
+    }
+  },
+  "invalidStep": {
+    "status": 422,
+    "body": {
+      "error": {
+        "code": "INVALID_STEP",
+        "message": "第 1 步（click）缺少 target（目标定位器）",
+        "requestId": "req_4a55604c-2560-4971-a936-65ab649d5d36",
+        "details": [
+          {
+            "path": "steps[0].target",
+            "message": "第 1 步（click）缺少 target（目标定位器）"
+          }
+        ]
+      }
+    }
+  }
+}

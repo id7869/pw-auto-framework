@@ -59,3 +59,10 @@ export function resolvePlaywrightCli(): string {
 }
 
 export const PLAYWRIGHT_VERSION = '1.65.0';
+
+/**
+ * v4：登录态哨兵 cookie 值（fixture 的 /login 写它；注入用例与「不泄漏」断言共用）。
+ * playwright.config.ts 会把它传给 fixture 进程，保证两侧一致。
+ */
+export const AUTH_COOKIE_NAME = 'pw_session';
+export const AUTH_COOKIE_VALUE = process.env['PW_E2E_AUTH_COOKIE'] ?? 'pw-e2e-cookie-sentinel-4f2a';

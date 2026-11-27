@@ -75,8 +75,9 @@ test.describe('A8 官方 CLI', () => {
     expect(allowList.allow.length).toBe(72);
     expect(allowList.allow).toContain('open');
     expect(allowList.allow).toContain('snapshot');
-    expect(allowList.needsConfirm).toEqual(['run-code', 'eval']);
-    expect(allowList.deny).toEqual(['install', 'install-browser', 'attach', 'config-print']);
+    // v4（接手 B）：attach 由 deny 移入 needsConfirm——本机浏览器接管通道；实际执行还需 PW_AUTH_ALLOW_LOCAL_BROWSER=1
+    expect(allowList.needsConfirm).toEqual(['run-code', 'eval', 'attach']);
+    expect(allowList.deny).toEqual(['install', 'install-browser', 'config-print']);
 
     // open（URL 含 & 查询串，作为 argv 元素传递）
     const open = await cliExec({ argv: ['open', `${FIXTURE_BASE}/?a=1&b=2`], session });
@@ -105,6 +106,9 @@ test.describe('A8 官方 CLI', () => {
     expect(errorCodeOf(install)).toBe('CAPABILITY_DISABLED');
     const attach = await cliExec({ argv: ['attach'] });
     expect(attach.status).toBe(403);
+    // v4：默认 PW_AUTH_ALLOW_LOCAL_BROWSER=0 → 403 且提示需显式开启本机浏览器接管
+    expect(errorCodeOf(attach)).toBe('CAPABILITY_DISABLED');
+    expect(JSON.stringify(attach.body)).toContain('本机浏览器接管');
     const unknown = await cliExec({ argv: ['rm-rf', '/'] });
     expect(unknown.status).toBe(403);
     const runCode = await cliExec({ argv: ['run-code', '1+1'] });

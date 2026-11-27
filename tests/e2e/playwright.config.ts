@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
 import {
   API_PORT,
+  AUTH_COOKIE_VALUE,
   DATA_DIR,
   FIXTURE_PORT,
   PLANTED_SECRET_NAME,
@@ -83,6 +84,8 @@ export default defineConfig({
       timeout: 30_000,
       stdout: 'pipe',
       stderr: 'pipe',
+      // v4：登录态哨兵值由本进程唯一决定，fixture 与断言共用同一份
+      env: { PW_E2E_AUTH_COOKIE: AUTH_COOKIE_VALUE },
     },
     {
       // 2) 后端 API：源码直跑（Node 24 类型剥离），数据目录在系统临时目录

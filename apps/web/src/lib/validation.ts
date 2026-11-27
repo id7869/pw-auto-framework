@@ -33,6 +33,10 @@ export interface CaseFormValues {
   code: string;
   tagsText: string;
   status: CaseStatus;
+  /** v4：所属被测系统（空串/缺省 = 未归属，按首个 goto 域名推断） */
+  systemId?: string;
+  /** v4：登录态模式（none = 明确不使用登录态；缺省 = inherit） */
+  authMode?: 'inherit' | 'none';
 }
 
 export interface DatasetRowDraft {
@@ -146,6 +150,10 @@ export function toCaseInput(values: CaseFormValues): CaseInput {
     input.code = values.code;
     input.steps = [];
   }
+  // v4：登录态归属（空串/缺省 → null，表示未归属/按域名推断）
+  const systemId = (values.systemId ?? '').trim();
+  input.systemId = systemId === '' ? null : systemId;
+  input.authMode = values.authMode ?? 'inherit';
   return input;
 }
 

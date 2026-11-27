@@ -39,7 +39,19 @@ export interface AppConfig {
   nlGenerationTimeoutMs: number;
   nlLeaseTimeoutMs: number;
   nlRuleFallbackEnabled: boolean;
+  /** v4：是否允许 API 接管本机真实浏览器（CLI attach / CDP 抓取） */
+  /** v4 M11：全局登录态总开关（PW_AUTH_ENABLED=0 → 关闭所有 auth 能力与注入，用于回滚） */
+  authEnabled: boolean;
+  authAllowLocalBrowser: boolean;
+  /** v4：本机浏览器 CDP 端点默认值（PW_AUTH_CDP_ENDPOINT） */
+  authCdpEndpoint: string;
+  /** v4：登录态过期策略（block = 建 run 时拒绝；warn = 允许但告警） */
+  authExpiryPolicy: 'block' | 'warn';
+  /** v4：抓取产物（<workDir>/.playwright-cli/*.json）保留时长 */
+  authCaptureTtlMs: number;
 }
+
+export const AUTH_EXPIRY_POLICIES = ['block', 'warn'] as const;
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -76,6 +88,13 @@ function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number, min: nu
     throw new ConfigError(`${name} 必须是 ${min}..${max} 的整数，当前值：${raw}`);
   }
   return value;
+}
+
+function readAuthExpiryPolicy(env: NodeJS.ProcessEnv): 'block' | 'warn' {
+  const raw = env['PW_AUTH_EXPIRY_POLICY'];
+  if (raw === undefined || raw.trim() === '') return 'block';
+  if (raw === 'block' || raw === 'warn') return raw;
+  throw new ConfigError(`PW_AUTH_EXPIRY_POLICY 只接受 block/warn，当前值：${raw}`);
 }
 
 function readBool01(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
@@ -132,5 +151,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     nlGenerationTimeoutMs: readInt(env, 'PW_NL_GENERATION_TIMEOUT_MS', 900000, 5000, 3_600_000),
     nlLeaseTimeoutMs: readInt(env, 'PW_NL_LEASE_TIMEOUT_MS', 120000, 5000, 600000),
     nlRuleFallbackEnabled: readBool01(env, 'PW_ENABLE_NL_RULE_FALLBACK', false),
+    authEnabled: readBool01(env, 'PW_AUTH_ENABLED', true),
+    authAllowLocalBrowser: readBool01(env, 'PW_AUTH_ALLOW_LOCAL_BROWSER', false),
+    authCdpEndpoint: (env['PW_AUTH_CDP_ENDPOINT'] ?? 'http://127.0.0.1:9222').trim(),
+    authExpiryPolicy: readAuthExpiryPolicy(env),
+    authCaptureTtlMs: readInt(env, 'PW_AUTH_CAPTURE_TTL_MS', 600000, 1000, 86_400_000),
   };
 }

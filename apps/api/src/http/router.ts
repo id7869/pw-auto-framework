@@ -112,14 +112,23 @@ export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE' | 'OPTIONS'
 
 export type RouteHandler = (ctx: RequestContext) => Promise<void> | void;
 
+export interface RouteOptions {
+  /**
+   * v4：路由级请求体上限（字节）。缺省用全局 config.bodyLimitBytes（1 MiB）。
+   * 只有确实需要大包体的路由（如登录态上传 5 MiB）才显式放宽。
+   */
+  bodyLimitBytes?: number;
+}
+
 interface RouteEntry {
   method: HttpMethod;
   segments: string[];
   handler: RouteHandler;
+  bodyLimitBytes?: number;
 }
 
 export type RouteResolution =
-  | { type: 'match'; handler: RouteHandler; params: Record<string, string> }
+  | { type: 'match'; handler: RouteHandler; params: Record<string, string>; bodyLimitBytes?: number }
   | { type: 'method-not-allowed'; allowed: HttpMethod[] }
   | { type: 'not-found' };
 
@@ -139,28 +148,33 @@ function splitPath(pathname: string): string[] {
 export class Router {
   private readonly routes: RouteEntry[] = [];
 
-  add(method: HttpMethod, pattern: string, handler: RouteHandler): void {
-    this.routes.push({ method, segments: splitPath(pattern), handler });
+  add(method: HttpMethod, pattern: string, handler: RouteHandler, options: RouteOptions = {}): void {
+    this.routes.push({
+      method,
+      segments: splitPath(pattern),
+      handler,
+      ...(options.bodyLimitBytes === undefined ? {} : { bodyLimitBytes: options.bodyLimitBytes }),
+    });
   }
 
-  get(pattern: string, handler: RouteHandler): void {
-    this.add('GET', pattern, handler);
+  get(pattern: string, handler: RouteHandler, options?: RouteOptions): void {
+    this.add('GET', pattern, handler, options);
   }
 
-  post(pattern: string, handler: RouteHandler): void {
-    this.add('POST', pattern, handler);
+  post(pattern: string, handler: RouteHandler, options?: RouteOptions): void {
+    this.add('POST', pattern, handler, options);
   }
 
-  patch(pattern: string, handler: RouteHandler): void {
-    this.add('PATCH', pattern, handler);
+  patch(pattern: string, handler: RouteHandler, options?: RouteOptions): void {
+    this.add('PATCH', pattern, handler, options);
   }
 
-  put(pattern: string, handler: RouteHandler): void {
-    this.add('PUT', pattern, handler);
+  put(pattern: string, handler: RouteHandler, options?: RouteOptions): void {
+    this.add('PUT', pattern, handler, options);
   }
 
-  delete(pattern: string, handler: RouteHandler): void {
-    this.add('DELETE', pattern, handler);
+  delete(pattern: string, handler: RouteHandler, options?: RouteOptions): void {
+    this.add('DELETE', pattern, handler, options);
   }
 
   resolve(method: string, pathname: string): RouteResolution {
@@ -170,7 +184,14 @@ export class Router {
     for (const route of this.routes) {
       const params = matchSegments(route.segments, requested);
       if (params === null) continue;
-      if (route.method === method) return { type: 'match', handler: route.handler, params };
+      if (route.method === method) {
+        return {
+          type: 'match',
+          handler: route.handler,
+          params,
+          ...(route.bodyLimitBytes === undefined ? {} : { bodyLimitBytes: route.bodyLimitBytes }),
+        };
+      }
       allowed.add(route.method);
     }
     if (allowed.size > 0) return { type: 'method-not-allowed', allowed: [...allowed].sort() };

@@ -1,0 +1,18 @@
+{
+  "queuedAccepted": 32,
+  "tooMany": {
+    "status": 429,
+    "body": {
+      "error": {
+        "code": "TOO_MANY_RUNS",
+        "message": "排队运行已达上限 32，请等待当前运行结束",
+        "requestId": "req_49db1540-2012-40ef-802e-c3c51cfd4ffe"
+      }
+    }
+  },
+  "blockingRun": {
+    "id": "run_07b8eff526ff82cb8698ffd7ab65ceab",
+    "status": "cancelled"
+  },
+  "queuedRemaining": 0
+}

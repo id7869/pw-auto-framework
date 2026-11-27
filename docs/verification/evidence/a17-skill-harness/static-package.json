@@ -1,0 +1,137 @@
+{
+  "files": [
+    "pw-auto-test\\SKILL.md",
+    "pw-auto-test\\references\\agent-handoff.md",
+    "pw-auto-test\\references\\api-cheatsheet.md",
+    "pw-auto-test\\references\\auth-profiles.md",
+    "pw-auto-test\\references\\data-driven.md",
+    "pw-auto-test\\references\\harness-matrix.md",
+    "pw-auto-test\\references\\nl-to-case.md",
+    "pw-auto-test\\references\\troubleshooting.md",
+    "pw-auto-test\\references\\workspace-layout.md",
+    "pw-auto-test\\scripts\\agent-loop.mjs",
+    "pw-auto-test\\scripts\\api.mjs",
+    "pw-auto-test\\scripts\\verify.mjs",
+    "pw-auto-test\\scripts\\workspace.mjs",
+    "pw-auto-test\\templates\\coverage.md",
+    "pw-auto-test\\templates\\generate.md",
+    "pw-auto-test\\templates\\heal.md",
+    "pw-auto-test\\templates\\plan.md",
+    "pw-auto-test\\templates\\seed.spec.ts"
+  ],
+  "scriptCheck": {
+    "api.mjs": 0,
+    "verify.mjs": 0,
+    "agent-loop.mjs": 0
+  },
+  "grepHits": {
+    "product": [],
+    "skillInstallNegativeMentions": [
+      {
+        "pattern": "/install\\.mjs/",
+        "file": "skills\\pw-auto-test\\references\\harness-matrix.md",
+        "line": "| 是否安装器 | **无**（没有 `"
+      },
+      {
+        "pattern": "/install\\.mjs/",
+        "file": "skills\\pw-auto-test\\scripts\\verify.mjs",
+        "line": "const forbidden = ['"
+      }
+    ],
+    "skillModelHits": []
+  },
+  "loopsProbes": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND"
+    }
+  ],
+  "skillsProbes": [
+    {
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND"
+    }
+  ],
+  "cli": {
+    "allow": 72,
+    "confirm": 3,
+    "deny": 3
+  },
+  "harnesses": [
+    {
+      "entry": "claude",
+      "label": "Claude Code",
+      "officialLoop": "claude",
+      "requiresMcp": false,
+      "skillPaths": [
+        {
+          "scope": "project",
+          "path": "<repo>/.claude/skills/pw-auto-test/"
+        },
+        {
+          "scope": "user",
+          "path": "~/.claude/skills/pw-auto-test/"
+        }
+      ],
+      "notes": "通用 skill：skills/pw-auto-test/（用户自行放置，框架不安装）；官方 loop=claude"
+    },
+    {
+      "entry": "codex",
+      "label": "Codex CLI",
+      "officialLoop": "codex",
+      "requiresMcp": false,
+      "skillPaths": [
+        {
+          "scope": "user",
+          "path": "~/.codex/skills/pw-auto-test/"
+        },
+        {
+          "scope": "project",
+          "path": "<repo>/.codex/skills/pw-auto-test/"
+        },
+        {
+          "scope": "shared",
+          "path": "~/.agents/skills/pw-auto-test/"
+        }
+      ],
+      "notes": "落点依据 openai/codex 源码；.agents/skills 运行时加载待证实"
+    },
+    {
+      "entry": "deepseek",
+      "label": "DeepSeek Harness",
+      "officialLoop": null,
+      "requiresMcp": false,
+      "skillPaths": [
+        {
+          "scope": "user",
+          "path": "~/.dsh/skills/pw-auto-test/"
+        },
+        {
+          "scope": "shared",
+          "path": "<repo>/.agents/skills/pw-auto-test/"
+        }
+      ],
+      "notes": "官方 6 loop 无 deepseek（officialLoop:null）；能力=官方 --prompts 同构模板 + skill + AGENTS.md"
+    }
+  ]
+}

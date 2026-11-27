@@ -145,6 +145,10 @@ export interface CreateCaseInput {
   tags?: string[];
   /** NL-first 初值（只接受 text；status/lines/hash 由服务端派生） */
   nl?: { text: string };
+  /** v4：登录态归属 */
+  systemId?: string | null;
+  authMode?: 'inherit' | 'none';
+  authProfileId?: string | null;
 }
 
 export async function createCase(input: CreateCaseInput): Promise<Case> {
@@ -404,6 +408,8 @@ export async function submitNlGeneration(
     generatorVersion: string;
     stepOrigin?: Record<string, { nlLine: number }>;
     datasetId?: string;
+    /** v5：语义目标的参数取值（键必须是目标语义或其引用语义已声明的参数名） */
+    params?: Record<string, string>;
   },
 ): Promise<HttpResult> {
   return http('POST', `/api/v1/nl/generations/${encodeURIComponent(generationId)}/submit`, { body });
@@ -481,3 +487,169 @@ export function collectKeys(value: unknown, acc: string[] = []): string[] {
 export function safeJson(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
+
+// ── v4 被测系统与登录态 ──────────────────────────────────────────────────
+
+export interface SystemRecord {
+  id: string;
+  name: string;
+  baseUrl: string;
+  domains: string[];
+  enabled: boolean;
+}
+
+export async function createSystem(input: {
+  name: string;
+  baseUrl: string;
+  domains?: string[];
+  enabled?: boolean;
+}): Promise<SystemRecord> {
+  return unwrap<SystemRecord>(await http('POST', '/api/v1/systems', { body: input }), 201);
+}
+
+export async function setSystemAuth(systemId: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return unwrap<Record<string, unknown>>(
+    await http('PUT', '/api/v1/systems/' + encodeURIComponent(systemId) + '/auth', { body }),
+  );
+}
+
+export interface AuthProfileRecord {
+  id: string;
+  name: string;
+  source: string;
+  expiresAt: string | null;
+  hasIndexedDB: boolean;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export async function uploadAuthProfile(input: {
+  name: string;
+  storageState: { cookies: unknown[]; origins: unknown[] };
+  verifyUrl?: string;
+}): Promise<AuthProfileRecord> {
+  return unwrap<AuthProfileRecord>(await http('POST', '/api/v1/auth/profiles', { body: input }), 201);
+}
+
+export async function getAuthStatus(systemId: string): Promise<Record<string, unknown>> {
+  return unwrap<Record<string, unknown>>(
+    await http('GET', '/api/v1/auth/status?systemId=' + encodeURIComponent(systemId)),
+  );
+}
+
+/** 带登录态档案的运行（options.authProfileId） */
+export async function startRunWithAuth(caseId: string, authProfileId: string | null): Promise<HttpResult> {
+  return http('POST', '/api/v1/runs', {
+    body: { target: { kind: 'case', caseId }, options: authProfileId === null ? {} : { authProfileId } },
+  });
+}
+
+// ── 业务语义（v5，§5.7/§5.8）───────────────────────────────────────────────
+
+export interface CreateSemanticInput {
+  name: string;
+  description?: string;
+  steps?: CaseStep[];
+  params?: { name: string; description?: string; required?: boolean; defaultValue?: string }[];
+  nl?: { text: string };
+}
+
+export async function listSemantics(query = '?limit=100'): Promise<Page<import('./types.ts').SemanticListItem>> {
+  return unwrap(await http('GET', `/api/v1/semantics${query}`));
+}
+
+export async function createSemantic(input: CreateSemanticInput): Promise<import('./types.ts').Semantic> {
+  return unwrap<import('./types.ts').Semantic>(await http('POST', '/api/v1/semantics', { body: input }), 201);
+}
+
+export async function getSemantic(semanticId: string): Promise<HttpResult> {
+  return http('GET', `/api/v1/semantics/${encodeURIComponent(semanticId)}`);
+}
+
+export async function patchSemantic(
+  semanticId: string,
+  version: number | string,
+  patch: Record<string, unknown>,
+): Promise<HttpResult> {
+  return http('PATCH', `/api/v1/semantics/${encodeURIComponent(semanticId)}`, {
+    body: patch,
+    headers: { 'if-match': `"${String(version)}"` },
+  });
+}
+
+export async function deleteSemantic(semanticId: string): Promise<HttpResult> {
+  return http('DELETE', `/api/v1/semantics/${encodeURIComponent(semanticId)}`);
+}
+
+export async function getSemanticUsage(semanticId: string): Promise<HttpResult> {
+  return http('GET', `/api/v1/semantics/${encodeURIComponent(semanticId)}/usage`);
+}
+
+/** 试编译（只读、不落盘）：探针用例 + 语义闭包交给官方 compile */
+export async function previewSemantic(semanticId: string): Promise<HttpResult> {
+  return http('POST', `/api/v1/semantics/${encodeURIComponent(semanticId)}/preview`, { timeoutMs: 120_000 });
+}
+
+export async function getSemanticNl(semanticId: string): Promise<HttpResult> {
+  return http('GET', `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl`);
+}
+
+export async function putSemanticNl(semanticId: string, text: string): Promise<HttpResult> {
+  return http('PUT', `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl`, { body: { text } });
+}
+
+export async function deleteSemanticNl(semanticId: string): Promise<HttpResult> {
+  return http('DELETE', `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl`);
+}
+
+export async function createSemanticNlGeneration(
+  semanticId: string,
+  body: { generator?: 'agent' | 'rule'; hints?: Record<string, string>; force?: boolean } = {},
+): Promise<HttpResult> {
+  return http('POST', `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl/generations`, { body });
+}
+
+export async function listSemanticNlGenerations(semanticId: string, query = '?limit=100'): Promise<HttpResult> {
+  return http('GET', `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl/generations${query}`);
+}
+
+export async function getSemanticNlGeneration(semanticId: string, generationId: string): Promise<HttpResult> {
+  return http(
+    'GET',
+    `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl/generations/${encodeURIComponent(generationId)}`,
+  );
+}
+
+export async function acceptSemanticNlGeneration(
+  semanticId: string,
+  generationId: string,
+  body: { force?: boolean } = {},
+): Promise<HttpResult> {
+  return http(
+    'POST',
+    `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl/generations/${encodeURIComponent(generationId)}/accept`,
+    { body },
+  );
+}
+
+export async function rejectSemanticNlGeneration(
+  semanticId: string,
+  generationId: string,
+  reason: string,
+): Promise<HttpResult> {
+  return http(
+    'POST',
+    `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl/generations/${encodeURIComponent(generationId)}/reject`,
+    { body: { reason } },
+  );
+}
+
+export async function cancelSemanticNlGeneration(semanticId: string, generationId: string): Promise<HttpResult> {
+  return http(
+    'POST',
+    `/api/v1/semantics/${encodeURIComponent(semanticId)}/nl/generations/${encodeURIComponent(generationId)}/cancel`,
+    { body: {} },
+  );
+}
+
+export type { Semantic, SemanticListItem, SemanticParam, SemanticUsage } from './types.ts';

@@ -478,8 +478,9 @@ describe('CLI 执行（官方 playwright cli 适配面）', () => {
     );
     expect(commands.status).toBe(200);
     expect(commands.body.data.allow.length).toBeGreaterThanOrEqual(60);
-    expect(commands.body.data.needsConfirm).toEqual(['run-code', 'eval']);
-    expect(commands.body.data.deny).toEqual(['install', 'install-browser', 'attach', 'config-print']);
+    // v4（接手 A）：attach 由 deny 移入 needsConfirm（本机浏览器接管通道；实际执行还需 PW_AUTH_ALLOW_LOCAL_BROWSER=1）
+    expect(commands.body.data.needsConfirm).toEqual(['run-code', 'eval', 'attach']);
+    expect(commands.body.data.deny).toEqual(['install', 'install-browser', 'config-print']);
 
     const ok = await call<{ data: { exitCode: number; stdout: string } }>(api.baseUrl, 'POST', '/api/v1/cli/exec', {
       argv: ['open', 'http://127.0.0.1:4174/'],

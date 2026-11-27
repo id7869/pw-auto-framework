@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { authModeSchema } from './auth.ts';
 import { isoDateTimeSchema, resourceIdSchema } from './common.ts';
 import { createNlSourceInputSchema, nlSourceSchema, stepOriginSchema } from './nl.ts';
 import { stepSchema } from './step.ts';
@@ -28,6 +29,12 @@ export const caseSchema = z
     code: z.string().max(200000).nullable(),
     tags: z.array(tagSchema).max(20),
     status: caseStatusSchema,
+    /** v4 增量：归属的被测系统（null/缺省 = 未归属；按首个 goto 推断在服务层完成） */
+    systemId: resourceIdSchema.nullable().optional(),
+    /** v4 增量：inherit（按系统继承登录态）/ none（明确不使用登录态） */
+    authMode: authModeSchema.optional(),
+    /** v4 增量：用例级登录态档案（优先于系统设置；null = 不指定） */
+    authProfileId: z.string().min(1).max(160).nullable().optional(),
     /** NL-first 增量（R6）：只读派生视图；无 NL 的旧用例不返回该字段值（null） */
     nl: nlSourceSchema.nullable().optional(),
     /** stepId → NL 行号映射（accept 写入；手改 steps 后可能缺项） */
@@ -60,6 +67,10 @@ export const createCaseRequestSchema = z
     steps: z.array(stepSchema).max(200).default([]),
     code: z.string().max(200000).nullable().default(null),
     tags: z.array(tagSchema).max(20).default([]),
+    /** v4 增量：登录态归属（全部可选；不传即旧行为） */
+    systemId: z.string().min(1).max(160).nullish(),
+    authMode: authModeSchema.optional(),
+    authProfileId: z.string().min(1).max(160).nullish(),
     /** 可选 NL 初值（只接受 text；status/sourceHash/lines 由服务端派生） */
     nl: createNlSourceInputSchema.optional(),
   })
@@ -76,6 +87,10 @@ export const patchCaseRequestSchema = z
     code: z.string().max(200000).nullable().optional(),
     tags: z.array(tagSchema).max(20).optional(),
     status: caseStatusSchema.optional(),
+    /** v4 增量：登录态归属（全部可选；null 表示清空） */
+    systemId: z.string().min(1).max(160).nullish(),
+    authMode: authModeSchema.optional(),
+    authProfileId: z.string().min(1).max(160).nullish(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: '至少提供一个待更新字段' });

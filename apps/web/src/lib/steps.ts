@@ -3,10 +3,10 @@
  * 规则来源：docs/api-contract.md §2.2「步骤级约束」（违反 → 后端 422 INVALID_STEP）。
  */
 import { STEP_ACTIONS } from '../api/types.ts';
-import type { Step, StepAction, Target, TargetBy, WaitState } from '../api/types.ts';
+import type { SemanticParam, Step, StepAction, Target, TargetBy, WaitState } from '../api/types.ts';
 import type { FieldError } from './validation.ts';
 
-export type StepGroup = '导航' | '交互' | '断言' | '等待' | '取证' | '视口';
+export type StepGroup = '导航' | '交互' | '断言' | '等待' | '取证' | '视口' | '复用';
 
 export interface StepActionMeta {
   action: StepAction;
@@ -23,7 +23,18 @@ export interface StepActionMeta {
   fullPage: boolean;
   exact: boolean;
   hint: string;
+  /** v5：业务语义（语义选择器 + 已声明参数 + 步数预览） */
+  semantic?: boolean;
 }
+
+/**
+ * 业务语义参数名 / 引用 args 键的合法格式（与 packages/contracts/src/step.ts 的
+ * SEMANTIC_ARG_KEY_PATTERN 同口径）。前端保留本地副本：本模块不引入 contracts 运行时代码。
+ */
+export const SEMANTIC_ARG_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/** 语义步骤单个参数的取值提示（值可含 {{列}} 变量） */
+export const SEMANTIC_ARG_HINT = '值可引用数据集列（{{列名}}），也可直接写固定文本';
 
 export const STEP_ACTION_META: Record<StepAction, StepActionMeta> = {
   goto: {
@@ -264,6 +275,21 @@ export const STEP_ACTION_META: Record<StepAction, StepActionMeta> = {
     exact: false,
     hint: '官方 page.setViewportSize({ width, height })',
   },
+  semantic: {
+    action: 'semantic',
+    label: '业务语义',
+    group: '复用',
+    target: 'none',
+    value: 'none',
+    url: false,
+    key: false,
+    state: false,
+    size: false,
+    fullPage: false,
+    exact: false,
+    semantic: true,
+    hint: '引用一条业务语义（步骤组合）；编译期展开为嵌套 test.step，实参值可引用 {{列名}}',
+  },
 };
 
 export const STEP_ACTION_OPTIONS: { action: StepAction; label: string; group: StepGroup }[] = STEP_ACTIONS.map(
@@ -363,6 +389,9 @@ export function createStep(action: StepAction, steps: readonly Step[]): Step {
       return { ...base, url: '', exact: false };
     case 'expectTitle':
       return { ...base, value: '' };
+    case 'semantic':
+      // 语义引用：semanticId 必填（由选择器填），args 仅按已声明参数生成
+      return { ...base, semanticId: '', args: {} };
     case 'fill':
     case 'select':
     case 'expectText':
@@ -399,6 +428,11 @@ export function changeStepAction(step: Step, action: StepAction): Step {
   }
   if (meta.fullPage) next.fullPage = step.fullPage ?? false;
   if (meta.exact) next.exact = step.exact ?? false;
+  if (meta.semantic) {
+    // 切到语义时保留已配置的引用与实参（切走时已由上面的白名单丢弃）
+    next.semanticId = step.semanticId ?? '';
+    next.args = step.args ? { ...step.args } : {};
+  }
   if (step.timeoutMs !== undefined) next.timeoutMs = step.timeoutMs;
   return next;
 }
@@ -453,10 +487,21 @@ export function summarizeTarget(target: Target | undefined): string {
   }
 }
 
-/** 步骤的中文摘要（列表折叠时展示） */
-export function summarizeStep(step: Step): string {
+/** 步骤的中文摘要（列表折叠时展示）；语义步骤可传入语义名以免只显示 id */
+export function summarizeStep(step: Step, semanticName?: string): string {
   const meta = STEP_ACTION_META[step.action];
   const parts: string[] = [meta.label];
+  if (meta.semantic) {
+    const name = semanticName?.trim();
+    if (name) parts.push(`「${name}」`);
+    else if (step.semanticId?.trim()) parts.push(`「${step.semanticId}」`);
+    else parts.push('未选择语义');
+    const args = step.args ?? {};
+    const keys = Object.keys(args);
+    if (keys.length > 0) {
+      parts.push(`实参 ${keys.map((key) => `${key}=${args[key] ?? ''}`).join('，')}`);
+    }
+  }
   if (meta.url) {
     const url = step.url ?? step.value ?? '';
     if (url !== '') parts.push(url);
@@ -467,6 +512,37 @@ export function summarizeStep(step: Step): string {
   if (meta.state) parts.push(`状态 ${step.state ?? 'visible'}`);
   if (meta.size) parts.push(`${String(step.width ?? '')}×${String(step.height ?? '')}`);
   return parts.join(' · ');
+}
+
+/**
+ * 按语义声明的参数重建 args：保留已填值，丢弃未声明键（编译期会告警），新参数留空。
+ * 值允许含 {{列名}}，因此只做键对齐、不改值。
+ */
+export function syncSemanticArgs(step: Step, params: readonly SemanticParam[]): Step {
+  const current = step.args ?? {};
+  const args: Record<string, string> = {};
+  for (const param of params) {
+    args[param.name] = current[param.name] ?? param.defaultValue ?? '';
+  }
+  return { ...step, args };
+}
+
+/** 语义步骤当前实参中未在声明里出现的键（UI 提示用） */
+export function undeclaredSemanticArgs(step: Step, params: readonly SemanticParam[]): string[] {
+  const declared = new Set(params.map((param) => param.name));
+  return Object.keys(step.args ?? {}).filter((key) => !declared.has(key));
+}
+
+/** 语义步骤缺失的必填参数名（required=true 且未填值） */
+export function missingRequiredSemanticArgs(step: Step, params: readonly SemanticParam[]): string[] {
+  const args = step.args ?? {};
+  return params
+    .filter((param) => param.required === true)
+    .filter((param) => {
+      const value = args[param.name];
+      return value === undefined || value.trim() === '';
+    })
+    .map((param) => param.name);
 }
 
 export function stepTitle(step: Step, index: number): string {
@@ -529,6 +605,21 @@ export function validateStep(step: Step, index: number): FieldError[] {
       const value = dimension === 'width' ? step.width : step.height;
       if (value === undefined || !Number.isInteger(value) || value < 100 || value > 4096) {
         errors.push({ path: `${path}.${dimension}`, message: '视口宽高需为 100~4096 的整数' });
+      }
+    }
+  }
+
+  if (step.action === 'semantic') {
+    // 语义引用：semanticId 必填；args 键必须是安全标识符（编译期内联为对象键/参数名）
+    if (!step.semanticId?.trim()) {
+      errors.push({ path: `${path}.semanticId`, message: '请选择被引用的业务语义' });
+    }
+    for (const key of Object.keys(step.args ?? {})) {
+      if (!SEMANTIC_ARG_KEY_PATTERN.test(key)) {
+        errors.push({
+          path: `${path}.args.${key}`,
+          message: `参数名「${key}」不合法（只允许字母/数字/下划线，且不能以数字开头）`,
+        });
       }
     }
   }
@@ -613,6 +704,17 @@ export function normalizeStep(step: Step): Step {
   if (meta.fullPage) out.fullPage = step.fullPage === true;
   if (step.action === 'expectText' || step.action === 'expectURL') {
     out.exact = step.exact === true;
+  }
+  if (meta.semantic) {
+    // 合同 Step schema 是 additionalProperties:false：semanticId/args 只在该动作保留
+    const semanticId = (step.semanticId ?? '').trim();
+    if (semanticId !== '') out.semanticId = semanticId;
+    const args: Record<string, string> = {};
+    for (const [key, value] of Object.entries(step.args ?? {})) {
+      if (key.trim() === '') continue;
+      args[key] = value ?? '';
+    }
+    if (Object.keys(args).length > 0) out.args = args;
   }
   if (step.timeoutMs !== undefined && step.timeoutMs !== null) out.timeoutMs = step.timeoutMs;
   return out;

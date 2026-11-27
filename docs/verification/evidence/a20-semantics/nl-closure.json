@@ -1,0 +1,52 @@
+{
+  "semanticId": "semantic_cb385d6d4303617414cf993a96d5aaa7",
+  "generation": {
+    "id": "nlg_983aa1e044983c7999c5faea030300d2",
+    "status": "ready"
+  },
+  "accepted": {
+    "version": 2,
+    "params": [
+      {
+        "name": "greeting",
+        "description": "由生成步骤自动派生",
+        "required": true
+      }
+    ]
+  },
+  "nl": {
+    "status": "generated",
+    "origin": "agent"
+  },
+  "caseId": "case_b0e44b2772aacdfe492288c0414b5aad",
+  "run": {
+    "id": "run_24f278cf33c5eeea9a0fa3d92422ae36",
+    "status": "passed",
+    "stats": {
+      "expected": 1,
+      "unexpected": 0,
+      "flaky": 0,
+      "skipped": 0,
+      "durationMs": 2067
+    }
+  },
+  "reportSteps": [
+    {
+      "title": "业务语义 A20-语义NL-1795761758869-331",
+      "durationMs": 161,
+      "error": null,
+      "steps": [
+        {
+          "title": "打开演示站",
+          "durationMs": 99,
+          "error": null
+        },
+        {
+          "title": "问候语",
+          "durationMs": 60,
+          "error": null
+        }
+      ]
+    }
+  ]
+}

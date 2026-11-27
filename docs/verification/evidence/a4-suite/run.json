@@ -1,0 +1,13 @@
+{
+  "id": "run_69e63be152c5dc643a4764531c46ebbc",
+  "status": "passed",
+  "stats": {
+    "expected": 2,
+    "unexpected": 0,
+    "flaky": 0,
+    "skipped": 0,
+    "durationMs": 3798
+  },
+  "kind": "suite",
+  "suiteId": "suite_08ca73689d9b3ac061594ed1ee0745d3"
+}

@@ -29,6 +29,9 @@ import type {
 } from '../types.ts';
 import { resolveEngineRunOptions } from '../types.ts';
 import { AutomationError, toAutomationError } from '../errors.ts';
+import { AUTH_SETUP_FILE_NAME } from '../auth/setupSpec.ts';
+import { checkStorageStateFile, redactAbsolutePaths, sanitizeStorageStateFailures } from '../auth/storageState.ts';
+import { writeSetupLog } from '../auth/setupLog.ts';
 import { compileCaseSnapshot } from '../compiler/specCompiler.ts';
 import {
   EXPECTED_PLAYWRIGHT_VERSION,
@@ -36,7 +39,7 @@ import {
   resolvePlaywrightCli,
 } from '../playwrightCli.ts';
 import { ProcessRegistry, runProcess } from '../process/process-tree.ts';
-import { buildPlaywrightConfig } from './config.ts';
+import { AUTH_SETUP_PROJECT_NAME, buildAuthSetupConfig, buildPlaywrightConfig } from './config.ts';
 import { indexRunArtifacts, toPosixRelative } from './artifacts.ts';
 import { parseJsonReport, type ParsedJsonReport } from './jsonReport.ts';
 
@@ -163,6 +166,33 @@ export function rowIndexesFromItemKeys(itemKeys: readonly string[]): number[] {
     if (Number.isInteger(parsed) && parsed >= 0) rows.push(parsed);
   }
   return rows;
+}
+
+/** v4 R4(c)：登录态预登录（独立 setup 跑批）请求 */
+export interface AuthSetupRunRequest {
+  /** 绝对路径：setup config 落在这里，官方 test 也在这里执行 */
+  workspaceDir: string;
+  /** 绝对路径：auth.setup.ts 所在目录（缺省 <workspaceDir>/auth-setup） */
+  setupDir?: string;
+  /** auth.setup.ts 源码（由 auth/setupSpec.ts 的 buildAuthSetupSpec 生成） */
+  setupSource: string;
+  /** 绝对路径：预登录产出的 storageState 文件 */
+  statePath: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface AuthSetupRunResult {
+  ok: boolean;
+  exitCode: number | null;
+  configPath: string;
+  specPath: string;
+  reportPath: string;
+  statePath: string;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  error?: { code: string; message: string };
 }
 
 export class PlaywrightTestRunner {
@@ -368,6 +398,12 @@ export class PlaywrightTestRunner {
         },
       });
 
+    // v4 R4(a)：state 模式运行前预检（文件存在 / JSON 可解析 / cookies+origins 数组）
+    if (options.auth !== undefined) {
+      const check = await checkStorageStateFile(options.auth.statePath);
+      if (!check.ok) return buildError('AUTH_PROFILE_UNAVAILABLE', check.message);
+    }
+
     if (ctx.signal.aborted) {
       return this.buildResult({
         request,
@@ -448,6 +484,7 @@ export class PlaywrightTestRunner {
         outputDir: testResultsDir,
         reportPath,
         ...(htmlReportDir === undefined ? {} : { htmlReportDir }),
+        ...(options.auth === undefined ? {} : { auth: options.auth }),
         options,
       });
       await fs.writeFile(generated.configPath, generated.content, 'utf8');
@@ -576,6 +613,45 @@ export class PlaywrightTestRunner {
           diagnostics: { ...baseDiagnostics, durationMs: Date.now() - startedAt },
         });
       }
+      // v4 R4(b)：官方读取存档失败（英文 ENOENT + 绝对路径）→ AUTH_PROFILE_UNAVAILABLE 并脱敏
+      const storageFailure = sanitizeStorageStateFailures(parsed.items);
+      // v4 R1：依赖失败跳过（setup 预登录未通过）→ AUTH_SETUP_FAILED；判定先于 0 项守卫
+      const authBlocked = parsed.authBlockedItemKeys.length > 0;
+      if (storageFailure !== null || authBlocked) {
+        const artifacts = await this.indexArtifacts({
+          workspaceDir,
+          reportPath,
+          stdoutLogPath,
+          stderrLogPath,
+          specsDir,
+          htmlReportDir,
+          parsed,
+        });
+        const error =
+          storageFailure !== null
+            ? { code: 'AUTH_PROFILE_UNAVAILABLE', message: storageFailure }
+            : {
+                code: 'AUTH_SETUP_FAILED',
+                message:
+                  '登录态预登录（setup）未通过：' +
+                  String(parsed.authBlockedItemKeys.length) +
+                  ' 个用例未执行，已按失败归因（不计为跳过/通过）',
+              };
+        warnings.push(error.message);
+        return this.buildResult({
+          request,
+          status: 'error',
+          exitCode: processResult.exitCode,
+          stats: parsed.stats,
+          items: parsed.items,
+          artifacts,
+          environment,
+          reportPath,
+          error,
+          diagnostics: { ...baseDiagnostics, reportPath, durationMs: Date.now() - startedAt },
+        });
+      }
+
       if (parsed.items.length === 0) {
         const artifacts = await this.indexArtifacts({
           workspaceDir,
@@ -641,6 +717,120 @@ export class PlaywrightTestRunner {
         ...(automationError.details === undefined ? {} : { details: automationError.details }),
         ...(automationError.detail === undefined ? {} : { detail: automationError.detail }),
       });
+    }
+  }
+
+  /**
+   * v4 R4(c)：独立执行一次登录态预登录（--project=setup）。
+   *
+   * 与业务用例完全分离：单独 config、单独目录、无 dependencies、无 storageState 注入。
+   * 退出码非 0，或声明要产出的 statePath 未产出/不可解析 → AUTH_SETUP_FAILED（绝不静默成功）。
+   */
+  async runAuthSetup(request: AuthSetupRunRequest): Promise<AuthSetupRunResult> {
+    const startedAt = Date.now();
+    const workspaceDir = path.resolve(request.workspaceDir);
+    const setupDir = path.resolve(request.setupDir ?? path.join(workspaceDir, 'auth-setup'));
+    const statePath = path.resolve(request.statePath);
+    const reportPath = path.join(workspaceDir, 'auth-setup-report.json');
+    const specPath = path.join(setupDir, AUTH_SETUP_FILE_NAME);
+    const configPath = path.join(workspaceDir, 'auth-setup.config.ts');
+    const timeoutMs = request.timeoutMs ?? 120_000;
+
+    const fail = (
+      code: string,
+      message: string,
+      extra: { exitCode?: number | null; stdout?: string; stderr?: string } = {},
+    ): AuthSetupRunResult => ({
+      ok: false,
+      exitCode: extra.exitCode ?? null,
+      configPath,
+      specPath,
+      reportPath,
+      statePath,
+      stdout: extra.stdout ?? '',
+      stderr: extra.stderr ?? '',
+      durationMs: Date.now() - startedAt,
+      error: { code, message },
+    });
+
+    try {
+      if (!path.isAbsolute(request.workspaceDir)) return fail('VALIDATION_FAILED', 'workspaceDir 必须是绝对路径');
+      if (!path.isAbsolute(request.statePath)) return fail('VALIDATION_FAILED', 'statePath 必须是绝对路径');
+      if (request.setupSource.trim() === '') {
+        return fail('AUTH_SETUP_FAILED', '登录态预登录失败：auth.setup.ts 源码为空');
+      }
+      await fs.mkdir(setupDir, { recursive: true });
+      // 先删旧存档：否则“setup 没写盘”会被上一次的旧文件掩盖成假成功
+      await fs.rm(statePath, { force: true });
+      await fs.writeFile(specPath, request.setupSource, 'utf8');
+      const generated = buildAuthSetupConfig({ workspaceDir, setupDir, reportPath });
+      await fs.writeFile(generated.configPath, generated.content, 'utf8');
+
+      const warnings: string[] = [];
+      await this.ensurePlaywrightResolvable(workspaceDir, warnings);
+      const cliPath = await this.resolveCliPath();
+      const result = await runProcess(
+        process.execPath,
+        [cliPath, 'test', '--config', generated.configPath, '--project', AUTH_SETUP_PROJECT_NAME],
+        {
+          cwd: workspaceDir,
+          timeoutMs,
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+          registry: this.registry,
+          label: 'playwright-auth-setup',
+          maxBufferBytes: 4 * 1024 * 1024,
+        },
+      );
+      const stdout = result.stdout;
+      const stderr = result.stderr;
+      if (result.aborted) {
+        return fail('AUTH_SETUP_FAILED', '登录态预登录被取消', { exitCode: result.exitCode, stdout, stderr });
+      }
+      if (result.timedOut) {
+        return fail('AUTH_SETUP_FAILED', `登录态预登录超时（${String(timeoutMs)}ms）`, {
+          exitCode: result.exitCode,
+          stdout,
+          stderr,
+        });
+      }
+      if (result.spawnError !== null) {
+        return fail('AUTH_SETUP_FAILED', '登录态预登录启动失败：' + redactAbsolutePaths(result.spawnError), {
+          exitCode: result.exitCode,
+          stdout,
+          stderr,
+        });
+      }
+      if (result.exitCode !== 0) {
+        // v4 R7：run.error.message 只留分类文案，原始 stdout/stderr 不拼进 message（避免凭据泄漏），
+        // 只写进受控日志文件；digest 里的 stdout/stderr 仍保留供产物索引（已过脱敏）。
+        await writeSetupLog(setupDir, stdout, stderr);
+        return fail(
+          'AUTH_SETUP_FAILED',
+          '登录态预登录（setup）执行失败（退出码 ' + String(result.exitCode) + '）：登录配方用例未通过',
+          { exitCode: result.exitCode, stdout, stderr },
+        );
+      }
+      const check = await checkStorageStateFile(statePath);
+      if (!check.ok) {
+        return fail('AUTH_SETUP_FAILED', '登录态预登录未产出可用存档：' + check.message, {
+          exitCode: result.exitCode,
+          stdout,
+          stderr,
+        });
+      }
+      return {
+        ok: true,
+        exitCode: result.exitCode,
+        configPath,
+        specPath,
+        reportPath,
+        statePath,
+        stdout,
+        stderr,
+        durationMs: Date.now() - startedAt,
+      };
+    } catch (error) {
+      return fail('AUTH_SETUP_FAILED', redactAbsolutePaths(toAutomationError(error).message));
     }
   }
 

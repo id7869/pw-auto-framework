@@ -1,0 +1,59 @@
+{
+  "unknownColumn": {
+    "validate": {
+      "error": {
+        "code": "UNKNOWN_COLUMN",
+        "message": "第 4 步引用了数据集不存在的列：{{期望}}",
+        "requestId": "req_1bee66a5-43db-4fe2-a1f3-ecec96aacd66",
+        "details": [
+          {
+            "path": "steps[3]",
+            "message": "第 4 步引用了数据集不存在的列：{{期望}}"
+          }
+        ]
+      }
+    },
+    "run": {
+      "error": {
+        "code": "UNKNOWN_COLUMN",
+        "message": "第 4 步引用了数据集不存在的列：{{期望}}",
+        "requestId": "req_a0132982-ada6-4ccc-ba2e-158fdc65b182",
+        "details": [
+          {
+            "path": "steps[3]",
+            "message": "第 4 步引用了数据集不存在的列：{{期望}}"
+          }
+        ]
+      }
+    }
+  },
+  "emptyDataset": {
+    "validate": {
+      "error": {
+        "code": "EMPTY_DATASET",
+        "message": "数据集没有启用行，无法执行数据驱动用例",
+        "requestId": "req_e9ceb92f-1b33-4b2b-87e9-4f14280ce528"
+      }
+    },
+    "run": {
+      "error": {
+        "code": "EMPTY_DATASET",
+        "message": "数据集没有启用行（全部 disabled），无法执行数据驱动运行",
+        "requestId": "req_b76e6a6f-ee12-47a6-8387-829878cfdac1"
+      }
+    }
+  },
+  "submitUnknownColumn": {
+    "error": {
+      "code": "NL_SUBMIT_INVALID",
+      "message": "引用了不在数据集列中的变量：第 4 步引用了数据集不存在的列：{{期望}}",
+      "requestId": "req_63ea7d2c-d105-407f-b7d0-bf9bc8799d5c",
+      "details": [
+        {
+          "path": "steps[3]",
+          "message": "第 4 步引用了数据集不存在的列：{{期望}}"
+        }
+      ]
+    }
+  }
+}

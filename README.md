@@ -4,7 +4,7 @@
 >
 > NL→steps 的转化**由外部 agent 完成**（一份静态通用 skill `skills/pw-auto-test/`，用户自行复制到 harness 的 skills 目录，框架不安装、无安装 API、无 MCP 手工配置）；框架只负责用例存储、生成任务、校验、执行、证据与回归。
 >
-> 文档导航：[用户指南](docs/USER_GUIDE.md) · [项目架构图](ARCHITECTURE.html) · [通用 skill 架构图](SKILL_ARCHITECTURE.html) · [官方 Playwright 套件架构](PLAYWRIGHT_SUITE_ARCHITECTURE.html) · [通用 skill](skills/pw-auto-test/SKILL.md)。
+> 文档导航：[用户指南](docs/USER_GUIDE.md) · [登录态（AUTH）](docs/AUTH.md) · [业务语义（SEMANTICS）](docs/SEMANTICS.md) · [skill 使用指南](docs/SKILL_USER_GUIDE.md) · [项目架构图](ARCHITECTURE.html) · [通用 skill 架构图](SKILL_ARCHITECTURE.html) · [官方 Playwright 套件架构](PLAYWRIGHT_SUITE_ARCHITECTURE.html) · [通用 skill](skills/pw-auto-test/SKILL.md)。
 >
 > **本框架不内置任何 LLM**：用例规划、用例生成、失败修复由**外部** coding agent（Claude Code / Codex / DeepSeek Harness 三个入口）依据官方 Agent 定义完成；本框架负责**执行、证据与回归**。
 
@@ -19,10 +19,11 @@
 | **Playwright MCP**（`playwright mcp`） | 探索/取证工具面（`browser_*`），后端以 stdio 子进程托管，工具白名单 + unsafe 默认关闭 | <https://playwright.dev/mcp/introduction> |
 | **三个原生 Agent**（`playwright init-agents`） | 生成官方 planner/generator/healer 定义与 `specs/`、`seed.spec.ts` 脚手架，交给外部 coding agent；**后端只暴露 3 个 harness 入口**（`claude`/`codex`/`deepseek`），`deepseek` 无官方 loop（`officialLoop=null`，用官方 `--prompts` 同构模板） | <https://playwright.dev/docs/test-agents> |
 | **Trace**（`playwright trace`） | 失败证据（trace 产物入库，可按需用官方 `show-trace` 打开） | <https://playwright.dev/docs/trace-viewer> |
+| **登录态**（`storageState` / `test --project`） | 按被测系统继承：项目级 `use.storageState` 注入业务项目；`setup` 策略用独立 `--project=setup` 跑批预登录；`cdp` 通道抓取（可带 IndexedDB）。**未实现**：MCP 抓取、扩展抓取、setup 手动刷新、sessionStorage 承载 token——详见 [docs/AUTH.md](docs/AUTH.md) | 框架能力（承重仍是官方 `storageState` 与官方 CLI） |
 
 版本：`@playwright/test@1.65.0`（单一依赖，内置上述全部子命令）；Node **>=24 <25**；pnpm 11.22.0。
 
-**框架自有资产（非官方能力）**：`skills/pw-auto-test/` 是一份**静态**通用 skill（`SKILL.md` + 6 篇 references + 3 个 scripts + 5 个官方 `--prompts` 同构模板）。框架**不安装、不复制、不落盘**该 skill；用户按 `GET /api/v1/agents/harnesses` 返回的 `skillPaths` 自行复制到 harness 技能目录（`scripts/verify.mjs` 只做只读自检）。
+**框架自有资产（非官方能力）**：`skills/pw-auto-test/` 是一份**静态**通用 skill（`SKILL.md` + 8 篇 references + 4 个 scripts + 5 个官方 `--prompts` 同构模板）。框架**不安装、不复制、不落盘**该 skill；用户按 `GET /api/v1/agents/harnesses` 返回的 `skillPaths` 自行复制到 harness 技能目录（`scripts/verify.mjs` 只做只读自检）。
 
 **明确不使用**：`playwright-cli@0.262.0`（npm 已弃用空壳、无 bin）、单独安装的 `@playwright/mcp` / `@playwright/cli`（会引入 `playwright-core@1.66.0-alpha`，造成双 core 与双浏览器 registry）、`test.each`（官方不存在）、`page.perform` / `--run-agents`（官方 API 参考与类型声明均无）、`--only-changed`（官方仅支持 Git，本工作区非 git）。
 
@@ -145,6 +146,26 @@ curl -s http://127.0.0.1:8787/api/v1/runs/<runId>/items
 curl -s http://127.0.0.1:8787/api/v1/runs/<runId>/artifacts
 ```
 
+### 3.5 业务语义与本地用例集目录（可选）
+
+```bash
+# 复用一段业务流程：语义 = 步骤组合 + 参数声明 + NL 维护入口
+curl -s -X POST http://127.0.0.1:8787/api/v1/semantics -H 'content-type: application/json' \
+  -d '{"name":"打开登录页","steps":[],"params":[],"nl":{"text":"打开 {{path}}\n页面上应该看到标题「登录」"}}'
+# → 生成任务（外部 agent claim/submit）→ accept（参数契约从 {{变量}} 派生）
+# 用例里只写一条：{"action":"semantic","semanticId":"sem_…","args":{"path":"{{路径}}"}}
+
+# 本地用例集目录（桌面 / %TEMP%；六态 diff + 幂等 apply）
+# init 写 _meta.json（format=pw-auto-workspace/1 + dirs）：默认中文目录 用例/语义/数据集；
+# 目录名可在 _meta.dirs 改，英文 cases/semantics/datasets 作为别名始终被扫描；旧 schemaVersion:1 格式继续兼容
+node skills/pw-auto-test/scripts/workspace.mjs init  --root="%USERPROFILE%\Desktop\my-suite"
+node skills/pw-auto-test/scripts/workspace.mjs scan  --root="%USERPROFILE%\Desktop\my-suite"
+node skills/pw-auto-test/scripts/workspace.mjs apply --root="%USERPROFILE%\Desktop\my-suite" --generate=semantic-first
+```
+
+语义设计、NL 五步、影响面门禁与失败归因见 [docs/SEMANTICS.md](docs/SEMANTICS.md)；目录约定见
+[workspace-layout.md](skills/pw-auto-test/references/workspace-layout.md)。
+
 更完整的 curl 流程（数据驱动、基线、对比、MCP/CLI/Agents 交接）见 [用户指南](docs/USER_GUIDE.md) 与 [skill API cheatsheet](skills/pw-auto-test/references/api-cheatsheet.md)。
 
 ---
@@ -165,7 +186,7 @@ pnpm -C pw-auto-framework run test:e2e
 | `typecheck` | 5 个包 `tsc --noEmit` |
 | `build` | `packages/*` + `apps/api` → `dist`，`apps/web` → `vite build` |
 | `test:unit` | 全包 vitest（contracts / automation / api / web） |
-| `test:e2e` | 官方 Playwright 验收套件：`tests/e2e/specs/` 下 **19 个 spec / 50 个用例（A0~A18）**，覆盖 UI 主流程、API 合同、数据驱动、回归/flaky、官方 MCP/CLI/Agents、安全抽查与修复回归。配置固定 `testDir: './specs'` + `testIgnore: ['**/.tmp/**']`，临时数据目录在系统 temp（不写入仓库）；验收产物写入 `tests/e2e/test-results/`（运行期生成，不随交付） |
+| `test:e2e` | 官方 Playwright 验收套件：`tests/e2e/specs/` 下 **21 个 spec / 68 个用例（A0~A20）**（A20 为业务语义与本地用例集目录验收，9 例），覆盖 UI 主流程、API 合同、数据驱动、回归/flaky、官方 MCP/CLI/Agents、安全抽查、修复回归与语义复用。配置固定 `testDir: './specs'` + `testIgnore: ['**/.tmp/**']`，临时数据目录在系统 temp（不写入仓库）；验收产物写入 `tests/e2e/test-results/`（运行期生成，不随交付） |
 
 ---
 
@@ -177,12 +198,12 @@ pw-auto-framework/
 ├─ apps/web/               # 前端：React 页面（用例/数据集/套件/运行/回归/Agent/健康）
 ├─ packages/automation/    # 执行引擎与官方能力适配（编译器、runner、MCP/CLI/Agents、进程树）
 ├─ packages/contracts/     # 共享合同（zod schema、类型、错误码、枚举、中文文案常量）
-├─ tests/e2e/              # 官方 @playwright/test 验收套件（19 spec / 50 用例，A0~A18；fixtures + support + 快速开始脚本）
-├─ docs/                   # 用户指南（本工程仅保留 README + 用户指南）
+├─ tests/e2e/              # 官方 @playwright/test 验收套件（21 spec / 68 用例，A0~A20）
+├─ docs/                   # 用户指南、登录态、业务语义、skill 使用指南（AUTH.md / SEMANTICS.md）
 ├─ ARCHITECTURE.html       # 可交互项目架构图（浏览器打开）
 ├─ SKILL_ARCHITECTURE.html # 通用 skill 架构图（浏览器打开）
 ├─ PLAYWRIGHT_SUITE_ARCHITECTURE.html # 官方 Playwright 套件架构图（浏览器打开）
-├─ skills/pw-auto-test/     # 静态通用 skill（15 文件；用户自行复制到 harness，框架不安装）
+├─ skills/pw-auto-test/     # 静态通用 skill（18 文件：SKILL.md + 8 references + 4 scripts + 5 templates；用户自行复制，框架不安装）
 ├─ .data/                  # 运行时数据（git 忽略）：pw-auto.db、runs/<runId>/、mcp/
 └─ agents/                 # Agent 脚手架输出（git 忽略）：agents/<scaffoldId>/
 ```
@@ -218,6 +239,8 @@ pw-auto-framework/
 | 运行进度推送（SSE + 轮询兜底） | ✅ | `GET /api/v1/runs/{id}/events` |
 | Agent 交接：MCP 会话（工具白名单）/ CLI（命令白名单）/ init-agents 脚手架 | ✅ | `#/agents`、`/api/v1/mcp/*`、`/api/v1/cli/*`、`/api/v1/agents/*` |
 | **三 harness 入口**（`claude`/`codex`/`deepseek`；`deepseek.officialLoop=null`） | ✅ | `GET /api/v1/agents/harnesses`（`/agents/loops` 已移除，任意方法返回 404） |
+| **业务语义（多步骤组合复用 + NL 维护）** | ✅ | `#/semantics`、`/api/v1/semantics`（`…/nl`、`…/preview`、`…/nl/generations`）、`docs/SEMANTICS.md` |
+| **本地用例集目录同步**（默认 `用例/` + `语义/` + `数据集/`；`_meta.dirs` 可配目录名，英文 `cases/semantics/datasets` 作为别名继续扫描；六态 + 幂等） | ✅ | `skills/pw-auto-test/scripts/workspace.mjs`、`references/workspace-layout.md` |
 | **静态通用 skill**（`SKILL.md`+references+scripts+templates；用户自行放置） | ✅ | `skills/pw-auto-test/`、`scripts/verify.mjs`（只读自检） |
 | 健康与元信息（版本、限制、能力开关） | ✅ | `#/health`、`/api/v1/meta` |
 
@@ -269,7 +292,10 @@ pw-auto-framework/
 |---|---|
 | [README.md](README.md) | 本文件：定位、官方边界、启动与验收 |
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 普通用户完整操作流与失败排查 |
+| [docs/SKILL_USER_GUIDE.md](docs/SKILL_USER_GUIDE.md) | 通过 Agent + pw-auto-test skill 驱动自然语言测试的用户指南 |
 | [ARCHITECTURE.html](ARCHITECTURE.html) | 可交互项目架构图（NL-first + 三 harness + 静态 skill） |
 | [SKILL_ARCHITECTURE.html](SKILL_ARCHITECTURE.html) | 通用 skill 架构图（SKILL.md 编排、脚本/模板、框架 API 与官方套件） |
 | [PLAYWRIGHT_SUITE_ARCHITECTURE.html](PLAYWRIGHT_SUITE_ARCHITECTURE.html) | 官方 Playwright 套件能力架构图（Test / API / MCP / CLI / Agents / 证据） |
+| [docs/SEMANTICS.md](docs/SEMANTICS.md) | 业务语义：调研结论、决策 D1–D9、契约/编译产物/快照/API、NL 维护、影响面门禁、失败归因、限制 |
+| [skills/pw-auto-test/references/workspace-layout.md](skills/pw-auto-test/references/workspace-layout.md) | 本地用例集目录约定（`_meta.json`、front-matter、六态、`.pw-sync.json`、白名单） |
 | [skills/pw-auto-test/SKILL.md](skills/pw-auto-test/SKILL.md) | 通用 agent skill：NL→官方 Agent→执行与回归 |

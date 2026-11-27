@@ -10,9 +10,44 @@ export * from './engine.ts';
 export * from './playwrightCli.ts';
 export * from './capabilities.ts';
 
-export { compileCaseSnapshot, normalizeDatasetRows, sanitizeCaseId, buildSpecFileName, itemKeyFor } from './compiler/specCompiler.ts';
+export { compileCaseSnapshot, normalizeDatasetRows, sanitizeCaseId, buildSpecFileName, itemKeyFor, type CompileSpecOptions } from './compiler/specCompiler.ts';
 export { compileValueExpression, compileTargetExpression, compileMatcher, globToRegExpSource } from './compiler/expressions.ts';
-export { buildPlaywrightConfig, mapBrowserSelection, PLAYWRIGHT_PROJECT_NAME } from './runner/config.ts';
+export { buildPlaywrightConfig, buildAuthSetupConfig, mapBrowserSelection, PLAYWRIGHT_PROJECT_NAME, AUTH_SETUP_PROJECT_NAME, type AuthSetupConfigInput } from './runner/config.ts';
+export { resolvePlaywrightApi, PLAYWRIGHT_API_ENTRY_CANDIDATES, type PlaywrightApi, type PlaywrightApiBrowser, type PlaywrightApiChromium, type PlaywrightApiContext, type PlaywrightApiPage, type ResolvedPlaywrightApi } from './playwrightCli.ts';
+export {
+  AUTH_SETUP_BLOCKED_MESSAGE,
+  baseNameOf,
+  checkStorageStateFile,
+  extractStorageStateFileName,
+  isStorageStateReadError,
+  redactAbsolutePaths,
+  requireStorageStateFile,
+  sanitizeStorageStateFailures,
+  storageStateReadErrorMessage,
+  storageStateUnavailableMessage,
+  type StorageStateCheck,
+  type StorageStateShape,
+} from './auth/storageState.ts';
+export { sanitizeSetupLog, writeSetupLog } from './auth/setupLog.ts';
+export {
+  captureCapability,
+  captureStorageStateFromCdp,
+  clampIndexedDB,
+  isLoginUrl,
+  verifyStorageState,
+  type CaptureCapability,
+  type CaptureFromCdpOptions,
+  type CaptureFromCdpResult,
+  type VerifyStorageStateOptions,
+  type VerifyStorageStateResult,
+} from './auth/capture.ts';
+export {
+  AUTH_SETUP_FILE_NAME,
+  buildAuthSetupSpec,
+  isAuthSetupFileName,
+  type AuthSetupSpecResult,
+  type BuildAuthSetupSpecOptions,
+} from './auth/setupSpec.ts';
 export { parseJsonReport, parseRowIndexFromTitle, normalizeErrorMessage, hashErrorMessage, truncateUtf8 } from './runner/jsonReport.ts';
 export { indexRunArtifacts, toPosixRelative, pathKey } from './runner/artifacts.ts';
 export { PlaywrightTestRunner, readEnvironmentFingerprint, type PlaywrightTestRunnerOptions } from './runner/testRunner.ts';

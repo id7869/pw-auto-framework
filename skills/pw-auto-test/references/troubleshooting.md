@@ -46,8 +46,8 @@
 - MCP 会话上限 2（`TOO_MANY_MCP_SESSIONS`）：关闭不用的会话 `DELETE /mcp/sessions/{id}`。
 - `TOOL_TIMEOUT`：缩小 snapshot 深度或减少探索；重试一次；仍失败则报告框架 API 不可用。
 - MCP 启动失败：`502 SUBPROCESS_ERROR`；不要伪造工具清单，按官方 `playwright mcp --help` 自检。
-- CLI 仅用于‘动作回放/取证’，不能用于生成测试；`install/install-browser/attach/config-print` 永久拒绝；
-  `run-code/eval` 需安全开关+confirm，本 skill 不使用。
+- CLI 仅用于‘动作回放/取证’，不能用于生成测试；`install/install-browser/config-print` 永久拒绝（**deny**）；
+  `run-code/eval` 需安全开关+confirm，本 skill 不使用；`attach`（接管本机真实浏览器）属 **needsConfirm**，且需后端 `PW_AUTH_ALLOW_LOCAL_BROWSER=1`，默认 403 `CAPABILITY_DISABLED`。
 
 ## 5. 运行/报告
 
@@ -77,3 +77,17 @@ node scripts/agent-loop.mjs --scenario=full --base-url=http://127.0.0.1:4174/
 - `verify` 失败项会逐条列出；`--allow-fallback` 仅用于临时诊断，不能证明版本真实。
 - `agent-loop` 预检要求 `playwrightSource=cli` 且 3 harness 齐全；失败会打印原因并以 2 退出。
 - 需要真实被测页面：`node tests/e2e/fixtures/server.mjs --port 4174`（仓库内离线 fixture），或传 `--base-url` 指向你的站点。
+
+## 8. 业务语义（SEMANTIC_*）
+
+| 现象 | 处置 |
+|---|---|
+| 保存/运行 422 `NL_NOT_GENERATED`（引用语义） | 语义是草稿态：`#/semantics` 生成 → agent 提交 → 你接受 |
+| 409 `NL_STALE`（语义 accept） | 本次改动影响 N 个用例（参数增删）：确认后 `force:true`，或先改用例实参 |
+| 409 `SEMANTIC_IN_USE`（删除语义） | 先删用例里的该 `semantic` 步骤；错误 details 列出引用用例 |
+| 422 `SEMANTIC_CYCLE` / `SEMANTIC_DEPTH_EXCEEDED` | 互相引用成环或嵌套 >3 层：拆平/减层（保存允许中间态，preview 与引用时才报） |
+| 422 `SEMANTIC_PARAM_MISSING` | 调用点缺必填实参且无 `defaultValue`：补 args 或给参数加默认值 |
+| 422 `SEMANTIC_EXPANSION_LIMIT` | 单用例展开后 >500 步：拆分语义或用例 |
+| 语义改了但运行还是旧行为 | 接受新版本后**新 run** 才生效；历史 run 用快照复现 |
+| 语义内失败 vs 用例失败 | 首个失败步骤在语义内部（`attempts[].steps[]` 树）→改语义；`SEMANTIC_PARAM_MISSING`/断言值不符→改用例实参 |
+| `AUTH_*` 失败 | 不是断言问题：按 `references/auth-profiles.md §5` 处置（刷新档案/改 setup 策略），不要改断言 |

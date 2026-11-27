@@ -1,0 +1,45 @@
+{
+  "semanticId": "semantic_b0b14ad468b40035883c09bdcbfa59f1",
+  "caseId": "case_7878d1e6eb4c53791581f58e9a6627f8",
+  "run": {
+    "id": "run_35c9c954f968bf7f3f6c27f80d0ef906",
+    "status": "failed",
+    "stats": {
+      "expected": 0,
+      "unexpected": 1,
+      "flaky": 0,
+      "skipped": 0,
+      "durationMs": 6948
+    }
+  },
+  "itemOutcome": "unexpected",
+  "attempt": {
+    "status": "failed",
+    "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  getByTestId('count')\nExpected: \"共 1 行（注定失败）\"\nReceived: \"共 1 行\"\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toHaveText\" getByTestId('count') with timeout 5000ms\n  - waiting for getByTestId('count')\n    14 × locator resolved to <p data-testid=\"count\">共 1 行</p>\n       - unexpected value \"共 1 行\"\n\n",
+    "location": {
+      "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_35c9c954f968bf7f3f6c27f80d0ef906\\case-0\\specs\\case_7878d1e6eb4c53791581f58e9a6627f8.spec.ts",
+      "line": 13,
+      "column": 0
+    },
+    "locationAvailable": true,
+    "locationDerivedFrom": "enclosing test.step line in generated spec"
+  },
+  "parent": {
+    "title": "复用：注定失败的语义",
+    "error": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('count')\nExpected: \u001b[32m\"共 1 行\u001b[7m（注定失败）\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"共 1 行\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('count') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('count')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"count\">共 1 行</p>\u001b[22m\n\u001b[2m       - unexpected value \"共 1 行\"\u001b[22m\n",
+    "children": [
+      {
+        "title": "打开行列表",
+        "error": null
+      },
+      {
+        "title": "断言行数文案",
+        "error": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('count')\nExpected: \u001b[32m\"共 1 行\u001b[7m（注定失败）\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"共 1 行\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('count') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('count')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"count\">共 1 行</p>\u001b[22m\n\u001b[2m       - unexpected value \"共 1 行\"\u001b[22m\n"
+      }
+    ]
+  },
+  "specLines": {
+    "innerLine": 19,
+    "outerLine": 21
+  }
+}

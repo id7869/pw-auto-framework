@@ -1,0 +1,8 @@
+{
+  "dataDir": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\work\\persist-data",
+  "runId": "run_bc2e1245b0e4d4723433b2a600f104ca",
+  "itemCount": 1,
+  "beforeEqualsAfter": true,
+  "apiBase": "http://127.0.0.1:8787",
+  "altApiBase": "http://127.0.0.1:8788"
+}

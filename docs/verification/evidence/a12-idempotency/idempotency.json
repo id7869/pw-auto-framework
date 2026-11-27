@@ -1,0 +1,25 @@
+{
+  "key": "idem-e2e-1795761600919",
+  "first": {
+    "status": 202,
+    "id": "run_57bb48ea9ffe5296169273f1b5be26ea",
+    "replay": null
+  },
+  "second": {
+    "status": 200,
+    "id": "run_57bb48ea9ffe5296169273f1b5be26ea",
+    "replay": "true"
+  },
+  "conflict": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "IDEMPOTENCY_CONFLICT",
+        "message": "同一 Idempotency-Key 已被不同请求体使用，拒绝复用",
+        "requestId": "req_a6c6d196-4327-4fb7-aaa5-31942cc0932b"
+      }
+    }
+  },
+  "finalStatus": "passed",
+  "runCountForCase": 1
+}

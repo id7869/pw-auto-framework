@@ -1,12 +1,14 @@
 /**
  * NL-first 用例编辑器（§12）：
  * - 业务视图：多行业务句子（行号/注释/{{列}}）+ 生成任务/验收，不出现任何动作下拉；
+ *   业务句子与生成任务闭环由通用组件 components/nl/NlTargetEditor 承担（用例与业务语义共用同一实现，
+ *   本页只负责「用例自身」的资源保存、数据集、校验与运行）。
  * - 步骤视图：接受后只读 steps（含 NL 行映射）；
  * - 代码视图：GET /cases/{id}/spec?preview=1 只读预览，不提供从代码反推 NL。
  *
  * 本组件只渲染服务端生成的 NL/步骤/告警；不内置模型、不伪造生成结果。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi } from '../api/context.tsx';
 import type { ApiErrorInfo } from '../api/http.ts';
 import type {
@@ -14,7 +16,6 @@ import type {
   CaseInput,
   CaseValidateResult,
   Dataset,
-  NlGeneration,
   NlSource,
   NlSpecPreview,
   PageResult,
@@ -23,29 +24,13 @@ import type {
 import { useApiResource } from '../hooks/use-api-resource.ts';
 import { navigate } from '../hooks/use-route.ts';
 import type { Tone } from '../lib/labels.ts';
-import {
-  NL_EXTERNAL_AGENT_NOTE,
-  NL_LINE_KIND_LABELS,
-  NL_STATUS_LABELS,
-  NL_STATUS_TONES,
-} from '../lib/labels.ts';
+import { NL_STATUS_LABELS } from '../lib/labels.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { buildHref } from '../lib/hash-router.ts';
-import {
-  formatNlLines,
-  isGenerationActive,
-  isGenerationStale,
-  nlLinesFromStepOrigin,
-} from '../lib/nl.ts';
-import {
-  formatTagsInput,
-  parseTagsInput,
-  toFieldErrors,
-  validateCaseForm,
-} from '../lib/validation.ts';
+import { formatNlLines, nlLinesFromStepOrigin } from '../lib/nl.ts';
+import { formatTagsInput, parseTagsInput, toFieldErrors, validateCaseForm } from '../lib/validation.ts';
 import type { FieldError } from '../lib/validation.ts';
-import { NlTextEditor } from '../components/nl/NlTextEditor.tsx';
-import { NlGenerationPanel } from '../components/nl/NlGenerationPanel.tsx';
+import { NlTargetEditor } from '../components/nl/NlTargetEditor.tsx';
 import { StepReadOnlyTable } from '../components/nl/StepReadOnlyTable.tsx';
 import { RunDialog } from '../components/RunDialog.tsx';
 import {
@@ -59,7 +44,6 @@ import {
   LoadingState,
   Notice,
   PageHeader,
-  PlainText,
   SelectField,
   TagList,
   TextField,
@@ -88,8 +72,6 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
   });
   const [version, setVersion] = useState<number | null>(caseItem?.version ?? null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(caseItem?.updatedAt ?? null);
-  const [nlText, setNlText] = useState(caseItem?.nl?.text ?? '');
-  const [savedNlText, setSavedNlText] = useState(caseItem?.nl?.text ?? '');
   const [nlSource, setNlSource] = useState<NlSource | null>(caseItem?.nl ?? null);
   const [view, setView] = useState<ViewMode>('business');
   const [errors, setErrors] = useState<FieldError[]>([]);
@@ -98,12 +80,8 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
   const [saving, setSaving] = useState(false);
   const [datasetId, setDatasetId] = useState('');
   const [runOpen, setRunOpen] = useState(false);
-
-  const [generation, setGeneration] = useState<NlGeneration | null>(null);
-  const [genBusy, setGenBusy] = useState(false);
-  const [genError, setGenError] = useState<ApiErrorInfo | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
-  const [acceptForce, setAcceptForce] = useState(false);
+  /** 通用 NL 编辑器注册的保存动作：新建用例时页头「保存」必须走它（连带写入业务句子） */
+  const nlSaveRef = useRef<(() => Promise<void>) | null>(null);
 
   const [spec, setSpec] = useState<NlSpecPreview | null>(null);
   const [specLoading, setSpecLoading] = useState(false);
@@ -130,10 +108,6 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
     setVersion(next.version);
     setUpdatedAt(next.updatedAt);
     setNlSource(next.nl ?? null);
-    if (next.nl) {
-      setNlText(next.nl.text);
-      setSavedNlText(next.nl.text);
-    }
     setBasics({
       name: next.name,
       description: next.description ?? '',
@@ -148,51 +122,6 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
     if (result.ok) applyCase(result.data);
   }, [api, applyCase, caseId]);
 
-  // 打开用例时恢复最近一次活跃/待验收的生成任务
-  useEffect(() => {
-    if (!caseId) return;
-    let alive = true;
-    void api.listNlGenerations(caseId, { limit: 10 }).then((result) => {
-      if (!alive || !result.ok) return;
-      const latest = result.data.items.find(
-        (item) => item.status === 'queued' || item.status === 'running' || item.status === 'ready',
-      );
-      if (latest) setGeneration(latest);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [api, caseId]);
-
-  // 轮询生成任务（queued/running）；失败退避重试，不伪造状态
-  useEffect(() => {
-    if (!caseId || !generation) return;
-    if (!isGenerationActive(generation.status)) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const tick = async (): Promise<void> => {
-      if (cancelled) return;
-      const result = await api.getNlGeneration(caseId, generation.id);
-      if (cancelled) return;
-      if (result.ok) {
-        setGeneration(result.data);
-        if (isGenerationActive(result.data.status)) {
-          timer = setTimeout(() => void tick(), 2000);
-        } else {
-          await refreshCase();
-        }
-      } else {
-        setGenError(result.error);
-        timer = setTimeout(() => void tick(), 5000);
-      }
-    };
-    timer = setTimeout(() => void tick(), 1500);
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [api, caseId, generation?.id, generation?.status, refreshCase, generation]);
-
   const validateBasics = (): FieldError[] =>
     validateCaseForm({
       name: basics.name,
@@ -204,7 +133,11 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
       status: basics.status,
     });
 
-  const saveCase = async (): Promise<string | null> => {
+  /**
+   * 保存用例自身（名称/描述/标签/状态）；新建时可一并写入 NL 初值。
+   * 返回用例 id（新建时也返回），供通用 NL 编辑器继续 PUT 文本 / 创建生成任务。
+   */
+  const saveCase = async (nlText?: string): Promise<string | null> => {
     setFormError(null);
     setNotice(null);
     const clientErrors = validateBasics();
@@ -220,7 +153,7 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
         steps: [],
         code: null,
         tags,
-        ...(nlText.trim() === '' ? {} : { nl: { text: nlText } }),
+        ...(nlText === undefined || nlText.trim() === '' ? {} : { nl: { text: nlText } }),
       };
       const result = await api.createCase(input);
       setSaving(false);
@@ -240,8 +173,8 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
       status: basics.status,
     };
     const result = await api.patchCase(caseId, version ?? caseData?.version ?? 1, patch);
+    setSaving(false);
     if (!result.ok) {
-      setSaving(false);
       setFormError(result.error);
       const serverErrors = toFieldErrors(result.error.details);
       if (serverErrors.length > 0) setErrors(serverErrors);
@@ -249,45 +182,9 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
     }
     setVersion(result.data.version);
     setUpdatedAt(result.data.updatedAt);
-
-    if (nlText.trim() !== savedNlText) {
-      if (nlText.trim() === '') {
-        setSaving(false);
-        setFormError({ code: 'VALIDATION_FAILED', message: 'NL 文本不能为空；如需移除 NL 请先改用旧版步骤编辑或调用删除接口' });
-        return null;
-      }
-      const putResult = await api.putCaseNl(caseId, nlText);
-      if (!putResult.ok) {
-        setSaving(false);
-        setFormError(putResult.error);
-        return null;
-      }
-      setNlSource(putResult.data);
-      setSavedNlText(nlText);
-    }
-    const fresh = await api.getCase(caseId);
-    setSaving(false);
-    if (fresh.ok) applyCase(fresh.data);
-    setNotice({ tone: 'success', title: '保存成功', text: 'NL 文本已保存；生成并接受后才会成为可执行的 steps。' });
+    setNlSource(result.data.nl ?? nlSource);
+    setNotice({ tone: 'success', title: '保存成功', text: '用例基本信息已保存。' });
     return caseId;
-  };
-
-  const createGeneration = async (targetCaseId: string, force: boolean): Promise<void> => {
-    setGenError(null);
-    setGenBusy(true);
-    const result = await api.createNlGeneration(targetCaseId, { generator: 'agent', force });
-    setGenBusy(false);
-    if (result.ok) {
-      setGeneration(result.data);
-      setNotice({
-        tone: 'info',
-        title: '生成任务已创建',
-        text: '等待外部 coding agent 领取并提交生成结果；本框架不内置模型，页面会自动轮询状态。',
-      });
-      void refreshCase();
-    } else {
-      setGenError(result.error);
-    }
   };
 
   const handleSave = async (): Promise<void> => {
@@ -297,94 +194,21 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
     }
   };
 
-  const handleSaveAndGenerate = async (): Promise<void> => {
-    const savedId = await saveCase();
-    if (!savedId) return;
-    if (!caseId) {
-      await createGeneration(savedId, false);
-      navigate(`/cases/${encodeURIComponent(savedId)}/edit`, { created: '1' });
+  /**
+   * 新建用例的页头「保存」：先做用例自身校验（空名称等中文错误必须立刻可见），
+   * 通过后交给通用 NL 编辑器完成保存（连带写入业务句子，避免创建出没有 NL 的用例）。
+   */
+  const saveNewCaseWithNl = async (): Promise<void> => {
+    setFormError(null);
+    setNotice(null);
+    const clientErrors = validateBasics();
+    setErrors(clientErrors);
+    if (clientErrors.length > 0) {
+      setNotice({ tone: 'danger', title: '表单校验未通过', text: '请修正下面标注的问题后再保存。' });
       return;
     }
-    await createGeneration(savedId, false);
-  };
-
-  const handleGenerate = async (): Promise<void> => {
-    if (!caseId) {
-      setNotice({ tone: 'warning', title: '尚未保存', text: '请先保存用例与 NL 文本，再创建生成任务。' });
-      return;
-    }
-    if (nlText.trim() === '') {
-      setNotice({ tone: 'warning', title: 'NL 为空', text: '请先填写业务句子。' });
-      return;
-    }
-    if (nlText !== savedNlText) {
-      const savedId = await saveCase();
-      if (!savedId) return;
-    }
-    await createGeneration(caseId, false);
-  };
-
-  const handleRegenerate = async (): Promise<void> => {
-    if (!caseId) return;
-    await createGeneration(caseId, true);
-  };
-
-  const handleAccept = async (): Promise<void> => {
-    if (!caseId || !generation) return;
-    setGenError(null);
-    setGenBusy(true);
-    const stale = isGenerationStale(generation, nlSource);
-    const result = await api.acceptNlGeneration(caseId, generation.id, {
-      force: stale && acceptForce,
-      code: false,
-    });
-    setGenBusy(false);
-    if (result.ok) {
-      applyCase(result.data.case);
-      setGeneration(result.data.generation);
-      setSpec(null);
-      setView('steps');
-      setAcceptForce(false);
-      setNotice({
-        tone: 'success',
-        title: '已接受生成结果',
-        text: '执行真相是本次写入的 steps；可切换到步骤/代码视图检查。',
-      });
-    } else {
-      setGenError(result.error);
-    }
-  };
-
-  const handleReject = async (): Promise<void> => {
-    if (!caseId || !generation) return;
-    if (rejectReason.trim() === '') {
-      setGenError({ code: 'VALIDATION_FAILED', message: '请填写拒绝原因' });
-      return;
-    }
-    setGenBusy(true);
-    setGenError(null);
-    const result = await api.rejectNlGeneration(caseId, generation.id, rejectReason.trim());
-    setGenBusy(false);
-    if (result.ok) {
-      setGeneration(result.data);
-      setRejectReason('');
-      setNotice({ tone: 'info', title: '已拒绝生成结果', text: '可修改 NL 文本后重新生成。' });
-    } else {
-      setGenError(result.error);
-    }
-  };
-
-  const handleCancel = async (): Promise<void> => {
-    if (!caseId || !generation) return;
-    setGenBusy(true);
-    const result = await api.cancelNlGeneration(caseId, generation.id);
-    setGenBusy(false);
-    if (result.ok) {
-      setGeneration(result.data);
-      setNotice({ tone: 'info', title: '已取消生成任务', text: '可以修改文本后重新生成。' });
-    } else {
-      setGenError(result.error);
-    }
+    if (nlSaveRef.current !== null) await nlSaveRef.current();
+    else await handleSave();
   };
 
   const loadSpec = async (): Promise<void> => {
@@ -427,7 +251,6 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
   })();
   const steps: Step[] = caseData?.steps ?? [];
   const nlLines = nlLinesFromStepOrigin(caseData?.stepOrigin);
-  const unsavedNl = nlText !== savedNlText;
 
   return (
     <div className="page">
@@ -439,11 +262,17 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
             <a className="button" href={buildHref('/cases')}>
               返回列表
             </a>
-            <button type="button" className="button" onClick={() => void handleSave()} disabled={saving}>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                // 新建：「保存」= 先校验用例基本信息，再保存基本信息 + 业务句子（否则会创建出没有 NL 的用例）
+                if (caseId === null) void saveNewCaseWithNl();
+                else void handleSave();
+              }}
+              disabled={saving}
+            >
               {saving ? '保存中…' : '保存'}
-            </button>
-            <button type="button" className="button button-primary" onClick={() => void handleSaveAndGenerate()} disabled={saving || genBusy || nlText.trim() === ''}>
-              保存并生成
             </button>
             <button type="button" className="button" onClick={() => void handleValidate()} disabled={validating || caseId === null}>
               {validating ? '校验中…' : '编译校验'}
@@ -564,73 +393,53 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
 
       {view === 'business' ? (
         <>
-          <Card
-            title="业务句子"
+          <NlTargetEditor
+            targetKind="case"
+            targetId={caseId}
+            initialText={caseItem?.nl?.text ?? ''}
+            columns={datasetColumns}
+            disabled={saving}
             description="一行一句；以 # 开头为注释；可用 {{列名}} 引用数据集列。生成由外部 agent 完成，本框架不内置模型。"
-            actions={
-              <div className="row-actions">
-                <button type="button" className="button button-small" onClick={() => void handleSave()} disabled={saving}>
-                  保存 NL
-                </button>
+            extraActions={
+              caseId ? (
                 <button
                   type="button"
-                  className="button button-small button-primary"
-                  onClick={() => void handleGenerate()}
-                  disabled={saving || genBusy || nlText.trim() === '' || (caseId !== null && generation !== null && isGenerationActive(generation.status))}
+                  className="button button-small"
+                  onClick={() => void handleValidate()}
+                  disabled={validating}
                 >
-                  生成步骤（agent）
+                  {validating ? '校验中…' : '带数据集校验'}
                 </button>
-              </div>
+              ) : null
             }
+            registerSave={(save) => {
+              nlSaveRef.current = save;
+            }}
+            ensureTarget={async (text) => {
+              const savedId = await saveCase(text);
+              if (!savedId) return null;
+              if (!caseId) {
+                // 新建：NL 已随 POST /cases 写入，跳转到编辑页（组件会随路由重建）
+                navigate(`/cases/${encodeURIComponent(savedId)}/edit`, { created: '1' });
+                return { targetId: savedId, nlSaved: true };
+              }
+              return { targetId: savedId };
+            }}
+            onSaved={() => {
+              void refreshCase();
+            }}
+            onAccepted={() => {
+              setSpec(null);
+              setView('steps');
+              // 接受后立即切到「步骤（只读）」；成功提示必须挂在页面级，否则会随业务视图卸载而丢失
+              setNotice({
+                tone: 'success',
+                title: '已接受生成结果',
+                text: '执行真相是本次写入的 steps；下方步骤视图已刷新。',
+              });
+              void refreshCase();
+            }}
           >
-            {nlSource ? (
-              <div className="nl-status-row">
-                <Badge tone={NL_STATUS_TONES[nlSource.status]}>{NL_STATUS_LABELS[nlSource.status]}</Badge>
-                {nlSource.origin ? <span className="muted">来源：{nlSource.origin}</span> : null}
-                {nlSource.generatorVersion ? <span className="muted mono">生成器：{nlSource.generatorVersion}</span> : null}
-                {nlSource.status === 'stale' ? (
-                  <span className="field-warning">文本已修改：重新生成并接受后才能继续运行</span>
-                ) : null}
-              </div>
-            ) : (
-              <Notice tone="info" title="这是 NL 草稿">
-                填写业务句子并保存后创建生成任务；生成并接受后才会写入可执行 steps。
-              </Notice>
-            )}
-            {nlSource?.status === 'stale' ? (
-              <Notice tone="warning" title="NL 已过期（stale）">
-                <p>{NL_EXTERNAL_AGENT_NOTE}</p>
-                <p>直接运行会被后端以 409 NL_STALE 拦截；请在运行对话框勾选 allowStaleNl，或重新生成并接受。</p>
-              </Notice>
-            ) : null}
-            {unsavedNl ? <p className="field-warning">NL 文本有未保存修改；请先保存再生成。</p> : null}
-
-            <NlTextEditor
-              value={nlText}
-              onChange={(value) => {
-                setNlText(value);
-                setGenError(null);
-              }}
-              disabled={saving || genBusy || nlSource?.status === 'generating'}
-              columns={datasetColumns}
-            />
-
-            {nlSource && nlSource.lines.length > 0 ? (
-              <details className="nl-server-lines">
-                <summary>服务端 NL 行解析（{nlSource.lines.length} 行；只读）</summary>
-                <ul className="tight-list">
-                  {nlSource.lines.map((line) => (
-                    <li key={line.line}>
-                      <span className="mono">第 {line.line} 行</span>{' '}
-                      <Badge tone="neutral">{NL_LINE_KIND_LABELS[line.kind] ?? line.kind}</Badge>{' '}
-                      {line.stepId ? <span className="mono muted">→ {line.stepId}</span> : null}{' '}
-                      <PlainText text={line.text} />
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ) : null}
-
             <div className="form-grid">
               <SelectField
                 id="nl-dataset"
@@ -650,70 +459,48 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
                   {datasets.error.message}
                 </Notice>
               ) : null}
-              {selectedDataset ? (
-                <div className="field">
-                  <span className="field-label">数据集列</span>
-                  <div className="nl-columns">
-                    {selectedDataset.columns.length === 0 ? <span className="muted">该数据集没有列</span> : null}
-                    {selectedDataset.columns.map((column) => (
-                      <code className="tag mono" key={column}>
-                        {`{{${column}}}`}
-                      </code>
-                    ))}
-                  </div>
-                  <p className="muted">在下方业务句子编辑器的列按钮中点击同名变量即可插入到光标处。</p>
-                  {selectedDataset.enabledRowsCount === 0 ? (
-                    <p className="field-warning">该数据集所有行均已禁用；带数据集运行会返回 422 EMPTY_DATASET。</p>
-                  ) : null}
-                </div>
-              ) : null}
             </div>
             {selectedDataset ? (
-              <p className="muted">
-                当前数据集：{selectedDataset.name} · {selectedDataset.rowsCount} 行（启用 {selectedDataset.enabledRowsCount} 行）。数据行编辑请到{' '}
-                <a href={buildHref('/datasets', { caseId: caseId ?? undefined, datasetId: selectedDataset.id })}>数据集页</a>。
-              </p>
+              <div className="field">
+                <span className="field-label">数据集列</span>
+                <div className="nl-columns">
+                  {selectedDataset.columns.length === 0 ? <span className="muted">该数据集没有列</span> : null}
+                  {selectedDataset.columns.map((column) => (
+                    <code className="tag mono" key={column}>
+                      {`{{${column}}}`}
+                    </code>
+                  ))}
+                </div>
+                <p className="muted">
+                  当前数据集：{selectedDataset.name} · {selectedDataset.rowsCount} 行（启用 {selectedDataset.enabledRowsCount}{' '}
+                  行）。数据行编辑请到{' '}
+                  <a href={buildHref('/datasets', { caseId: caseId ?? undefined, datasetId: selectedDataset.id })}>数据集页</a>。
+                </p>
+                {selectedDataset.enabledRowsCount === 0 ? (
+                  <p className="field-warning">该数据集所有行均已禁用；带数据集运行会返回 422 EMPTY_DATASET。</p>
+                ) : null}
+              </div>
             ) : (
               <p className="muted">
                 还没有数据集？可在 <a href={buildHref('/datasets', { caseId: caseId ?? undefined })}>数据集页</a> 为用例创建。
               </p>
             )}
-
             {caseId ? (
               <div className="row-actions">
-                <button type="button" className="button button-small" onClick={() => void handleValidate()} disabled={validating}>
-                  {validating ? '校验中…' : '带数据集校验'}
-                </button>
-                <button type="button" className="button button-small" onClick={() => setRunOpen(true)} disabled={runBlockReason !== null} title={runBlockReason ?? undefined}>
+                <button
+                  type="button"
+                  className="button button-small"
+                  onClick={() => setRunOpen(true)}
+                  disabled={runBlockReason !== null}
+                  title={runBlockReason ?? undefined}
+                >
                   运行（可带数据集）
                 </button>
               </div>
             ) : (
               <p className="muted">首次保存后才能生成/校验/运行。</p>
             )}
-          </Card>
-
-          {generation ? (
-            <NlGenerationPanel
-              generation={generation}
-              nlSource={nlSource}
-              busy={genBusy}
-              error={genError}
-              rejectReason={rejectReason}
-              acceptForce={acceptForce}
-              onRejectReasonChange={setRejectReason}
-              onAcceptForceChange={setAcceptForce}
-              onAccept={() => void handleAccept()}
-              onReject={() => void handleReject()}
-              onCancel={() => void handleCancel()}
-              onRegenerate={() => void handleRegenerate()}
-            />
-          ) : (
-            <Card title="生成任务" description="保存 NL 后点击“生成步骤（agent）”创建任务；任务由外部 skill 领取生成。">
-              <p className="muted">{NL_EXTERNAL_AGENT_NOTE}</p>
-              <EmptyState title="还没有生成任务" description="先保存 NL 文本，再生成步骤并在这里验收。" />
-            </Card>
-          )}
+          </NlTargetEditor>
         </>
       ) : null}
 
@@ -775,7 +562,14 @@ export function NlCaseEditor({ caseItem }: { caseItem: Case | null }) {
           items={[
             { label: '用例 ID', value: <span className="mono break-all">{caseId ?? '未保存（保存后生成）'}</span> },
             { label: '当前版本', value: version === null ? '未保存' : String(version) },
-            { label: 'NL 状态', value: nlSource ? NL_STATUS_LABELS[nlSource.status] : '无 NL' },
+            {
+              label: 'NL 状态',
+              value: nlSource ? (
+                <Badge tone="neutral">{NL_STATUS_LABELS[nlSource.status]}</Badge>
+              ) : (
+                '无 NL'
+              ),
+            },
             { label: '来源哈希', value: <span className="mono">{nlSource?.sourceHash ?? '—'}</span> },
             { label: '最后更新', value: formatDateTime(updatedAt) },
             { label: 'stepOrigin 行', value: formatNlLines(nlLines) },

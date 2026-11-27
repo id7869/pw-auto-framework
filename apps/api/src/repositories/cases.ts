@@ -37,6 +37,9 @@ interface CaseRow {
   deleted_at: string | null;
   nl_json: string | null;
   step_origin_json: string | null;
+  system_id: string | null;
+  auth_mode: string | null;
+  auth_profile_id: string | null;
 }
 
 export interface CreateCaseRecord {
@@ -48,6 +51,10 @@ export interface CreateCaseRecord {
   tags: string[];
   nl?: NlSourceRecord | null;
   stepOrigin?: StepOrigin | null;
+  /** v4：登录态归属（全部可选；缺省 = 未归属/继承） */
+  systemId?: string | null;
+  authMode?: 'inherit' | 'none';
+  authProfileId?: string | null;
 }
 
 export interface CasePatch {
@@ -58,6 +65,10 @@ export interface CasePatch {
   code?: string | null;
   tags?: string[];
   status?: CaseStatus;
+  /** v4：登录态归属（undefined = 保持原值；null = 清空） */
+  systemId?: string | null;
+  authMode?: 'inherit' | 'none';
+  authProfileId?: string | null;
 }
 
 function mapCase(db: DatabaseSync, row: CaseRow): Case {
@@ -78,6 +89,10 @@ function mapCase(db: DatabaseSync, row: CaseRow): Case {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
+    systemId: row.system_id,
+    // auth_mode 只接受 inherit|none；NULL 表示按系统继承（不输出该字段）
+    ...(row.auth_mode === null ? {} : { authMode: row.auth_mode as 'inherit' | 'none' }),
+    authProfileId: row.auth_profile_id,
   };
 }
 
@@ -106,8 +121,8 @@ export function insertCase(db: DatabaseSync, input: CreateCaseRecord): Case {
   const now = isoNow();
   run(
     db,
-    `INSERT INTO cases(id, name, description, mode, steps_json, code_text, tags_json, status, version, created_at, updated_at, deleted_at, nl_json, step_origin_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, NULL, ?, ?)`,
+    `INSERT INTO cases(id, name, description, mode, steps_json, code_text, tags_json, status, version, created_at, updated_at, deleted_at, nl_json, step_origin_json, system_id, auth_mode, auth_profile_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, NULL, ?, ?, ?, ?, ?)`,
     [
       id,
       input.name,
@@ -120,6 +135,9 @@ export function insertCase(db: DatabaseSync, input: CreateCaseRecord): Case {
       now,
       input.nl === undefined || input.nl === null ? null : jsonText(input.nl),
       input.stepOrigin === undefined || input.stepOrigin === null ? null : jsonText(input.stepOrigin),
+      input.systemId ?? null,
+      input.authMode ?? null,
+      input.authProfileId ?? null,
     ],
   );
   const created = getCaseById(db, id);
@@ -189,6 +207,9 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
     code: patch.code !== undefined ? patch.code : current.code,
     tags: patch.tags ?? current.tags,
     status: patch.status ?? current.status,
+    systemId: patch.systemId !== undefined ? patch.systemId : (current.systemId ?? null),
+    authMode: patch.authMode !== undefined ? patch.authMode : (current.authMode ?? null),
+    authProfileId: patch.authProfileId !== undefined ? patch.authProfileId : (current.authProfileId ?? null),
     version: current.version + 1,
     updatedAt: isoNow(),
   };
@@ -201,7 +222,7 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
 
   run(
     db,
-    `UPDATE cases SET name = ?, description = ?, mode = ?, steps_json = ?, code_text = ?, tags_json = ?, status = ?, version = ?, updated_at = ?, step_origin_json = ?
+    `UPDATE cases SET name = ?, description = ?, mode = ?, steps_json = ?, code_text = ?, tags_json = ?, status = ?, version = ?, updated_at = ?, step_origin_json = ?, system_id = ?, auth_mode = ?, auth_profile_id = ?
      WHERE id = ? AND version = ? AND deleted_at IS NULL`,
     [
       next.name,
@@ -214,6 +235,9 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
       next.version,
       next.updatedAt,
       nextStepOrigin === null ? null : jsonText(nextStepOrigin),
+      next.systemId,
+      next.authMode,
+      next.authProfileId,
       id,
       expectedVersion,
     ],

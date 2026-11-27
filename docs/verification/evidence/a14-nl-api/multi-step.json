@@ -1,0 +1,58 @@
+{
+  "caseId": "case_1fef85c5a1ecbc8b83ea60c9c7a3db60",
+  "acceptedSteps": 6,
+  "stepOrigin": {
+    "l1": {
+      "nlLine": 1
+    },
+    "l2": {
+      "nlLine": 2
+    },
+    "l3": {
+      "nlLine": 3
+    },
+    "l4": {
+      "nlLine": 4
+    },
+    "l5": {
+      "nlLine": 5
+    },
+    "l6": {
+      "nlLine": 6
+    }
+  },
+  "run": {
+    "id": "run_b427d7a911f7d7cf35852ce9218304a5",
+    "status": "passed",
+    "stats": {
+      "expected": 1,
+      "unexpected": 0,
+      "flaky": 0,
+      "skipped": 0,
+      "durationMs": 2047
+    }
+  },
+  "ambiguous": [
+    {
+      "code": "NL_TARGET_AMBIGUOUS",
+      "line": 7,
+      "message": "第 7 行「那个按钮」目标不明确，未生成步骤"
+    }
+  ],
+  "rejected": "rejected",
+  "cancelled": "cancelled",
+  "generationList": [
+    {
+      "id": "nlg_790b9f53959b1651138826214169704d",
+      "status": "cancelled"
+    },
+    {
+      "id": "nlg_1af8114b495a7eb391c0466fb5029bdf",
+      "status": "rejected"
+    },
+    {
+      "id": "nlg_ae2b9f17f6ec643d58951ec4fcece5d3",
+      "status": "accepted"
+    }
+  ]
+}

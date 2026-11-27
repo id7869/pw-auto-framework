@@ -119,6 +119,120 @@ export function parsePlaywrightVersion(raw: string): string | null {
   return match?.[1] ?? null;
 }
 
+// ---------------------------------------------------------------------------
+// v4：官方 playwright 运行时（登录态抓取/校验用）
+// ---------------------------------------------------------------------------
+
+/** 官方运行时入口候选名（按顺序尝试；pnpm 严格布局下根 node_modules 通常只有 @playwright/test） */
+export const PLAYWRIGHT_API_ENTRY_CANDIDATES = ['playwright', 'playwright-core'] as const;
+
+export interface PlaywrightApiPage {
+  goto(url: string, options?: Record<string, unknown>): Promise<unknown>;
+  url(): string;
+  close(): Promise<void>;
+}
+
+export interface PlaywrightApiContext {
+  storageState(options?: { path?: string; indexedDB?: boolean }): Promise<unknown>;
+  newPage(): Promise<PlaywrightApiPage>;
+  pages(): PlaywrightApiPage[];
+  close(): Promise<void>;
+}
+
+export interface PlaywrightApiBrowser {
+  contexts(): PlaywrightApiContext[];
+  newContext(options?: Record<string, unknown>): Promise<PlaywrightApiContext>;
+  close(): Promise<void>;
+}
+
+export interface PlaywrightApiChromium {
+  connectOverCDP(endpoint: string, options?: Record<string, unknown>): Promise<PlaywrightApiBrowser>;
+  launch(options?: Record<string, unknown>): Promise<PlaywrightApiBrowser>;
+}
+
+export interface PlaywrightApi {
+  chromium: PlaywrightApiChromium;
+}
+
+export interface ResolvedPlaywrightApi {
+  /** 运行时入口绝对路径（诊断用） */
+  entryPath: string;
+  /** 命中的模块名（playwright / playwright-core / explicit） */
+  moduleName: string;
+  api: PlaywrightApi;
+}
+
+interface ApiRequire {
+  (id: string): unknown;
+  resolve(id: string): string;
+}
+
+let cachedApi: ResolvedPlaywrightApi | null = null;
+
+function loadApi(moduleName: string, req: ApiRequire): ResolvedPlaywrightApi | null {
+  try {
+    const entryPath = req.resolve(moduleName);
+    const api = req(moduleName) as PlaywrightApi | null;
+    if (api === null || api === undefined || api.chromium === undefined || api.chromium === null) return null;
+    return { entryPath, moduleName, api };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析官方 playwright 运行时（含 chromium）。
+ *
+ * 解析顺序（与 resolvePlaywrightCli 同源思路）：
+ * 1. 先定位 @playwright/test 的 package.json，再从它的位置解析其依赖 playwright
+ *    （pnpm 严格 node_modules 下，从本包位置直接解析 playwright 往往失败）；
+ * 2. 兜底：从本包位置直接解析 playwright / playwright-core；
+ * 3. 都失败 → NOT_IMPLEMENTED（不得伪造成功）。
+ */
+export function resolvePlaywrightApi(explicitEntry?: string): ResolvedPlaywrightApi {
+  if (explicitEntry !== undefined && explicitEntry.trim() !== '') {
+    const resolved = path.resolve(explicitEntry);
+    if (!existsFile(resolved)) {
+      throw new AutomationError('NOT_IMPLEMENTED', '指定的 playwright 运行时入口不存在：' + resolved);
+    }
+    const api = requireFromHere(resolved) as PlaywrightApi | null;
+    if (api === null || api === undefined || api.chromium === undefined) {
+      throw new AutomationError('NOT_IMPLEMENTED', '该入口不是官方 playwright 运行时（缺少 chromium 导出）：' + resolved);
+    }
+    return { entryPath: resolved, moduleName: 'explicit', api };
+  }
+  if (cachedApi !== null) return cachedApi;
+
+  const attempts: string[] = [];
+  try {
+    const testPkg = requireFromHere.resolve('@playwright/test/package.json');
+    const reqFromTest = createRequire(testPkg) as unknown as ApiRequire;
+    for (const name of PLAYWRIGHT_API_ENTRY_CANDIDATES) {
+      const resolved = loadApi(name, reqFromTest);
+      if (resolved !== null) {
+        cachedApi = resolved;
+        return resolved;
+      }
+      attempts.push(name + ' (from @playwright/test) -> 未找到');
+    }
+  } catch (error) {
+    attempts.push('@playwright/test/package.json -> ' + (error as Error).message);
+  }
+  for (const name of PLAYWRIGHT_API_ENTRY_CANDIDATES) {
+    const resolved = loadApi(name, requireFromHere as unknown as ApiRequire);
+    if (resolved !== null) {
+      cachedApi = resolved;
+      return resolved;
+    }
+    attempts.push(name + ' -> 未找到');
+  }
+  throw new AutomationError(
+    'NOT_IMPLEMENTED',
+    '未找到官方 playwright 运行时（1.65.0）：抓取/校验登录态需要它，请先执行 pnpm install。',
+    { detail: { attempts } },
+  );
+}
+
 /** 解析 repository 根下的 node_modules（用于 workspace 在仓库外时的解析兜底）。 */
 export function findRepoNodeModules(): string | null {
   const repoRoot = findRepoRoot();

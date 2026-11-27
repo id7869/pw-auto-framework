@@ -1,0 +1,44 @@
+{
+  "id": "cmp_c23625e20d9fb1e280d9ec8def79445d",
+  "baselineId": "base_b64e2c81659379907e184ba22e617e9a",
+  "baselineRunId": "run_6ca60eaa2e7a2e815100a180b2f16978",
+  "runId": "run_5642fd7f18ec30be38c8b6455bec5293",
+  "scope": "case",
+  "scopeId": "case_848ca5a502d54c9d618b139448951d83",
+  "summary": {
+    "total": 1,
+    "newly_failed": 0,
+    "newly_passed": 0,
+    "still_failed": 0,
+    "still_passed": 1,
+    "flaky": 0,
+    "became_flaky": 0,
+    "skipped": 0,
+    "new_item": 0,
+    "missing_item": 0,
+    "unknown": 0,
+    "verdict": "unchanged",
+    "verdictBasis": "computed"
+  },
+  "createdAt": "2026-11-27T06:44:08.534Z",
+  "items": [
+    {
+      "itemKey": "case_848ca5a502d54c9d618b139448951d83",
+      "rowIndex": null,
+      "change": "still_passed",
+      "baseOutcome": "expected",
+      "targetOutcome": "expected",
+      "errorChanged": false,
+      "baseErrorHash": null,
+      "targetErrorHash": null,
+      "durationDeltaMs": -55,
+      "artifactDelta": {
+        "added": [],
+        "removed": []
+      },
+      "attribution": null
+    }
+  ],
+  "nextCursor": null,
+  "hasMore": false
+}

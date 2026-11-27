@@ -1,0 +1,35 @@
+{
+  "emptyDataset": {
+    "error": {
+      "code": "EMPTY_DATASET",
+      "message": "数据集没有启用行（全部 disabled），无法执行数据驱动运行",
+      "requestId": "req_3a29a7d0-88b9-4ea4-877c-4ea896262d2f"
+    }
+  },
+  "unknownColumn": {
+    "error": {
+      "code": "UNKNOWN_COLUMN",
+      "message": "第 2 步引用了数据集不存在的列：{{不存在的列}}",
+      "requestId": "req_0fffc58d-68f1-40c7-967b-0ee097c3e60b",
+      "details": [
+        {
+          "path": "steps[1]",
+          "message": "第 2 步引用了数据集不存在的列：{{不存在的列}}"
+        }
+      ]
+    }
+  },
+  "unknownColumnValidate": {
+    "error": {
+      "code": "UNKNOWN_COLUMN",
+      "message": "第 2 步引用了数据集不存在的列：{{不存在的列}}",
+      "requestId": "req_c678fa4c-f94b-4c2a-af02-b2eb562c8c10",
+      "details": [
+        {
+          "path": "steps[1]",
+          "message": "第 2 步引用了数据集不存在的列：{{不存在的列}}"
+        }
+      ]
+    }
+  }
+}

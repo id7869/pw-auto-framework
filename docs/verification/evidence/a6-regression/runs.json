@@ -1,0 +1,40 @@
+{
+  "runOk": {
+    "id": "run_6ca60eaa2e7a2e815100a180b2f16978",
+    "status": "passed",
+    "stats": {
+      "expected": 1,
+      "unexpected": 0,
+      "flaky": 0,
+      "skipped": 0,
+      "durationMs": 2252
+    }
+  },
+  "runBad": {
+    "id": "run_25283457f6448bbbee58837e0c90b841",
+    "status": "failed",
+    "stats": {
+      "expected": 0,
+      "unexpected": 1,
+      "flaky": 0,
+      "skipped": 0,
+      "durationMs": 9761
+    }
+  },
+  "runFixed": {
+    "id": "run_5642fd7f18ec30be38c8b6455bec5293",
+    "status": "passed",
+    "stats": {
+      "expected": 1,
+      "unexpected": 0,
+      "flaky": 0,
+      "skipped": 0,
+      "durationMs": 3177
+    }
+  },
+  "caseVersions": [
+    1,
+    2,
+    3
+  ]
+}

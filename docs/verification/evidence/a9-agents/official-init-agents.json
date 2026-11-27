@@ -1,0 +1,35 @@
+{
+  "cwd": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\work\\init-agents-1795761891171",
+  "command": [
+    "C:\\Program Files\\nodejs\\node.exe",
+    "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",
+    "init-agents",
+    "--loop=claude",
+    "--prompts"
+  ],
+  "exitCode": 0,
+  "files": [
+    ".claude/agents/playwright-test-generator.md",
+    ".claude/agents/playwright-test-healer.md",
+    ".claude/agents/playwright-test-planner.md",
+    ".claude/prompts/playwright-test-coverage.md",
+    ".claude/prompts/playwright-test-generate.md",
+    ".claude/prompts/playwright-test-heal.md",
+    ".claude/prompts/playwright-test-plan.md",
+    ".mcp.json",
+    "seed.spec.ts",
+    "specs/README.md"
+  ],
+  "mcpServers": {
+    "playwright-test": {
+      "command": "cmd",
+      "args": [
+        "/c",
+        "npx",
+        "playwright",
+        "run-test-mcp-server"
+      ]
+    }
+  },
+  "stdoutTail": " 🎭 Using project \"\" as a primary project\n 📝 specs\\README.md \u001b[2m- directory for test plans\u001b[22m\n 🌱 seed.spec.ts \u001b[2m- default environment seed file\u001b[22m\n 📝 .claude\\prompts\\playwright-test-coverage.md \u001b[2m- prompt template\u001b[22m\n 📝 .claude\\prompts\\playwright-test-generate.md \u001b[2m- prompt template\u001b[22m\n 📝 .claude\\prompts\\playwright-test-heal.md \u001b[2m- prompt template\u001b[22m\n 📝 .claude\\prompts\\playwright-test-plan.md \u001b[2m- prompt template\u001b[22m\n 🤖 .claude\\agents\\playwright-test-generator.md \u001b[2m- agent definition\u001b[22m\n 🤖 .claude\\agents\\playwright-test-healer.md \u001b[2m- agent definition\u001b[22m\n 🤖 .claude\\agents\\playwright-test-planner.md \u001b[2m- agent definition\u001b[22m\n 🔧 .mcp.json \u001b[2m- mcp configuration\u001b[22m\n ✅ Done.\n"
+}

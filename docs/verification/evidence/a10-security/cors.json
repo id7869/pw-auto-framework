@@ -1,0 +1,10 @@
+{
+  "evil": {
+    "status": 204,
+    "acao": null
+  },
+  "allowed": {
+    "status": 204,
+    "acao": "http://127.0.0.1:4173"
+  }
+}

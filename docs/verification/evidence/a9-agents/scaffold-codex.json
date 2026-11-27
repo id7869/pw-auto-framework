@@ -1,0 +1,47 @@
+{
+  "id": "scf_b1fb7f78638c98ccb5337b74b05c8d04",
+  "loop": "codex",
+  "entry": "codex",
+  "officialLoop": "codex",
+  "prompts": false,
+  "targetDir": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\agents\\scf_b1fb7f78638c98ccb5337b74b05c8d04",
+  "status": "completed",
+  "command": [
+    "C:\\Program Files\\nodejs\\node.exe",
+    "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",
+    "init-agents",
+    "--loop",
+    "codex"
+  ],
+  "files": [
+    {
+      "path": ".codex/agents/playwright_test_generator.toml",
+      "sizeBytes": 3149,
+      "sha256": "d74c709fca555591705013438ec96c1f4cec6fd0c922579e6727cd0ae7cea7a2"
+    },
+    {
+      "path": ".codex/agents/playwright_test_healer.toml",
+      "sizeBytes": 2871,
+      "sha256": "30030ebf880c2e1b58628166e6069f2649a939d4ec26d849b80975b0ebb01a3f"
+    },
+    {
+      "path": ".codex/agents/playwright_test_planner.toml",
+      "sizeBytes": 2585,
+      "sha256": "976d3947a76f2ce87572b7b4110f396365ff9988d636e83c798bd75f104495cf"
+    },
+    {
+      "path": "seed.spec.ts",
+      "sizeBytes": 160,
+      "sha256": "26e975f2a7278f28c62fa93f255a9a9a4fa104a73921d3fe76452d9bdd1cb679"
+    },
+    {
+      "path": "specs/README.md",
+      "sizeBytes": 45,
+      "sha256": "615fde3ec0e0bcfc76313ed765820bce93c6967be8e6bfae5870f0d77a256604"
+    }
+  ],
+  "missing": [],
+  "error": null,
+  "createdAt": "2026-11-27T06:44:50.440Z",
+  "finishedAt": "2026-11-27T06:44:51.090Z"
+}

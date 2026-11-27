@@ -1,0 +1,26 @@
+{
+  "caseId": "case_add0a07899b77443d0e7878c402c88dc",
+  "generationId": "nlg_c3d40e2d409754d03baf8a610a570e09",
+  "attempts": [
+    1,
+    2,
+    3
+  ],
+  "finalGenerationStatus": "failed",
+  "finalError": "NL_GENERATION_TIMEOUT",
+  "nlStatus": "invalid",
+  "validate": {
+    "error": {
+      "code": "NL_NOT_GENERATED",
+      "message": "NL 上次生成失败（invalid），请重新生成或修改文本",
+      "requestId": "req_7c0601a3-28fb-4672-be7c-353bd688c87d"
+    }
+  },
+  "run": {
+    "error": {
+      "code": "NL_NOT_GENERATED",
+      "message": "NL 上次生成失败（invalid），请重新生成或修改文本",
+      "requestId": "req_708e19e7-cd08-4296-85cf-d68d741aa9c7"
+    }
+  }
+}

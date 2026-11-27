@@ -65,12 +65,35 @@ export const mcpSessionSchema = z
 
 export type McpSession = z.infer<typeof mcpSessionSchema>;
 
+/** v4 增量：MCP 会话的登录态/浏览器 profile 入口 */
+export const MCP_PROFILE_MODES = ['state', 'cdp', 'extension', 'persistent'] as const;
+export type McpProfileMode = (typeof MCP_PROFILE_MODES)[number];
+export const mcpProfileModeSchema = z.enum(MCP_PROFILE_MODES);
+
+export const mcpProfileRequestSchema = z
+  .object({
+    mode: mcpProfileModeSchema,
+    /** mode=state：复用后端已存档案 */
+    authProfileId: z.string().min(1).max(160).optional(),
+    /** mode=cdp：连接本机浏览器（需 PW_AUTH_ALLOW_LOCAL_BROWSER=1） */
+    cdpEndpoint: z.string().min(1).max(2048).optional(),
+    /** mode=extension：走浏览器扩展连接 */
+    extension: z.boolean().optional(),
+    /** mode=persistent：持久化 user data dir 的目录名（服务层限定在受控目录下） */
+    profileDirName: z.string().min(1).max(120).optional(),
+  })
+  .strict();
+
+export type McpProfileRequest = z.infer<typeof mcpProfileRequestSchema>;
+
 export const createMcpSessionRequestSchema = z
   .object({
     caps: z.array(mcpCapSchema).max(10).optional(),
     headless: z.boolean().default(true),
     browser: z.string().min(1).max(40).optional(),
     isolated: z.boolean().default(true),
+    /** v4 增量：profile 入口（不传 = 旧行为，官方默认隔离 profile） */
+    profile: mcpProfileRequestSchema.optional(),
   })
   .strict();
 
@@ -130,6 +153,9 @@ export const MCP_TOOL_WHITELIST = [
   'browser_drop',
   'browser_file_upload',
   'browser_handle_dialog',
+  // v4 增量（登录态）：官方 storage 能力组（需 --caps=storage，DEFAULT_MCP_CAPS 已含）
+  'browser_storage_state',
+  'browser_set_storage_state',
 ] as const;
 
 export type McpWhitelistedTool = (typeof MCP_TOOL_WHITELIST)[number];

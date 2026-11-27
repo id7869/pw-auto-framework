@@ -40,6 +40,11 @@ import {
   type RunOptions,
   type RunStats,
   type RunStatus,
+  type RunAuthCase,
+  type RunAuthSnapshot,
+  type AuthResolution,
+  resolveAuthProfileId,
+  type Step,
   type StepTrace,
 } from '@pw-auto/contracts';
 import type {
@@ -55,6 +60,7 @@ import type {
 import { withTransaction } from '../db/sql.ts';
 import { AppError } from '../errors.ts';
 import type { EngineHandle } from '../engine.ts';
+import type { AuthPlan, AuthService, CaseAuthInput } from './auth.ts';
 import type { NlService } from './nl.ts';
 import { newId } from '../ids.ts';
 import { baseEnvironment, resolvePlaywrightCliPath } from '../official.ts';
@@ -69,6 +75,7 @@ import * as suiteRepo from '../repositories/suites.ts';
 import type { RunCaseSnapshot, RunSnapshot } from '../snapshot.ts';
 import { hashError, isoNow, jsonText, sha256Hex, truncateUtf8 } from '../utils.ts';
 import { RunEventBus, type RunEventListener } from './events.ts';
+import { collectSemanticClosure, collectSemanticWarnings } from './semantic-closure.ts';
 
 export interface RunServiceConfig {
   dataDir: string;
@@ -88,6 +95,8 @@ export interface RunServiceDeps {
   log: (message: string) => void;
   /** NL 门禁（无 nl 的旧用例完全不受影响） */
   nl: NlService;
+  /** v4：登录态解析与 setup 预登录 */
+  auth: AuthService;
 }
 
 interface ActiveState {
@@ -126,6 +135,23 @@ const DEFAULT_RUN_OPTIONS: RunOptions = {
   allowStaleNl: false,
 };
 
+/** v4：把用例记录裁剪成登录态解析所需的最小输入 */
+function authInputOf(record: {
+  id: string;
+  steps: unknown;
+  systemId?: string | null;
+  authMode?: 'inherit' | 'none';
+  authProfileId?: string | null;
+}): CaseAuthInput {
+  return {
+    caseId: record.id,
+    steps: record.steps,
+    ...(record.systemId === undefined ? {} : { systemId: record.systemId }),
+    ...(record.authMode === undefined ? {} : { authMode: record.authMode }),
+    ...(record.authProfileId === undefined ? {} : { authProfileId: record.authProfileId }),
+  };
+}
+
 export class RunService {
   private readonly db: DatabaseSync;
   private readonly engine: EngineHandle;
@@ -138,6 +164,10 @@ export class RunService {
   private pumping = false;
   /** 进程关闭后禁止再写库（避免 shutdown 后异步收尾造成「已关闭数据库」异常） */
   private closed = false;
+  /** v4：正在运行且注入过登录态的档案 id（删除档案时判 AUTH_PROFILE_IN_USE） */
+  /** v4 M7：档案占用计数（同一档案被多个运行共享时不被误判为空闲而误删） */
+  private readonly activeAuthProfiles = new Map<string, number>();
+  private readonly auth: AuthService;
 
   constructor(deps: RunServiceDeps) {
     this.db = deps.db;
@@ -145,11 +175,17 @@ export class RunService {
     this.config = deps.config;
     this.log = deps.log;
     this.nl = deps.nl;
+    this.auth = deps.auth;
     ensureDir(join(this.config.dataDir, 'runs'));
   }
 
   get eventBus(): RunEventBus {
     return this.bus;
+  }
+
+  /** v4：当前被运行占用的登录态档案（AuthService 删除前查询） */
+  activeAuthProfileIds(): ReadonlySet<string> {
+    return new Set(this.activeAuthProfiles.keys());
   }
 
   subscribe(runId: string, listener: RunEventListener): () => void {
@@ -181,7 +217,12 @@ export class RunService {
 
   // ── 创建运行 ────────────────────────────────────────────────────────────
 
-  create(input: CreateRunRequest, idempotencyKey: string | null, actor: string): { run: Run; replayed: boolean } {
+  create(
+    input: CreateRunRequest,
+    idempotencyKey: string | null,
+    actor: string,
+    authWarnings: readonly string[] = [],
+  ): { run: Run; replayed: boolean } {
     // 幂等哈希覆盖**完整请求体**（target/datasetId/options/reason），options 先按 schema 归一化
     // （补齐默认值 + 丢弃未知键），保证「同体不同字段顺序」稳定命中重放。
     const normalizedOptions = runOptionsSchema.parse(input.options ?? {});
@@ -211,8 +252,13 @@ export class RunService {
     }
 
     const snapshot = this.buildSnapshot(input);
+    const overrideProfileId = resolveAuthProfileId(normalizedOptions);
+    // v4：创建时固化逐用例登录态解析计划（只存元数据；详情/列表按它展示，执行期按它注入）
+    snapshot.authPlan = this.buildAuthPlan(snapshot, overrideProfileId);
     // NL 门禁（§12.4）：必须在建工作区/入队前拒绝；stale 运行需 options.allowStaleNl=true
     this.assertNlGate(input.target, normalizedOptions.allowStaleNl);
+    // v5：被引用语义的 NL 已过期（stale）不阻断运行，但必须进运行诊断（证据链要能看出跑的是旧步骤）
+    const semanticWarnings = this.semanticStaleWarnings(input);
     const options: RunOptions = input.options ?? { ...DEFAULT_RUN_OPTIONS, timeoutMs: this.config.caseTimeoutMs };
     const runId = newId('run');
     const workspaceDir = ensureDir(runWorkspaceDir(this.config.dataDir, runId));
@@ -243,7 +289,15 @@ export class RunService {
         specPath: null,
         reportPath: null,
         workspaceDir,
-        warnings: this.engine.engine === null ? [this.engine.reason ?? '执行引擎不可用'] : [],
+        warnings: [
+          ...(this.engine.engine === null ? [this.engine.reason ?? '执行引擎不可用'] : []),
+          ...authWarnings,
+          ...semanticWarnings,
+          // v4 R17：运行级 override 优先于用例/系统设置，显式记录（跨系统时可能是误配）
+          ...(overrideProfileId === null
+            ? []
+            : ['本次运行使用运行级登录态档案（options.authProfileId=' + overrideProfileId + '），优先于用例与系统设置']),
+        ],
       },
       idempotencyKey,
       };
@@ -292,6 +346,31 @@ export class RunService {
     }
   }
 
+  /**
+   * v5：运行快照内所有用例的「语义 NL stale」告警（只读诊断，不阻断运行）。
+   * 用例自身 NL 的 stale 由 assertNlGate 处理（409 需 allowStaleNl）；语义 stale 只留痕。
+   */
+  private semanticStaleWarnings(input: CreateRunRequest): string[] {
+    const stepsList: (readonly Step[])[] = [];
+    if (input.target.kind === 'case') {
+      const found = caseRepo.getCaseById(this.db, input.target.caseId);
+      if (found !== null) stepsList.push(found.steps);
+    } else {
+      const suite = suiteRepo.getSuiteById(this.db, input.target.suiteId);
+      for (const caseId of suite?.caseIds ?? []) {
+        const found = caseRepo.getCaseById(this.db, caseId);
+        if (found !== null) stepsList.push(found.steps);
+      }
+    }
+    const messages: string[] = [];
+    for (const steps of stepsList) {
+      for (const warning of collectSemanticWarnings(this.db, steps)) {
+        if (!messages.includes(warning.message)) messages.push(warning.message);
+      }
+    }
+    return messages;
+  }
+
   private buildSnapshot(input: CreateRunRequest): RunSnapshot {
     if (input.target.kind === 'case') {
       const found = caseRepo.getCaseById(this.db, input.target.caseId);
@@ -306,6 +385,11 @@ export class RunService {
           code: found.code,
           tags: found.tags,
           dataset: this.buildDatasetSnapshot(found.id, found, input.datasetId),
+          systemId: found.systemId ?? null,
+          ...(found.authMode === undefined ? {} : { authMode: found.authMode }),
+          authProfileId: found.authProfileId ?? null,
+          // v5：语义闭包随快照固化（草稿/缺失在这里就以 422/404 拒绝，不进入队列）
+          semantics: collectSemanticClosure(this.db, found.steps),
         },
         suite: null,
       };
@@ -334,6 +418,10 @@ export class RunService {
         code: found.code,
         tags: found.tags,
         dataset: this.buildDefaultDatasetSnapshot(found),
+        systemId: found.systemId ?? null,
+        ...(found.authMode === undefined ? {} : { authMode: found.authMode }),
+        authProfileId: found.authProfileId ?? null,
+        semantics: collectSemanticClosure(this.db, found.steps),
       });
     }
     if (missing.length > 0) {
@@ -406,6 +494,28 @@ export class RunService {
       columns: dataset.columns,
       rows: rows.map((row) => ({ rowIndex: row.rowIndex, data: row.data })),
     };
+  }
+
+  /**
+   * v4：建 run 前的登录态预检（失败 → 4xx，不落库）。
+   * 套件运行逐成员检查；任一成员不可用就拒绝整次运行（避免半绿）。
+   */
+  async precheckAuth(input: CreateRunRequest): Promise<string[]> {
+    const cases: CaseAuthInput[] = [];
+    if (input.target.kind === 'case') {
+      const found = caseRepo.getCaseById(this.db, input.target.caseId);
+      if (!found) return []; // 不存在交给 create() 的既有 404
+      cases.push(authInputOf(found));
+    } else {
+      const suite = suiteRepo.getSuiteById(this.db, input.target.suiteId);
+      if (!suite) return [];
+      for (const caseId of suite.caseIds) {
+        const found = caseRepo.getCaseById(this.db, caseId);
+        if (found) cases.push(authInputOf(found));
+      }
+    }
+    // v4 R1：运行级 override 必须先校验（存在/未过期/可解析），命中即跳过系统档案预检
+    return this.auth.precheck(cases, resolveAuthProfileId(input.options ?? {}));
   }
 
   // ── 查询 ────────────────────────────────────────────────────────────────
@@ -631,6 +741,12 @@ export class RunService {
     const engineOptions = this.buildEngineOptions(stored.run.options);
     let exitCode: number | null = null;
     let allExitZero = true;
+    // v4：setup 策略按系统缓存（逐系统串行，一次 run 内不重复登录）；失效重试与归因标记
+    const setupCache = new Map<string, string>();
+    let authRetried = false;
+    /** v4 R2 残留：逐成员最终退出码（重试成功只改本成员，不重置全局标志） */
+    const memberExitCodes: number[] = [];
+    let authExpiredAtRuntime = false;
     // F-SUITE-1：任一成员用例「引擎级失败」必须反映到 run 终态，且未执行的成员要在 items 中可见。
     const caseErrors: { caseId: string; code: string; message: string; detail?: unknown }[] = [];
 
@@ -642,15 +758,72 @@ export class RunService {
       const caseWorkspace = ensureDir(join(stored.workspaceDir, `case-${seq}`));
       assertWithinRoot(stored.workspaceDir, caseWorkspace, '用例工作区越界');
 
+      // v4：逐用例解析登录态（authMode=none > 用例档案 > 系统设置）；setup 策略逐系统串行预登录
+      let caseEngineOptions = engineOptions;
+      let injectedProfileId: string | null = null;
+      try {
+        const plan = this.auth.planForCase({
+          caseId: caseSnapshot.caseId,
+          steps: caseSnapshot.steps,
+          ...(caseSnapshot.systemId === undefined ? {} : { systemId: caseSnapshot.systemId }),
+          ...(caseSnapshot.authMode === undefined ? {} : { authMode: caseSnapshot.authMode }),
+          ...(caseSnapshot.authProfileId === undefined ? {} : { authProfileId: caseSnapshot.authProfileId }),
+        }, resolveAuthProfileId(stored.run.options));
+        if (plan.mode === 'state') {
+          // v4 H2：只有「系统设置解析出的档案」且临近/已过期才刷新；用例/运行级 override 不触发系统刷新；
+          // 同一 run 内按 systemId 去重（避免 N 个用例抓 N 次）。
+          const fromSystemSettings =
+            (caseSnapshot.authProfileId === undefined || caseSnapshot.authProfileId === null) &&
+            resolveAuthProfileId(stored.run.options) === null;
+          if (plan.systemId !== null) {
+            const cacheKey = stored.run.id + ':' + plan.systemId;
+            let refreshWarning = this.autoRefreshCache.get(cacheKey);
+            if (refreshWarning === undefined) {
+              refreshWarning = await this.auth.autoRefreshFor(plan.systemId, {
+                fromSystemSettings,
+                expiresAt: plan.snapshot.expiresAt,
+              });
+              this.autoRefreshCache.set(cacheKey, refreshWarning);
+            }
+            if (refreshWarning !== null) base.warnings.push(refreshWarning);
+          }
+          injectedProfileId = plan.profileId;
+          caseEngineOptions = { ...engineOptions, auth: { mode: 'state', statePath: plan.statePath } };
+        } else if (plan.mode === 'setup') {
+          let statePath = setupCache.get(plan.systemId);
+          if (statePath === undefined) {
+            statePath = await this.auth.runSetup(plan, stored.workspaceDir, state.controller.signal);
+            setupCache.set(plan.systemId, statePath);
+          }
+          caseEngineOptions = { ...engineOptions, auth: { mode: 'state', statePath } };
+        }
+      } catch (error) {
+        const mapped = adapterErrorOf(error);
+        caseErrors.push({ caseId: caseSnapshot.caseId, code: mapped.code, message: mapped.message });
+        base.warnings.push('用例 ' + caseSnapshot.caseId + ' 登录态不可用（' + mapped.code + '）：' + mapped.message);
+        const blockedItems = this.syntheticMissingItems(
+          caseSnapshot,
+          mapped.code,
+          '登录态不可用：' + mapped.message,
+          new Set<string>(),
+        );
+        base.items = [...base.items, ...blockedItems];
+        // v4：被登录态阻断的用例必须计入 unexpected（不得全 0，也不得算 skipped）
+        base.stats = { ...base.stats, unexpected: base.stats.unexpected + blockedItems.length };
+        continue;
+      }
+      if (injectedProfileId !== null) this.acquireAuthProfile(injectedProfileId);
+
       let result: EngineRunResult;
       try {
-        const request = this.buildEngineRequest(stored.run.id, caseWorkspace, caseSnapshot, engineOptions);
+        const request = this.buildEngineRequest(stored.run.id, caseWorkspace, caseSnapshot, caseEngineOptions);
         result = await engine.run(request, {
           onPhase: (phase) => this.bus.publish(stored.run.id, 'run.log', { message: `phase=${phase} case=${caseSnapshot.caseId}` }),
           signal: state.controller.signal,
           logger: (message) => this.bus.publish(stored.run.id, 'run.log', { message }),
         });
       } catch (error) {
+        if (injectedProfileId !== null) this.releaseAuthProfile(injectedProfileId);
         if (state.controller.signal.aborted) return { ...base, cancelled: true };
         const mapped = adapterErrorOf(error);
         caseErrors.push({ caseId: caseSnapshot.caseId, code: mapped.code, message: mapped.message });
@@ -662,7 +835,13 @@ export class RunService {
         continue;
       }
 
-      base.items = [...base.items, ...this.toRunItems(result.items, caseSnapshot.caseId)];
+      if (injectedProfileId !== null) this.releaseAuthProfile(injectedProfileId);
+      // v4 R2：记录首轮结果边界——environmentRetry 成功时要整段回滚并改写为第 2 轮结果
+      const itemsBeforeRetry = base.items.length;
+      const artifactsBeforeRetry = base.artifacts.length;
+      const statsBeforeRetry = { ...base.stats };
+      let retryApplied = false;
+      base.items = [...base.items, ...this.caseRunItems(result, caseSnapshot.caseId)];
       base.stats = mergeStats(base.stats, result.stats);
       if (exitCode === null) exitCode = result.exitCode;
       if (result.exitCode !== 0) allExitZero = false;
@@ -713,6 +892,47 @@ export class RunService {
       if (progressRun) this.bus.publish(stored.run.id, 'run.updated', progressRun);
 
       if (result.status === 'cancelled') return { ...base, cancelled: true };
+      // v4：检测到登录跳转/401 → 做一次 environmentRetry；仍失败则归因 AUTH_EXPIRED_AT_RUNTIME
+      if (caseEngineOptions.auth !== undefined && result.status !== 'passed' && this.looksLikeAuthExpiry(result)) {
+        if (!authRetried) {
+          authRetried = true;
+          base.warnings.push('用例 ' + caseSnapshot.caseId + ' 疑似登录态失效，已按 environmentRetry 重试一次');
+          try {
+            const retryRequest = this.buildEngineRequest(stored.run.id, caseWorkspace, caseSnapshot, caseEngineOptions);
+            const retried = await engine.run(retryRequest, {
+              onPhase: (phase) => this.bus.publish(stored.run.id, 'run.log', { message: 'retry phase=' + phase }),
+              signal: state.controller.signal,
+              logger: (message) => this.bus.publish(stored.run.id, 'run.log', { message }),
+            });
+            if (retried.status !== 'cancelled') {
+              result = retried;
+              retryApplied = true;
+            }
+          } catch {
+            authExpiredAtRuntime = true;
+          }
+        }
+        if (this.looksLikeAuthExpiry(result)) authExpiredAtRuntime = true;
+      }
+      // v4 R2：重试成功 → 丢弃首轮 items/stats/artifacts，改用第 2 轮（否则重试通过仍被判 failed）
+      if (retryApplied) {
+        base.items = base.items.slice(0, itemsBeforeRetry);
+        base.artifacts = base.artifacts.slice(0, artifactsBeforeRetry);
+        base.stats = statsBeforeRetry;
+        base.items = [...base.items, ...this.caseRunItems(result, caseSnapshot.caseId)];
+        base.stats = mergeStats(base.stats, result.stats);
+        const retryCollected = this.collectArtifacts(
+          stored.workspaceDir,
+          caseWorkspace,
+          `case-${seq}-retry`,
+          result.artifacts,
+        );
+        base.artifacts = [...base.artifacts, ...retryCollected.artifacts];
+        base.warnings = [...base.warnings, ...retryCollected.warnings];
+        // v4 R2 残留：重试成功只代表**本成员**恢复，不得重置全局 allExitZero/exitCode（套件更早成员失败仍要非 0）
+        if (result.exitCode !== 0 && exitCode === null) exitCode = result.exitCode;
+        base.warnings.push('environmentRetry 已生效：采用第 2 轮结果（首轮失败已丢弃）');
+      }
       if (result.status === 'error') {
         const engineError: RunError = result.error ?? {
           code: 'ENGINE_ERROR',
@@ -726,23 +946,47 @@ export class RunService {
         });
         base.warnings.push(`用例 ${caseSnapshot.caseId} 引擎级失败（${engineError.code}）：${engineError.message}`);
         const producedItemKeys = new Set(
-          this.toRunItems(result.items, caseSnapshot.caseId).map((item) => item.itemKey),
+          this.caseRunItems(result, caseSnapshot.caseId).map((item) => item.itemKey),
         );
-        base.items = [
-          ...base.items,
-          ...this.syntheticMissingItems(
-            caseSnapshot,
-            engineError.code,
-            `引擎级失败：${engineError.message}`,
-            producedItemKeys,
-          ),
-        ];
+        const engineMissing = this.syntheticMissingItems(
+          caseSnapshot,
+          engineError.code,
+          `引擎级失败：${engineError.message}`,
+          producedItemKeys,
+        );
+        base.items = [...base.items, ...engineMissing];
+        // v4 R15：引擎级失败时 stats 不得全 0——未执行的用例计入 unexpected（skipped 保持 0）
+        base.stats = { ...base.stats, unexpected: base.stats.unexpected + engineMissing.length };
         continue;
       }
+      // v4 R2：真正跑过引擎的成员入账（上面的引擎级 error 已 continue，不参与聚合）
+      memberExitCodes.push(result.exitCode ?? 1);
     }
 
+    // v4 R2 残留：按成员聚合 exitCode——只统计**真正跑过引擎**的成员；
+    // 引擎级 error 走自己的归因（沿用既有 allExitZero/exitCode 语义），不参与聚合以免误报。
+    // 这样「成员1 失败 + 成员2 重试成功」仍是非 0，而「A 成功 + B 引擎 error」保持既有行为。
+    if (memberExitCodes.length > 0) {
+      // 用**聚合结果**覆盖全局残留值：单用例「首轮失败 → 次轮重试通过」时不再留下 exitCode=1/allExitZero=false
+      allExitZero = memberExitCodes.every((code) => code === 0);
+      exitCode = memberExitCodes.find((code) => code !== 0) ?? 0;
+    }
+    for (const key of [...this.autoRefreshCache.keys()]) {
+      if (key.startsWith(stored.run.id + ':')) this.autoRefreshCache.delete(key);
+    }
     const outcome: ExecuteOutcome = { ...base, exitCode: allExitZero ? 0 : exitCode };
-    if (caseErrors.length === 0) return outcome;
+    if (caseErrors.length === 0) {
+      if (authExpiredAtRuntime) {
+        return {
+          ...outcome,
+          error: {
+            code: 'AUTH_EXPIRED_AT_RUNTIME',
+            message: '登录态在运行期间失效（检测到登录跳转/401），已做一次 environmentRetry 仍失败',
+          },
+        };
+      }
+      return outcome;
+    }
 
     const first = caseErrors[0] as (typeof caseErrors)[number];
     const detailOf = (item: (typeof caseErrors)[number]): string =>
@@ -802,6 +1046,92 @@ export class RunService {
     return items;
   }
 
+  /** v4 H2：同一次运行内按 systemId 去重的自动刷新结果 */
+  private readonly autoRefreshCache = new Map<string, string | null>();
+
+  /** v4 M7：占用计数 +1（并发共享同一档案时不会被误删） */
+  private acquireAuthProfile(profileId: string): void {
+    this.activeAuthProfiles.set(profileId, (this.activeAuthProfiles.get(profileId) ?? 0) + 1);
+  }
+
+  /** v4 M7：占用计数 -1（归零才移出） */
+  private releaseAuthProfile(profileId: string): void {
+    const next = (this.activeAuthProfiles.get(profileId) ?? 1) - 1;
+    if (next <= 0) this.activeAuthProfiles.delete(profileId);
+    else this.activeAuthProfiles.set(profileId, next);
+  }
+
+  /** v4：逐用例固化登录态解析结果（只含策略/档案名/时间等元数据，不含 cookie 与路径） */
+  private buildAuthPlan(snapshot: RunSnapshot, overrideProfileId: string | null): RunAuthCase[] {
+    const out: RunAuthCase[] = [];
+    for (const caseSnapshot of this.casesOf(snapshot)) {
+      const explicitProfile =
+        overrideProfileId !== null ||
+        (caseSnapshot.authProfileId !== undefined && caseSnapshot.authProfileId !== null);
+      const resolution: AuthResolution =
+        caseSnapshot.authMode === 'none'
+          ? 'none'
+          : overrideProfileId !== null
+            ? 'run'
+            : explicitProfile
+              ? 'case'
+              : snapshot.kind === 'suite'
+                ? 'suite'
+                : 'default';
+      let plan: AuthPlan;
+      try {
+        plan = this.auth.planForCase(
+          {
+            caseId: caseSnapshot.caseId,
+            steps: caseSnapshot.steps,
+            ...(caseSnapshot.systemId === undefined ? {} : { systemId: caseSnapshot.systemId }),
+            ...(caseSnapshot.authMode === undefined ? {} : { authMode: caseSnapshot.authMode }),
+            ...(caseSnapshot.authProfileId === undefined ? {} : { authProfileId: caseSnapshot.authProfileId }),
+          },
+          overrideProfileId,
+        );
+      } catch {
+        plan = { mode: 'none', reason: '登录态解析失败（详见建 run 预检日志）', systemId: caseSnapshot.systemId ?? null };
+      }
+      const planSnapshot: RunAuthSnapshot =
+        plan.mode === 'state'
+          ? { ...plan.snapshot, resolution }
+          : plan.mode === 'setup'
+            ? { strategy: 'setup', profileId: null, profileName: null, source: null, savedAt: null, expiresAt: null, resolution: 'setup' }
+            : { strategy: 'none', profileId: null, profileName: null, source: null, savedAt: null, expiresAt: null, resolution: 'none' };
+      out.push({
+        caseId: caseSnapshot.caseId,
+        systemId: plan.systemId ?? caseSnapshot.systemId ?? null,
+        ...(caseSnapshot.authMode === undefined ? {} : { authMode: caseSnapshot.authMode }),
+        plan: planSnapshot,
+      });
+    }
+    return out;
+  }
+
+  /** v4：失败项里是否出现登录跳转/401 语义（AUTH_EXPIRED_AT_RUNTIME 归因用） */
+  private looksLikeAuthExpiry(result: EngineRunResult): boolean {
+    const pattern = /\/login|\/signin|401|Unauthorized|登录页/i;
+    return (result.items ?? []).some((item) =>
+      (item.attempts ?? []).some((attempt) => pattern.test(this.authSignalText(attempt.error?.message ?? ''))),
+    );
+  }
+
+  /**
+   * 只保留「错误正文」用于 auth 归因：剥 ANSI，去掉栈帧/代码框/绝对路径行。
+   * 原因：官方错误消息会附带生成 spec 的绝对路径（含 runId），若 runId 恰好含 401 等字样会被误判为登录失效
+   * （A6 回归实测：run_4012… → 误触发 environmentRetry → AUTH_EXPIRED_AT_RUNTIME）。
+   */
+  private authSignalText(message: string): string {
+    return message
+      .replace(/\u001b\[[0-9;]*m/g, '')
+      .split('\n')
+      .filter((line) => !/^\s*at\s+\S+:\d+:\d+/.test(line))
+      .filter((line) => !/^\s*\d+\s*\|/.test(line))
+      .filter((line) => !/[A-Za-z]:\\/.test(line) && !line.includes('/runs/') && !line.includes('\\runs\\'))
+      .join('\n');
+  }
+
   private casesOf(snapshot: RunSnapshot): RunCaseSnapshot[] {
     if (snapshot.kind === 'case') return snapshot.case ? [snapshot.case] : [];
     return snapshot.suite?.cases ?? [];
@@ -839,6 +1169,8 @@ export class RunService {
       rows: caseSnapshot.dataset?.rows ?? [],
       columns: caseSnapshot.dataset?.columns ?? [],
       datasetId: caseSnapshot.dataset?.id ?? null,
+      // v5：空/缺省 = 无引用；有引用时编译期据此内联（旧快照缺省时由编译期报 SEMANTIC_NOT_FOUND）
+      semantics: caseSnapshot.semantics ?? [],
     };
 
     return {
@@ -861,6 +1193,49 @@ export class RunService {
       os: typeof record.os === 'string' ? record.os : `${process.platform}-${process.arch}`,
       timezone: typeof record.timezone === 'string' ? record.timezone : (Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'unknown'),
     };
+  }
+
+  /**
+   * 官方结果 → 运行逐项结果；官方报告缺 error.location 时，用「外层 test.step 调用行」补位。
+   * 只对「自身有错且子步骤也失败」的分组步骤（如语义父步骤 / box:true）补位，行号取自**本次真正执行的 spec 文件**，
+   * 不做猜测：标题在 spec 里找不到对应 test.step 时保持 undefined。
+   */
+  private caseRunItems(result: EngineRunResult, caseId: string): RunItem[] {
+    const items = this.toRunItems(result.items, caseId);
+    const specPath = typeof result.diagnostics?.specPath === 'string' ? result.diagnostics.specPath : null;
+    this.attachEnclosingStepLocations(items, specPath === '' ? null : specPath);
+    return items;
+  }
+
+  /** 为缺失 location 的失败尝试补「外层 test.step 调用行」（同一 run 工作区内的生成 spec） */
+  private attachEnclosingStepLocations(items: readonly RunItem[], specPath: string | null): void {
+    if (specPath === null) return;
+    let specLines: string[];
+    try {
+      specLines = readFileSync(specPath, 'utf8').split('\n');
+    } catch {
+      return;
+    }
+    for (const item of items) {
+      for (const attempt of item.attempts) {
+        if (attempt.error === null || attempt.error.location !== undefined) continue;
+        const enclosingTitle = this.failedEnclosingStep(attempt.steps);
+        if (enclosingTitle === null) continue;
+        const needle = `test.step(${JSON.stringify(enclosingTitle)}`;
+        const index = specLines.findIndex((line) => line.includes(needle));
+        if (index < 0) continue;
+        attempt.error.location = { file: specPath, line: index + 1, column: 0 };
+      }
+    }
+  }
+
+  /** 最外层「失败且内部也有失败子步骤」的步骤标题（语义父步骤的稳定标识） */
+  private failedEnclosingStep(steps: readonly StepTrace[]): string | null {
+    for (const step of steps) {
+      const children = step.steps ?? [];
+      if (step.error !== null && children.some((child) => child.error !== null)) return step.title;
+    }
+    return null;
   }
 
   private toRunItems(items: readonly EngineRunItem[] | undefined, fallbackCaseId: string): RunItem[] {
@@ -930,6 +1305,9 @@ export class RunService {
     };
   }
 
+  /** v4 M3：生成的 playwright.config.ts / auth-setup.config.ts 含 storageState 绝对路径，一律不进产物索引 */
+  private static readonly NON_INDEXED_ARTIFACTS = new Set(['playwright.config.ts', 'auth-setup.config.ts']);
+
   private collectArtifacts(
     runWorkspace: string,
     _caseWorkspace: string,
@@ -942,6 +1320,11 @@ export class RunService {
 
     for (const artifact of artifacts ?? []) {
       const relPathRaw = artifact.relPath ?? '';
+      // v4 M3：生成的 playwright.config.ts / auth-setup.config.ts 含 storageState 绝对路径 → 不入索引
+      if (RunService.NON_INDEXED_ARTIFACTS.has(basename(relPathRaw))) {
+        warnings.push(`产物 ${basename(relPathRaw)} 含敏感路径，已跳过索引（${casePrefix}）`);
+        continue;
+      }
       if (relPathRaw === '') {
         warnings.push(`产物缺少相对路径（${casePrefix}），已跳过索引`);
         continue;

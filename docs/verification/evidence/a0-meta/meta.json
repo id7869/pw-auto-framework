@@ -1,0 +1,66 @@
+{
+  "app": {
+    "name": "pw-auto-framework"
+  },
+  "versions": {
+    "node": "24.22.1",
+    "playwright": "1.65.0",
+    "playwrightCliPath": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",
+    "playwrightSource": "cli",
+    "browser": {
+      "name": "chromium"
+    },
+    "os": "win32-x64-node"
+  },
+  "limits": {
+    "runTimeoutMs": 600000,
+    "caseTimeoutMs": 60000,
+    "maxConcurrentRuns": 1,
+    "keepRuns": 200,
+    "bodyLimitBytes": 1048576
+  },
+  "env": {
+    "bindHost": "127.0.0.1",
+    "port": 8787,
+    "dataDir": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data",
+    "staticDir": "",
+    "corsOrigins": [
+      "http://127.0.0.1:4173"
+    ]
+  },
+  "capabilities": {
+    "mcp": {
+      "enabled": true,
+      "sessions": 0
+    },
+    "cli": {
+      "enabled": true,
+      "unsafeEnabled": false
+    },
+    "agents": {
+      "entries": [
+        "claude",
+        "codex",
+        "deepseek"
+      ]
+    },
+    "sse": true,
+    "unsafeTools": false,
+    "semantics": {
+      "enabled": true,
+      "count": 0,
+      "maxDepth": 3,
+      "maxExpandedSteps": 500
+    },
+    "auth": {
+      "enabled": true,
+      "systems": 0,
+      "capture": {
+        "upload": true,
+        "cli": true,
+        "mcp": false,
+        "localBrowser": false
+      }
+    }
+  }
+}

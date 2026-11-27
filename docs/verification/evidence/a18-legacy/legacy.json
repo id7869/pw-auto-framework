@@ -1,0 +1,61 @@
+{
+  "stepsCase": {
+    "id": "case_57d945aa7ba94e4a00d707274b16f93f",
+    "validate": {
+      "ok": true,
+      "compiledSpecPath": null,
+      "stepsCount": 3,
+      "rowsCount": 0,
+      "warnings": []
+    },
+    "run": {
+      "id": "run_d6d062bac5a6dd2edf3f833b98c30230",
+      "status": "passed",
+      "stats": {
+        "expected": 1,
+        "unexpected": 0,
+        "flaky": 0,
+        "skipped": 0,
+        "durationMs": 2163
+      }
+    }
+  },
+  "codeCase": {
+    "id": "case_4346c7b704e5e24e5ea46104b938618d",
+    "run": {
+      "id": "run_f210972f4164002321ffee619bcc47a5",
+      "status": "passed",
+      "stats": {
+        "expected": 1,
+        "unexpected": 0,
+        "flaky": 0,
+        "skipped": 0,
+        "durationMs": 2089
+      }
+    }
+  },
+  "dataset": {
+    "id": "ds_f3fffd56b9864f66a00a71f9cf0c378f",
+    "rows": 2
+  },
+  "baseline": {
+    "id": "base_f2aa6ce736722157e63a43cbeaa3f6b3",
+    "run": "run_0b280a602bccc5736156f182222e21a1",
+    "expected": 2
+  },
+  "comparison": {
+    "total": 2,
+    "newly_failed": 0,
+    "newly_passed": 0,
+    "still_failed": 0,
+    "still_passed": 2,
+    "flaky": 0,
+    "became_flaky": 0,
+    "skipped": 0,
+    "new_item": 0,
+    "missing_item": 0,
+    "unknown": 0,
+    "verdict": "unchanged",
+    "verdictBasis": "computed"
+  }
+}

@@ -191,7 +191,9 @@ describe('runner/jsonReport · 官方 JSON 报告解析', () => {
       undefined,
     ]);
     expect(parsed.attachmentItemKeys.get(`${WORKSPACE}\\test-results\\a\\trace.zip`)).toBe('case_1#row:1');
-    expect(parsed.warnings.some((warning) => warning.includes('C:\\Windows\\win.ini'))).toBe(true);
+    // v4 M2：越界附件只留文件名（不得把绝对路径写进 warnings）
+    expect(parsed.warnings.some((warning) => warning.includes('win.ini'))).toBe(true);
+    expect(parsed.warnings.some((warning) => warning.includes('C:\\Windows'))).toBe(false);
 
     const timedOut = parsed.items[3]?.attempts[0];
     expect(timedOut?.status).toBe('timedOut');

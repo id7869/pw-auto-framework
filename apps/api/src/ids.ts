@@ -18,6 +18,11 @@ export const ID_PREFIX = {
   scaffold: 'scf',
   mcpSession: 'mcps',
   nlGeneration: 'nlg',
+  // v5 增量（业务语义）
+  semantic: 'semantic',
+  // v4 增量（被测系统与登录态）
+  system: 'sys',
+  authProfile: 'authprof',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIX;

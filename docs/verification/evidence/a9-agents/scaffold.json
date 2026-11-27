@@ -1,0 +1,73 @@
+{
+  "id": "scf_efab8bdfb70393af07d07a27769b9bd9",
+  "loop": "claude",
+  "entry": "claude",
+  "officialLoop": "claude",
+  "prompts": true,
+  "targetDir": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\agents\\scf_efab8bdfb70393af07d07a27769b9bd9",
+  "status": "completed",
+  "command": [
+    "C:\\Program Files\\nodejs\\node.exe",
+    "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",
+    "init-agents",
+    "--loop",
+    "claude",
+    "--prompts"
+  ],
+  "files": [
+    {
+      "path": ".claude/agents/playwright-test-generator.md",
+      "sizeBytes": 3401,
+      "sha256": "7225aebbd257b6c62bcb141a939737eb672693ef9daf52b31d086c96d1b18eb5"
+    },
+    {
+      "path": ".claude/agents/playwright-test-healer.md",
+      "sizeBytes": 2942,
+      "sha256": "7ace70bce4716641633a46a6c5f41773277812a046cba517be616e677e7ccdf8"
+    },
+    {
+      "path": ".claude/agents/playwright-test-planner.md",
+      "sizeBytes": 2880,
+      "sha256": "4566f7ea58d11ceb8e65b7992c658d959cb610df4b9949e370cfbfb1f3ea310b"
+    },
+    {
+      "path": ".claude/prompts/playwright-test-coverage.md",
+      "sizeBytes": 1283,
+      "sha256": "f1e63fd4fc1b42c284249848598b8cf460d1763a249ea052a595e444f469e09c"
+    },
+    {
+      "path": ".claude/prompts/playwright-test-generate.md",
+      "sizeBytes": 175,
+      "sha256": "6031c3eacf1e55d527a0397066b64d134d9f925fd7286bcc78646e714611da10"
+    },
+    {
+      "path": ".claude/prompts/playwright-test-heal.md",
+      "sizeBytes": 105,
+      "sha256": "19f2bea9648ddac89b90b40a3f87b50c276d416677f8bb2fbcdac894cdb6946b"
+    },
+    {
+      "path": ".claude/prompts/playwright-test-plan.md",
+      "sizeBytes": 197,
+      "sha256": "f246ca8e7f36000e236b62b453053e6634598459866f445ebb2dcb49dc840f8f"
+    },
+    {
+      "path": ".mcp.json",
+      "sizeBytes": 185,
+      "sha256": "5f3fe7cb738e57fba3bb5d29ba811d8f652093b746dad788100657ba96bb24d8"
+    },
+    {
+      "path": "seed.spec.ts",
+      "sizeBytes": 160,
+      "sha256": "26e975f2a7278f28c62fa93f255a9a9a4fa104a73921d3fe76452d9bdd1cb679"
+    },
+    {
+      "path": "specs/README.md",
+      "sizeBytes": 45,
+      "sha256": "615fde3ec0e0bcfc76313ed765820bce93c6967be8e6bfae5870f0d77a256604"
+    }
+  ],
+  "missing": [],
+  "error": null,
+  "createdAt": "2026-11-27T06:44:49.736Z",
+  "finishedAt": "2026-11-27T06:44:50.413Z"
+}

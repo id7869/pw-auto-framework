@@ -100,3 +100,17 @@ RUN=$(curl -s -X POST $API/api/v1/runs -H 'content-type: application/json' -d "{
 - `UNKNOWN_COLUMN`：检查 NL/steps 中的列名是否与 `columns` 完全一致（大小写/中文/空格）。
 - `ROW_TOO_LARGE`：单元格 ≤ 8192 字符。
 - `itemKey` 不匹配：先看 `GET /runs/{id}/diagnostics` 的 warnings（是否 `[row:N]` 被改写）；再核对数据集快照。
+
+## 7. 业务语义 + 数据集（参数化复用）
+
+语义**内部不能直接用列**，但调用点可以：
+
+```jsonc
+{ "id": "s2", "action": "semantic", "semanticId": "sem_open_login",
+  "args": { "account": "{{用户名}}", "password": "{{密码}}" } }
+```
+
+- 逐行展开仍由官方 `forEach` 完成：一个数据集行 = 一个 `test()`，语义在每行里各展开一次；
+- 语义内部写 `{{用户名}}` 无效（它不是形参）；正确做法是语义声明 `account/password` 形参，调用点绑定列；
+- 语义内截图名追加 `sem<调用序号>-<semanticId>`，与行号 `[row:N]` 一起可用于归因；
+- 语义父步骤的 `params.args` 只记模板原文（如 `"account":"{{用户名}}"`），**不记行值**；需要行值看 run 的 `datasetId` 与数据集快照。

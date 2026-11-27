@@ -1,6 +1,6 @@
 /**
  * 自研 hash 路由（架构 §6 固定路由表，不引入 react-router）。
- * 路由： #/cases、#/cases/new、#/cases/:id/edit、#/datasets、#/suites、
+ * 路由： #/cases、#/cases/new、#/cases/:id/edit、#/semantics、#/datasets、#/suites、
  *        #/runs、#/runs/:id、#/regression、#/agents、#/health
  */
 
@@ -8,11 +8,13 @@ export type RouteName =
   | 'cases'
   | 'case-new'
   | 'case-edit'
+  | 'semantics'
   | 'datasets'
   | 'suites'
   | 'runs'
   | 'run-detail'
   | 'regression'
+  | 'systems'
   | 'agents'
   | 'health'
   | 'not-found';
@@ -25,11 +27,13 @@ export type Route =
   | { name: 'cases'; query: RouteQuery }
   | { name: 'case-new'; query: RouteQuery }
   | { name: 'case-edit'; caseId: string; query: RouteQuery }
+  | { name: 'semantics'; semanticId?: string; query: RouteQuery }
   | { name: 'datasets'; caseId?: string; datasetId?: string; query: RouteQuery }
   | { name: 'suites'; suiteId?: string; query: RouteQuery }
   | { name: 'runs'; status?: string; query: RouteQuery }
   | { name: 'run-detail'; runId: string; query: RouteQuery }
   | { name: 'regression'; comparisonId?: string; baselineId?: string; query: RouteQuery }
+  | { name: 'systems'; systemId?: string; query: RouteQuery }
   | { name: 'agents'; query: RouteQuery }
   | { name: 'health'; query: RouteQuery }
   | { name: 'not-found'; path: string; query: RouteQuery };
@@ -43,6 +47,8 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { path: '/cases', label: '测试用例', description: '新建、编辑与运行', routeNames: ['cases', 'case-new', 'case-edit'] },
+  { path: '/semantics', label: '业务语义', description: '多步骤组合复用与 NL 维护', routeNames: ['semantics'] },
+  { path: '/systems', label: '被测系统', description: '登录态归属与抓取', routeNames: ['systems'] },
   { path: '/datasets', label: '数据集', description: '数据驱动与逐行结果', routeNames: ['datasets'] },
   { path: '/suites', label: '套件', description: '用例集合与批量运行', routeNames: ['suites'] },
   { path: '/runs', label: '运行记录', description: '实时状态、结果与产物', routeNames: ['runs', 'run-detail'] },
@@ -87,6 +93,10 @@ export function parseRoute(hash: string): Route {
     const caseId = segments[1];
     if (caseId) return { name: 'case-edit', caseId, query };
   }
+  if (segments.length === 1 && segments[0] === 'semantics') {
+    const semanticId = query['semanticId'];
+    return { name: 'semantics', ...(semanticId ? { semanticId } : {}), query };
+  }
   if (segments.length === 1 && segments[0] === 'datasets') {
     const caseId = query['caseId'];
     const datasetId = query['datasetId'];
@@ -119,6 +129,10 @@ export function parseRoute(hash: string): Route {
       query,
     };
   }
+  if (segments.length === 1 && segments[0] === 'systems') {
+    const systemId = query['systemId'];
+    return { name: 'systems', ...(systemId ? { systemId } : {}), query };
+  }
   if (segments.length === 1 && segments[0] === 'agents') return { name: 'agents', query };
   if (segments.length === 1 && segments[0] === 'health') return { name: 'health', query };
   return { name: 'not-found', path: `/${segments.join('/')}`, query };
@@ -146,6 +160,10 @@ export function hrefForRun(runId: string): string {
   return buildHref(`/runs/${encodeURIComponent(runId)}`);
 }
 
+export function hrefForSemantics(semanticId?: string): string {
+  return buildHref('/semantics', { semanticId });
+}
+
 export function hrefForDatasets(caseId?: string, datasetId?: string): string {
   return buildHref('/datasets', { caseId, datasetId });
 }
@@ -171,6 +189,8 @@ export function routeTitle(route: Route): string {
       return '新建用例';
     case 'case-edit':
       return '编辑用例';
+    case 'semantics':
+      return '业务语义';
     case 'datasets':
       return '数据集';
     case 'suites':
@@ -181,6 +201,8 @@ export function routeTitle(route: Route): string {
       return '运行详情';
     case 'regression':
       return '回归对比';
+    case 'systems':
+      return '被测系统';
     case 'agents':
       return 'Agent 交接';
     case 'health':

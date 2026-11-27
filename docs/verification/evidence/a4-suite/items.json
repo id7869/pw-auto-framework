@@ -1,0 +1,72 @@
+[
+  {
+    "itemKey": "case_39ba0596e84e8555df6a92d25a03d5c1",
+    "caseId": "case_39ba0596e84e8555df6a92d25a03d5c1",
+    "rowIndex": null,
+    "title": "A4-用例一-1795761794018",
+    "projectName": "pw-auto",
+    "outcome": "expected",
+    "durationMs": 791,
+    "attempts": [
+      {
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 791,
+        "startTime": "2026-11-27T06:43:15.829Z",
+        "error": null,
+        "errorHash": "",
+        "steps": [
+          {
+            "title": "步骤 1/2：打开页面",
+            "durationMs": 94,
+            "error": null
+          },
+          {
+            "title": "步骤 2/2：断言可见",
+            "durationMs": 57,
+            "error": null
+          }
+        ],
+        "attachments": [],
+        "stdout": "",
+        "stderr": "",
+        "truncated": false
+      }
+    ]
+  },
+  {
+    "itemKey": "case_64dd30367ebeb3554efb2e6e9991652d",
+    "caseId": "case_64dd30367ebeb3554efb2e6e9991652d",
+    "rowIndex": null,
+    "title": "A4-用例二-1795761794018",
+    "projectName": "pw-auto",
+    "outcome": "expected",
+    "durationMs": 789,
+    "attempts": [
+      {
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 789,
+        "startTime": "2026-11-27T06:43:18.981Z",
+        "error": null,
+        "errorHash": "",
+        "steps": [
+          {
+            "title": "步骤 1/2：打开页面",
+            "durationMs": 91,
+            "error": null
+          },
+          {
+            "title": "步骤 2/2：断言可见",
+            "durationMs": 58,
+            "error": null
+          }
+        ],
+        "attachments": [],
+        "stdout": "",
+        "stderr": "",
+        "truncated": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "runId": "run_418b5c2e952bd1f69063ad6356c6ab62",
+  "firstCancelStatus": 202,
+  "final": {
+    "status": "cancelled",
+    "cancelRequestedAt": "2026-11-27T06:39:50.056Z",
+    "itemsCount": 0
+  },
+  "secondCancelStatus": 200,
+  "itemsReadable": 0
+}

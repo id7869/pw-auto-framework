@@ -1,0 +1,60 @@
+[
+  {
+    "itemKey": "case_90ec472f15f3b7828dd17c98732db4e2",
+    "caseId": "case_90ec472f15f3b7828dd17c98732db4e2",
+    "rowIndex": null,
+    "title": "A5-失败-1795761807369",
+    "projectName": "pw-auto",
+    "outcome": "unexpected",
+    "durationMs": 5566,
+    "attempts": [
+      {
+        "attempt": 0,
+        "status": "failed",
+        "durationMs": 5566,
+        "startTime": "2026-11-27T06:43:29.146Z",
+        "error": {
+          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('hello')\nExpected: \u001b[32m\"不存在的文案（本用例必然失败）\"\u001b[39m\nReceived: \u001b[31m\"你好，自动化\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('hello') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('hello')\u001b[22m\n\u001b[2m    13 × locator resolved to <p data-testid=\"hello\">你好，自动化</p>\u001b[22m\n\u001b[2m       - unexpected value \"你好，自动化\"\u001b[22m\n\n\n  15 |       });\n  16 |       await test.step(\"步骤 2/2：断言文本\", async () => {\n> 17 |         await expect(page.getByTestId(\"hello\")).toHaveText(\"不存在的文案（本用例必然失败）\");\n     |                                                 ^\n  18 |       });\n  19 |     });\n  20 |   });\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_8bb4c1eb8a7c29eb1f51be3d45377815\\case-0\\specs\\case_90ec472f15f3b7828dd17c98732db4e2.spec.ts:17:49\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_8bb4c1eb8a7c29eb1f51be3d45377815\\case-0\\specs\\case_90ec472f15f3b7828dd17c98732db4e2.spec.ts:16:7",
+          "location": {
+            "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_8bb4c1eb8a7c29eb1f51be3d45377815\\case-0\\specs\\case_90ec472f15f3b7828dd17c98732db4e2.spec.ts",
+            "line": 17,
+            "column": 49
+          }
+        },
+        "errorHash": "131905f23cb76d0f034b70c94ab3fded2055d6dbf67e3d6255a8cc7bec3b9b8c",
+        "steps": [
+          {
+            "title": "步骤 1/2：打开页面",
+            "durationMs": 94,
+            "error": null
+          },
+          {
+            "title": "步骤 2/2：断言文本",
+            "durationMs": 5034,
+            "error": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('hello')\nExpected: \u001b[32m\"不存在的文案（本用例必然失败）\"\u001b[39m\nReceived: \u001b[31m\"你好，自动化\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('hello') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('hello')\u001b[22m\n\u001b[2m    13 × locator resolved to <p data-testid=\"hello\">你好，自动化</p>\u001b[22m\n\u001b[2m       - unexpected value \"你好，自动化\"\u001b[22m\n"
+          }
+        ],
+        "attachments": [
+          {
+            "name": "screenshot",
+            "contentType": "image/png",
+            "artifactId": null
+          },
+          {
+            "name": "error-context",
+            "contentType": "text/markdown",
+            "artifactId": null
+          },
+          {
+            "name": "trace",
+            "contentType": "application/zip",
+            "artifactId": null
+          }
+        ],
+        "stdout": "",
+        "stderr": "",
+        "truncated": false
+      }
+    ]
+  }
+]

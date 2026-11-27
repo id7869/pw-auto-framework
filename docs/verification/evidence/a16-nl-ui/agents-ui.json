@@ -1,0 +1,8 @@
+{
+  "optionValues": [
+    "claude",
+    "codex",
+    "deepseek"
+  ],
+  "cards": 3
+}

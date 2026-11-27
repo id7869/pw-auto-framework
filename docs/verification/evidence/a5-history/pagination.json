@@ -1,0 +1,13 @@
+{
+  "first": {
+    "id": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
+    "hasMore": true,
+    "nextCursor": "eyJrIjoiMjAyNi0xMS0yN1QwNjo0MzoyNy4zNzlaIiwiaSI6InJ1bl84YmI0YzFlYjhhN2MyOWViMWY1MWJlM2Q0NTM3NzgxNSJ9"
+  },
+  "second": {
+    "id": "run_fa46b273a99d7902d196f0760ec9b742",
+    "hasMore": true
+  },
+  "filteredCount": 1,
+  "caseId": "case_90ec472f15f3b7828dd17c98732db4e2"
+}

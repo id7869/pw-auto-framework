@@ -92,3 +92,44 @@ NL：
 
 数据行：`[{"名字":"自动化"},{"名字":"张三"}]`；生成后保留 `{{名字}}`，带 `datasetId` 运行 → 每行一个 item
 （`itemKey=caseId#row:N`，`title` 含 `[row:N]`）。详见 `data-driven.md`。
+
+## 8. 业务语义（复用一段业务流程）
+
+「多步骤组合复用」用 `semantic` 步骤表达，**不要复制**内部原子步骤：
+
+```jsonc
+{ "id": "s3", "action": "semantic", "semanticId": "sem_123",
+  "args": { "path": "/login", "account": "{{用户名}}" } }
+```
+
+规则：
+
+- 实参 `args` 的值是**绑定模板**：可以含 `{{列}}`（调用点可见数据集），也可以是字面量；
+- 语义**内部**只认形参：写 `{{用户名}}` 会报「未定义变量」（`INVALID_STEP`），必须用 `{{account}}` 再由调用点映射；
+- 必填参数（`required:true` 且无 `defaultValue`）缺失 → `SEMANTIC_PARAM_MISSING`；未声明的键只警告 `SEMANTIC_ARG_UNDECLARED`；
+- 报告标题默认 `业务语义 <name>`（可用步骤 `label` 覆盖）；编译产物是 `test.step(..., { box:true, params:{ semanticId, semanticName, semanticVersion, args } })`，
+  其中 `params.args` 是**模板原文**（不含行数据，避免 trace 泄露业务数据）。
+
+### 语义的 NL 与用例 NL 的三处差异
+
+| # | 用例 NL | 语义 NL |
+|---|---|---|
+| 1 | submit 不接受 `params` | submit 可带 `params`（键必须在目标/被引用语义已声明），**仅键名校验、不落库** |
+| 2 | accept 只写 `steps/stepOrigin/nl` | accept 额外**派生 `params`** 并做影响面扫描（破坏性变更需 `force`，否则 `409 NL_STALE`） |
+| 3 | 可接受 `code` 模式 | **不支持 code**：生成结果必须给 `steps` |
+
+完整口径（D1–D9、快照、影响面门禁、失败归因）见仓库 `docs/SEMANTICS.md`。
+
+## 9. 默认判定：用例 vs 业务语义（D5）
+
+用户只给「一段业务描述」时，**默认按用例**处理（一行一句 → `POST /cases`），不要主动拆成语义。判定规则：
+
+| 情形 | 做法 |
+|---|---|
+| 没给目录、没说用途 | **默认用例**；写进 `用例/`（本地目录场景）或直接建 NL 用例 |
+| 内容像「会被多条用例复用的业务操作」（登录 / 下单 / 审批 / 提交表单） | 先生成用例；再给**一句**建议：「这段可存为业务语义，后续多条用例只写一行引用」 |
+| 用户明确说「做成语义 / 复用」 | 才走 §8 的语义链路（草稿 → 生成 → accept → 用例引用） |
+| 用户只说「先跑通」 | 用例，不做语义抽象（不为复用而拆分） |
+
+纪律：**不自动创建语义、不自动把现有用例抽成语义、不猜目录归属**；沉淀必须是用户确认后的显式动作
+（自动物化属 P1 未交付，见 `docs/SEMANTICS.md` §0）。

@@ -1,0 +1,35 @@
+{
+  "brokenRun": {
+    "id": "run_166b57ac141393d9817a78292653ffe0",
+    "status": "error",
+    "error": {
+      "code": "INVALID_STEP",
+      "message": "用例执行失败：case_142eeeddb3f02eb1b1bf3ebed8efaefc（INVALID_STEP：expectText 缺少必填的 value）",
+      "detail": {
+        "cases": [
+          {
+            "caseId": "case_142eeeddb3f02eb1b1bf3ebed8efaefc",
+            "code": "INVALID_STEP",
+            "message": "expectText 缺少必填的 value",
+            "detail": {
+              "errors": [
+                {
+                  "code": "INVALID_STEP",
+                  "message": "expectText 缺少必填的 value",
+                  "path": "steps[1].value",
+                  "stepId": "st_2"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "itemsCount": 1
+  },
+  "goodRun": {
+    "id": "run_fa46b273a99d7902d196f0760ec9b742",
+    "status": "passed",
+    "itemsCount": 1
+  }
+}

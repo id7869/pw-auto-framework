@@ -12,11 +12,13 @@ import { navigate, useRoute } from '../hooks/use-route.ts';
 import { useRunMonitor } from '../hooks/use-run-monitor.ts';
 import { formatDateTime, formatDuration, runDurationMs, shortId } from '../lib/format.ts';
 import { BASELINE_CREATOR_LABELS, BASELINE_SCOPE_LABELS, VERDICT_BASIS_NOTE } from '../lib/labels.ts';
+import { AuthBadges } from '../components/AuthBadges.tsx';
 import { buildHref } from '../lib/hash-router.ts';
 import { isTerminalStatus } from '../lib/polling.ts';
 import { nlLinesFromStepOrigin } from '../lib/nl.ts';
 import type { FieldError } from '../lib/validation.ts';
 import { firstError, toFieldErrors, validateBaselineForm } from '../lib/validation.ts';
+import { KeyValueList } from '../components/ui.tsx';
 import {
   ArtifactsTable,
   DiagnosticsPanel,
@@ -333,6 +335,41 @@ export function RunDetailPage() {
         </Card>
         <RunEnvironmentPanel run={run} />
       </div>
+
+      <Card
+        title="登录态来源"
+        description="按用例所属系统的策略解析（本机刷新 / 存档 / 真登录 / 无）。真正注入发生在执行期：state 模式写到业务项目的 use.storageState；setup 策略先跑一次独立预登录。"
+      >
+        <KeyValueList
+          ariaLabel="登录态来源"
+          items={[
+            {
+              label: '本次运行',
+              value:
+                run.auth === undefined ? (
+                  '未解析（旧运行）'
+                ) : (
+                  <AuthBadges plan={run.auth} />
+                ),
+            },
+            { label: '用例归属', value: run.caseId === null ? '套件运行：逐成员解析（见下）' : run.caseId },
+          ]}
+        />
+        {(run.authCases?.length ?? 0) > 0 ? (
+          <ul className="list">
+            {run.authCases?.map((item) => (
+              <li key={item.caseId} className="list-item">
+                <code>{item.caseId}</code>{' '}
+                <AuthBadges plan={item.plan} />
+                {item.plan.expiresAt === null ? null : <span className="muted"> · 过期于 {item.plan.expiresAt}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <p className="muted">
+          运行期若检测到登录跳转 / 401，框架会做一次 environmentRetry 并把失败归因为 AUTH_EXPIRED_AT_RUNTIME（见运行错误）。
+        </p>
+      </Card>
 
       <Card title="逐项结果" description="逐行结果来自官方 JSON 报告 tests[].status 与标题中的 [row:N] 标记；attempt 从 0 开始。">
         {!terminal ? <p className="muted">运行尚未结束，结果项可能持续增加；终态后可点「刷新结果」获取最终值。</p> : null}

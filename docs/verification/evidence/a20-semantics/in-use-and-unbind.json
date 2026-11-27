@@ -1,0 +1,43 @@
+{
+  "semanticId": "semantic_c597311ebb81eeef8b65fb93a29617a8",
+  "caseId": "case_43d35e1cb4c151f276dca288f5d1cfc1",
+  "inUse": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "SEMANTIC_IN_USE",
+        "message": "业务语义仍被 1 个用例引用，无法删除：A20-删除-用例-1795761758777-859",
+        "requestId": "req_eb1aa4e2-219f-4544-8d2d-d4064490f894",
+        "details": [
+          {
+            "path": "cases[case_43d35e1cb4c151f276dca288f5d1cfc1]",
+            "message": "用例「A20-删除-用例-1795761758777-859」引用了该语义（步骤：c1）"
+          }
+        ]
+      }
+    }
+  },
+  "usage": {
+    "semanticId": "semantic_c597311ebb81eeef8b65fb93a29617a8",
+    "active": [
+      {
+        "caseId": "case_43d35e1cb4c151f276dca288f5d1cfc1",
+        "caseName": "A20-删除-用例-1795761758777-859",
+        "stepIds": [
+          "c1"
+        ],
+        "deletedAt": null
+      }
+    ],
+    "deleted": [],
+    "activeStepReferences": 1
+  },
+  "deletedStatus": 204,
+  "afterDelete": {
+    "error": {
+      "code": "SEMANTIC_NOT_FOUND",
+      "message": "业务语义不存在或已删除：semantic_c597311ebb81eeef8b65fb93a29617a8",
+      "requestId": "req_1b0ae26c-0d86-4468-ab89-3a230764566e"
+    }
+  }
+}

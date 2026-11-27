@@ -1,0 +1,28 @@
+{
+  "withDataset": {
+    "error": {
+      "code": "VALIDATION_FAILED",
+      "message": "套件运行不支持指定数据集（数据集是用例级绑定，套件内每个用例使用其默认数据集）",
+      "requestId": "req_e7cf14a2-3bd7-4344-9724-aec4af8626dd",
+      "details": [
+        {
+          "path": "datasetId",
+          "message": "套件运行时必须省略"
+        }
+      ]
+    }
+  },
+  "badSuite": {
+    "error": {
+      "code": "UNKNOWN_CASE",
+      "message": "套件引用了不存在的用例：case_not_exists_e2e",
+      "requestId": "req_35b5222d-2889-4f51-8010-c01ccd0c8ce9",
+      "details": [
+        {
+          "path": "caseIds",
+          "message": "用例不存在：case_not_exists_e2e"
+        }
+      ]
+    }
+  }
+}

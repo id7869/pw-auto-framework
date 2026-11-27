@@ -130,13 +130,26 @@ export const NL_GENERATORS = ['agent', 'rule'] as const;
 export type NlGenerator = (typeof NL_GENERATORS)[number];
 export const nlGeneratorSchema = z.enum(NL_GENERATORS);
 
-/** 活跃任务状态（同 case 只允许 1 个） */
+/**
+ * 生成任务的目标类型（v5 增量）：case（用例）| semantic（业务语义）。
+ * 旧记录没有该字段，按 case 处理，保持向后兼容。
+ */
+export const NL_TARGET_KINDS = ['case', 'semantic'] as const;
+export type NlTargetKind = (typeof NL_TARGET_KINDS)[number];
+export const nlTargetKindSchema = z.enum(NL_TARGET_KINDS);
+
+/** 活跃任务状态（同一目标只允许 1 个） */
 export const NL_ACTIVE_GENERATION_STATUSES = ['queued', 'running', 'ready'] as const;
 
 export const nlGenerationSchema = z
   .object({
     id: resourceIdSchema,
-    caseId: resourceIdSchema,
+    /** v5 增量：目标类型（case | semantic）；缺省 = case（旧记录无此字段） */
+    targetKind: nlTargetKindSchema.optional(),
+    /** v5 增量：目标 id（case 或 semantic 的 id）；与 caseId 至少提供一个 */
+    targetId: resourceIdSchema.optional(),
+    /** 兼容别名（v5 前只有 case 目标）：targetKind=case 时可继续用 caseId */
+    caseId: resourceIdSchema.optional(),
     generator: nlGeneratorSchema,
     status: nlGenerationStatusSchema,
     sourceHash: z.string().regex(/^[a-f0-9]{16}$/),
@@ -170,7 +183,15 @@ export const nlGenerationSchema = z
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .strict();
+  .strict()
+  .refine((value) => value.targetId !== undefined || value.caseId !== undefined, {
+    message: '生成任务必须带 targetId（或兼容别名 caseId）',
+    path: ['targetId'],
+  })
+  .refine((value) => value.targetKind !== 'semantic' || value.targetId !== undefined, {
+    message: 'targetKind=semantic 时必须提供 targetId',
+    path: ['targetId'],
+  });
 
 export type NlGeneration = z.infer<typeof nlGenerationSchema>;
 
@@ -201,6 +222,8 @@ export const submitNlGenerationRequestSchema = z
     generatorVersion: z.string().min(1).max(64),
     stepOrigin: stepOriginSchema.optional(),
     datasetId: z.string().min(1).max(160).optional(),
+    /** v5 增量：目标（semantic）参数取值；键 = 语义 params.name，值可含 {{列}} 变量 */
+    params: z.record(z.string().min(1).max(64), z.string().max(8192)).optional(),
   })
   .strict();
 
@@ -229,6 +252,8 @@ export const nlGenerationListQuerySchema = z.object({
   cursor: z.string().min(1).max(512).optional(),
   order: z.enum(['asc', 'desc']).default('desc'),
   status: z.string().min(1).max(64).optional(),
+  /** v5 增量：按目标类型过滤（缺省 = 全部；旧记录按 case 处理） */
+  targetKind: nlTargetKindSchema.optional(),
 });
 
 export type NlGenerationListQuery = z.infer<typeof nlGenerationListQuerySchema>;
@@ -239,6 +264,8 @@ export const nlGenerationQueueQuerySchema = z.object({
   order: z.enum(['asc', 'desc']).default('asc'),
   /** 逗号分隔的状态集合（默认 queued,running,ready） */
   status: z.string().min(1).max(120).optional(),
+  /** v5 增量：只领取某类目标的生成任务（缺省 = 全部） */
+  targetKind: nlTargetKindSchema.optional(),
 });
 
 export type NlGenerationQueueQuery = z.infer<typeof nlGenerationQueueQuerySchema>;

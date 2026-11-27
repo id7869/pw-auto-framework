@@ -1,0 +1,22 @@
+[
+  {
+    "key": "plan",
+    "source": "official",
+    "title": "playwright-test-plan.md（官方 --prompts 产物）"
+  },
+  {
+    "key": "generate",
+    "source": "official",
+    "title": "playwright-test-generate.md（官方 --prompts 产物）"
+  },
+  {
+    "key": "heal",
+    "source": "official",
+    "title": "playwright-test-heal.md（官方 --prompts 产物）"
+  },
+  {
+    "key": "coverage",
+    "source": "official",
+    "title": "playwright-test-coverage.md（官方 --prompts 产物）"
+  }
+]

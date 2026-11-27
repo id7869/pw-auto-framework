@@ -1,5 +1,5 @@
 /**
- * 应用入口：hash 路由 → 九个页面（架构 §6 固定路由表）。
+ * 应用入口：hash 路由 → 页面（架构 §6 固定路由表 + v4 被测系统页 + v5 业务语义页）。
  * 所有页面共享 ApiProvider（默认同源 /api，开发态由 Vite 代理）。
  */
 import { ApiProvider, defaultApi } from './api/context.tsx';
@@ -10,7 +10,9 @@ import { Shell } from './components/Shell.tsx';
 import { EmptyState, PageHeader } from './components/ui.tsx';
 import { CasesPage } from './pages/CasesPage.tsx';
 import { CaseEditorPage } from './pages/CaseEditorPage.tsx';
+import { SemanticsPage } from './pages/SemanticsPage.tsx';
 import { DatasetsPage } from './pages/DatasetsPage.tsx';
+import { SystemsPage } from './pages/SystemsPage.tsx';
 import { SuitesPage } from './pages/SuitesPage.tsx';
 import { RunsPage } from './pages/RunsPage.tsx';
 import { RunDetailPage } from './pages/RunDetailPage.tsx';
@@ -35,6 +37,10 @@ function renderRoute(route: Route) {
     case 'case-new':
     case 'case-edit':
       return <CaseEditorPage />;
+    case 'semantics':
+      return <SemanticsPage />;
+    case 'systems':
+      return <SystemsPage />;
     case 'datasets':
       return <DatasetsPage />;
     case 'suites':
@@ -60,7 +66,7 @@ function NotFoundPage({ path }: { path: string }) {
       <PageHeader title="页面不存在" description={`未知路由：${path}`} />
       <EmptyState
         title="没有找到该页面"
-        description="可用的页面：测试用例、数据集、套件、运行记录、回归对比、Agent 交接、设置与健康。"
+        description="可用的页面：测试用例、业务语义、被测系统、数据集、套件、运行记录、回归对比、Agent 交接、设置与健康。"
         action={
           <a className="button button-primary" href={buildHref('/cases')}>
             返回测试用例

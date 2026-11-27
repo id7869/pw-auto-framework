@@ -11,9 +11,18 @@ export interface NlTextEditorProps {
   disabled?: boolean;
   columns?: string[];
   maxChars?: number;
+  /** 变量插入区标题（用例 = 数据集列；业务语义 = 已声明参数） */
+  columnsLabel?: string;
 }
 
-export function NlTextEditor({ value, onChange, disabled, columns = [], maxChars = 200000 }: NlTextEditorProps) {
+export function NlTextEditor({
+  value,
+  onChange,
+  disabled,
+  columns = [],
+  maxChars = 200000,
+  columnsLabel = '插入数据集列',
+}: NlTextEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const [pendingCursor, setPendingCursor] = useState<number | null>(null);
@@ -71,8 +80,8 @@ export function NlTextEditor({ value, onChange, disabled, columns = [], maxChars
         <span id="nl-editor-help">支持 {'{{列名}}'} 变量；以 # 开头为注释；不需要选择 goto/click/fill 等动作。</span>
       </div>
       {columns.length > 0 ? (
-        <div className="nl-columns" aria-label="插入数据集列">
-          <span className="label">插入数据集列：</span>
+        <div className="nl-columns" aria-label={columnsLabel}>
+          <span className="label">{columnsLabel}：</span>
           {columns.map((column) => (
             <button
               key={column}

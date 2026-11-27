@@ -1,0 +1,62 @@
+{
+  "id": "cmp_5439e9911af31b6d5e4a531ba078d41b",
+  "baselineId": "base_b64e2c81659379907e184ba22e617e9a",
+  "baselineRunId": "run_6ca60eaa2e7a2e815100a180b2f16978",
+  "runId": "run_25283457f6448bbbee58837e0c90b841",
+  "scope": "case",
+  "scopeId": "case_848ca5a502d54c9d618b139448951d83",
+  "summary": {
+    "total": 1,
+    "newly_failed": 1,
+    "newly_passed": 0,
+    "still_failed": 0,
+    "still_passed": 0,
+    "flaky": 0,
+    "became_flaky": 0,
+    "skipped": 0,
+    "new_item": 0,
+    "missing_item": 0,
+    "unknown": 0,
+    "verdict": "regression",
+    "verdictBasis": "computed"
+  },
+  "createdAt": "2026-11-27T06:44:02.830Z",
+  "items": [
+    {
+      "itemKey": "case_848ca5a502d54c9d618b139448951d83",
+      "rowIndex": null,
+      "change": "newly_failed",
+      "baseOutcome": "expected",
+      "targetOutcome": "unexpected",
+      "errorChanged": true,
+      "baseErrorHash": null,
+      "targetErrorHash": "2468d41bf78a28241bab71f86630fe9e7eba20b7110400ea49a419a6954d59c6",
+      "durationDeltaMs": 4814,
+      "artifactDelta": {
+        "added": [
+          "other",
+          "screenshot",
+          "trace"
+        ],
+        "removed": []
+      },
+      "attribution": {
+        "category": "new_failure",
+        "failureCategory": "assertion_mismatch",
+        "confidence": "high",
+        "evidence": [
+          "基线为通过、本次为失败（回归变化）",
+          "错误哈希变化：无 → 2468d41bf78a28241bab71f86630fe9e7eba20b7110400ea49a419a6954d59c6",
+          "归因依据：官方 error.message 命中 /expected:|tohavetext|tobevisible|expect\\(/",
+          "官方 error.message：Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed Locator: getByTestId('hello') Expected: \u001b[32m\"错误期望（本行必须失败）\"\u001b[39m Received: \u001b[31m\"你好，自动化\"\u001b[39m…",
+          "官方 errorLocation：C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_25283457f6448bbbee58837e0c90b841\\case-0\\specs\\case_848ca5a502d54c9d618b139448951d83.spec.ts:17:49",
+          "官方 steps[] 首个失败步骤：步骤 2/2：断言文本",
+          "官方 attachments：screenshot (image/png)、error-context (text/markdown)、trace (application/zip)",
+          "attempt #0 状态=failed，outcome=unexpected"
+        ]
+      }
+    }
+  ],
+  "nextCursor": null,
+  "hasMore": false
+}

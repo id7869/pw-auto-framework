@@ -16,6 +16,10 @@ import type {
   NlStatus,
   NlWarningCode,
   RunStatus,
+  AuthStrategy,
+  AuthStatusValue,
+  AuthProfileSource,
+  AuthResolution,
 } from '../api/types.ts';
 
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'accent';
@@ -184,6 +188,13 @@ export const ERROR_CODE_LABELS: Record<string, string> = {
   NL_SUBMIT_INVALID: '生成结果未通过服务端校验',
   NL_STALE: 'NL 文本已修改，生成结果已过期',
   HARNESS_NOT_SUPPORTED: '仅支持 claude/codex/deepseek 三个 harness 入口',
+  // v5：业务语义（错误码只追加不改名，见 packages/contracts/src/common.ts）
+  SEMANTIC_NOT_FOUND: '业务语义不存在或已删除',
+  SEMANTIC_CYCLE: '业务语义引用成环（编译期无法展开）',
+  SEMANTIC_DEPTH_EXCEEDED: '业务语义嵌套层数超过上限（3 层）',
+  SEMANTIC_PARAM_MISSING: '调用点缺少业务语义声明的必填参数',
+  SEMANTIC_EXPANSION_LIMIT: '业务语义展开后的步骤数超过上限（500 步）',
+  SEMANTIC_IN_USE: '业务语义仍被用例引用，无法删除',
 };
 
 export function errorCodeLabel(code: string): string {
@@ -312,4 +323,75 @@ export const NL_EXTERNAL_AGENT_NOTE =
 export function labelOf(map: Record<string, string>, key: string | null | undefined): string {
   if (!key) return '—';
   return map[key] ?? key;
+}
+
+// ── v4：登录态标签（策略 / 状态 / 档案来源）────────────────────────────
+
+export const AUTH_STRATEGY_LABELS: Record<AuthStrategy, string> = {
+  'local-browser': '本机浏览器（自动刷新）',
+  setup: '真登录（setup 预登录）',
+  none: '不使用登录态',
+};
+
+export const AUTH_STRATEGY_TONES: Record<AuthStrategy, Tone> = {
+  'local-browser': 'info',
+  setup: 'accent',
+  none: 'neutral',
+};
+
+export const AUTH_STATUS_LABELS: Record<AuthStatusValue, string> = {
+  ready: '可连',
+  expiring: '即将过期',
+  expired: '已过期',
+  missing: '未配置',
+  disabled: '已关闭',
+  unknown: '未知',
+};
+
+export const AUTH_STATUS_TONES: Record<AuthStatusValue, Tone> = {
+  ready: 'success',
+  expiring: 'warning',
+  expired: 'danger',
+  missing: 'neutral',
+  disabled: 'neutral',
+  unknown: 'neutral',
+};
+
+export const AUTH_SOURCE_LABELS: Record<AuthProfileSource, string> = {
+  upload: '手工上传',
+  cdp: '本机浏览器抓取（CDP）',
+  cli: '官方 CLI state-save',
+  mcp: 'MCP（暂未启用）',
+};
+
+export const AUTH_RESOLUTION_LABELS: Record<AuthResolution, string> = {
+  default: '系统默认策略',
+  case: '用例显式指定',
+  run: '运行级显式指定',
+  suite: '套件成员各自解析',
+  'local-refresh': '本机浏览器刷新',
+  setup: '真登录（setup 预登录）',
+  none: '不注入',
+};
+
+export const AUTH_RESOLUTION_TONES: Record<AuthResolution, Tone> = {
+  default: 'info',
+  case: 'accent',
+  run: 'accent',
+  suite: 'info',
+  'local-refresh': 'warning',
+  setup: 'accent',
+  none: 'neutral',
+};
+
+/** 登录态来源徽标（运行详情用）：真登录 / 存档 / 本机刷新 / 无 */
+export function authSourceBadgeLabel(input: { strategy: AuthStrategy; hasProfile: boolean }): {
+  label: string;
+  tone: Tone;
+} {
+  if (input.strategy === 'none') return { label: '无登录态', tone: 'neutral' };
+  if (input.strategy === 'setup') return { label: '真登录（setup）', tone: 'accent' };
+  return input.hasProfile
+    ? { label: '存档注入', tone: 'info' }
+    : { label: '本机刷新（未绑定）', tone: 'warning' };
 }
