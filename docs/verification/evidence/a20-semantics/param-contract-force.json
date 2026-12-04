@@ -1,8 +1,8 @@
 {
-  "semanticId": "semantic_ca018de529ebb574413807b94836c8b6",
-  "caseId": "case_8b6fcd1b6facb5b7e33f8ba0e357b0e7",
+  "semanticId": "semantic_da734b4c58525acfd32d3b932a8eb342",
+  "caseId": "case_661fdb8fce4651c68f3ea227341adefd",
   "firstRun": {
-    "id": "run_cec44793369382ff354265bbabe0e02e",
+    "id": "run_f73dc6ffcc8214afba1876fab715613b",
     "status": "passed"
   },
   "paramsBefore": [
@@ -18,10 +18,10 @@
       "error": {
         "code": "NL_STALE",
         "message": "接受该生成结果会改变参数契约，影响 1 个用例（缺少必填实参或存在多余实参）；如确认请传 force:true",
-        "requestId": "req_1ba666aa-7601-47cb-965a-e5747ebe5a57",
+        "requestId": "req_bd09270c-658a-4bd6-9f38-328bf90963b9",
         "details": [
           {
-            "path": "cases[case_8b6fcd1b6facb5b7e33f8ba0e357b0e7].steps[f1].args",
+            "path": "cases[case_661fdb8fce4651c68f3ea227341adefd].steps[f1].args",
             "message": "缺少实参：b；多余实参：a"
           }
         ]
@@ -41,12 +41,12 @@
   "afterValidate": {
     "error": {
       "code": "SEMANTIC_PARAM_MISSING",
-      "message": "调用业务语义「A20-force-1795761766158-468」缺少必填实参：b（第 1 步）",
-      "requestId": "req_fa5f4710-c919-4568-8e85-08b8f478a718",
+      "message": "调用业务语义「A20-force-1796361496651-626」缺少必填实参：b（第 1 步）",
+      "requestId": "req_d5620f1e-30d0-4875-add8-05921d16044c",
       "details": [
         {
           "path": "steps[0].args.b",
-          "message": "缺少业务语义「A20-force-1795761766158-468」的必填参数 b"
+          "message": "缺少业务语义「A20-force-1796361496651-626」的必填参数 b"
         }
       ]
     }

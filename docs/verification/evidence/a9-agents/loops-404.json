@@ -5,7 +5,7 @@
       "error": {
         "code": "NOT_FOUND",
         "message": "接口不存在：GET /api/v1/agents/loops",
-        "requestId": "req_3bdaf898-65af-485e-b6c8-956770fa9859"
+        "requestId": "req_cf33b473-5c7d-440f-8726-7fbc41ad83dd"
       }
     }
   },
@@ -15,7 +15,7 @@
       "error": {
         "code": "NOT_FOUND",
         "message": "接口不存在：POST /api/v1/agents/loops",
-        "requestId": "req_f0f6e4ba-38c3-4519-a758-de1489c453af"
+        "requestId": "req_6b8ed499-1ad6-4afe-8f08-d5f9316be9d3"
       }
     }
   },
@@ -25,7 +25,7 @@
       "error": {
         "code": "NOT_FOUND",
         "message": "接口不存在：PUT /api/v1/agents/loops",
-        "requestId": "req_5694f8e6-2bc9-491f-8e36-2570c0d57bc8"
+        "requestId": "req_215d72da-7ecf-4822-856d-d883bc3eb383"
       }
     }
   },
@@ -35,7 +35,7 @@
       "error": {
         "code": "NOT_FOUND",
         "message": "接口不存在：DELETE /api/v1/agents/loops",
-        "requestId": "req_e688a029-845f-438c-96ed-03462436cf86"
+        "requestId": "req_1014e6ca-d2a0-4c92-8ff0-4d07d76fc02d"
       }
     }
   }

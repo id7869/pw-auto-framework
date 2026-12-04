@@ -1,12 +1,12 @@
 {
-  "id": "base_b64e2c81659379907e184ba22e617e9a",
+  "id": "base_e539fb263b178a79b185f1e16460823d",
   "scope": "case",
-  "scopeId": "case_848ca5a502d54c9d618b139448951d83",
-  "runId": "run_6ca60eaa2e7a2e815100a180b2f16978",
+  "scopeId": "case_6862158d048a9d64b62caddb2719c5d1",
+  "runId": "run_0cb3e727190121679ca743912a2e6cc8",
   "name": "验收基线-v1",
   "note": null,
   "isDefault": true,
   "archivedAt": null,
   "createdBy": "user",
-  "createdAt": "2026-11-27T06:43:51.866Z"
+  "createdAt": "2026-12-04T05:19:09.627Z"
 }

@@ -56,8 +56,10 @@ describe('lib/hash-router：解析固定路由表（架构 §6）', () => {
     expect(navItemFor(parseRoute('#/cases/case_1/edit'))?.path).toBe('/cases');
     expect(navItemFor(parseRoute('#/runs/run_1'))?.path).toBe('/runs');
     expect(navItemFor(parseRoute('#/regression'))?.path).toBe('/regression');
-    // v4：新增「被测系统」；v5：新增「业务语义」导航项（共 9 项）
-    expect(NAV_ITEMS).toHaveLength(9);
+    // v4：新增「被测系统」；v5：新增「业务语义」；v2 新增「能力对齐」（共 10 项）
+    expect(NAV_ITEMS).toHaveLength(10);
+    expect(navItemFor(parseRoute('#/capabilities'))?.path).toBe('/capabilities');
+    expect(routeTitle(parseRoute('#/capabilities'))).toBe('能力对齐');
     expect(navItemFor(parseRoute('#/systems'))?.path).toBe('/systems');
     expect(routeTitle(parseRoute('#/systems'))).toBe('被测系统');
     expect(navItemFor(parseRoute('#/semantics'))?.path).toBe('/semantics');

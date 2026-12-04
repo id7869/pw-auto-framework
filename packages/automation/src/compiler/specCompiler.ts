@@ -21,7 +21,19 @@ import type {
   WaitState,
 } from '../types.ts';
 import { STEP_ACTIONS, WAIT_STATES } from '../types.ts';
-import { SEMANTIC_ARG_KEY_PATTERN, SEMANTIC_LIMITS } from '@pw-auto/contracts';
+import {
+  ACTION_META,
+  caseConfigSchema,
+  SEMANTIC_ARG_KEY_PATTERN,
+  SEMANTIC_LIMITS,
+  STRICT_MODES,
+  validateTarget,
+  type ActionMeta,
+  type CaseConfig,
+  type StrictMode,
+} from '@pw-auto/contracts';
+import { ACTION_EMITTERS, STEP_FIXTURES, TARGET_IGNORED_ACTIONS } from './actionEmitters.ts';
+import { applyStrictMode, compileTarget, type CompiledTarget } from './locator.ts';
 import { compileCodeMode } from './codeMode.ts';
 import {
   compileMatcher,
@@ -252,8 +264,11 @@ function actionLabel(action: string): string {
       return '设置视口';
     case 'semantic':
       return '业务语义';
-    default:
-      return action;
+    default: {
+      // v2：新增动作的标题直接用契约元数据里的中文短名（v1 的 18 个动作仍然走上面的冻结文案）
+      const meta = ACTION_META[action as keyof typeof ACTION_META];
+      return meta === undefined ? action : meta.label;
+    }
   }
 }
 
@@ -277,8 +292,15 @@ interface SemanticResolver {
   limitHit: { value: boolean };
 }
 
+/** 步骤需要的官方 fixtures（由发射器表推导，决定 test 回调的解构参数）。 */
+type RuntimeFixture = 'context' | 'request';
+
 /** 单步编译的作用域环境。 */
 interface StepEnvironment {
+  /** 收集本用例需要的官方 fixtures（含业务语义展开后的原子步骤） */
+  fixtures: Set<RuntimeFixture>;
+  /** 断言对象名（用例级 expect 配置时为 expectCase） */
+  assertionObject?: string;
   /** 当前作用域可见的数据集列（语义内部为空集） */
   columns: ReadonlySet<string>;
   /** 语义形参绑定（name → JS 表达式）；提供时数据集列不可见 */
@@ -313,6 +335,7 @@ function compileStep(raw: unknown, index: number, total: number, env: StepEnviro
   if (typeof step.id !== 'string' || step.id === '' || step.id.length > MAX_STEP_ID_LENGTH) {
     pushIssue(ctx, 'INVALID_STEP', `步骤 id 必须是 1..${MAX_STEP_ID_LENGTH} 字符`, 'id');
   }
+  // 动作白名单只有一处事实来源：contracts 的 STEP_ACTIONS（含 elementScreenshot）
   const action = step.action;
   if (typeof action !== 'string' || !(STEP_ACTIONS as readonly string[]).includes(action)) {
     pushIssue(ctx, 'INVALID_STEP', `未知的步骤动作：${String(action)}`, 'action');
@@ -336,218 +359,84 @@ function compileStep(raw: unknown, index: number, total: number, env: StepEnviro
     pushIssue(ctx, 'INVALID_STEP', 'timeoutMs 必须是 0..120000 的整数', 'timeoutMs');
   }
   const validTimeout = typeof timeoutMs === 'number' ? timeoutMs : undefined;
-  const timeoutOption = formatTimeoutOption(validTimeout);
 
-  const target = (): string | null => compileTargetExpression(step.target, ctx);
-
-  const requireValue = (field: 'value' | 'url' | 'key', maxLength: number): string | null => {
-    const value = step[field];
-    if (typeof value !== 'string' || value === '') {
-      pushIssue(ctx, 'INVALID_STEP', `${action} 缺少必填的 ${field}`, field);
-      return null;
-    }
-    if (value.length > maxLength) {
-      pushIssue(ctx, 'INVALID_STEP', `${field} 长度超过 ${maxLength}`, field);
-      return null;
-    }
-    return value;
-  };
-
-  const lines: string[] = [];
-  switch (action) {
-    case 'goto': {
-      const url = requireValue('url', MAX_URL_LENGTH);
-      if (url !== null) {
-        const trimmed = url.trimStart();
-        if (trimmed.startsWith('{{')) {
-          // 动态 origin：编译期无法静态校验协议，交由官方 page.goto 在运行时拒绝非 http/https。
-          ctx.warnings.push({
-            code: 'DYNAMIC_ORIGIN',
-            message: 'goto.url 以变量开头：编译期跳过协议静态校验，运行时由官方 page.goto 拒绝非 http/https',
-            ...(stepId === undefined ? {} : { stepId }),
-          });
-        } else {
-          // 去掉占位符后判断静态 scheme；http(s) 之外的 scheme（file:/ftp:/javascript: 等）一律拒绝。
-          const staticPrefix = trimmed.replace(/\{\{.*?\}\}/g, '');
-          const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(staticPrefix)?.[1] ?? null;
-          if (scheme === null) {
-            pushIssue(
-              ctx,
-              'INVALID_STEP',
-              'goto.url 必须是 http:// 或 https:// 绝对地址，或以 {{变量}} 开头的动态 origin',
-              'url',
-            );
-          } else if (!/^(http|https)$/i.test(scheme)) {
-            pushIssue(ctx, 'INVALID_STEP', `goto.url 只允许 http/https 协议（检测到 ${scheme}:）`, 'url');
-          }
-        }
-        const expr = compileValueExpression(url, ctx, 'url');
-        lines.push(`await page.goto(${expr.expr}${timeoutOption === '' ? '' : `, ${timeoutOption}`});`);
-      }
-      break;
-    }
-    case 'click':
-    case 'dblclick':
-    case 'hover':
-    case 'check':
-    case 'uncheck': {
-      const locator = target();
-      if (locator !== null) {
-        const method = action;
-        lines.push(`await ${locator}.${method}(${timeoutOption});`);
-      }
-      break;
-    }
-    case 'fill': {
-      const locator = target();
-      const value = requireValue('value', MAX_VALUE_LENGTH);
-      if (locator !== null && value !== null) {
-        const expr = compileValueExpression(value, ctx, 'value');
-        lines.push(
-          `await ${locator}.fill(${expr.expr}${timeoutOption === '' ? '' : `, ${timeoutOption}`});`,
-        );
-      }
-      break;
-    }
-    case 'select': {
-      const locator = target();
-      const value = requireValue('value', MAX_VALUE_LENGTH);
-      if (locator !== null && value !== null) {
-        const expr = compileValueExpression(value, ctx, 'value');
-        lines.push(
-          `await ${locator}.selectOption(${expr.expr}${timeoutOption === '' ? '' : `, ${timeoutOption}`});`,
-        );
-      }
-      break;
-    }
-    case 'press': {
-      const key = requireValue('key', 64);
-      if (key !== null) {
-        const keyExpr = compileValueExpression(key, ctx, 'key');
-        if (step.target === undefined || step.target === null) {
-          lines.push(`await page.keyboard.press(${keyExpr.expr});`);
-        } else {
-          const locator = target();
-          if (locator !== null) {
-            lines.push(
-              `await ${locator}.press(${keyExpr.expr}${timeoutOption === '' ? '' : `, ${timeoutOption}`});`,
-            );
-          }
-        }
-      }
-      break;
-    }
-    case 'waitFor': {
-      const state: WaitState =
-        step.state === undefined || step.state === null
-          ? 'visible'
-          : (WAIT_STATES as readonly string[]).includes(step.state)
-            ? (step.state as WaitState)
-            : 'visible';
-      if (step.state !== undefined && !(WAIT_STATES as readonly string[]).includes(String(step.state))) {
-        pushIssue(ctx, 'INVALID_STEP', `state 必须是 ${WAIT_STATES.join('|')} 之一`, 'state');
-      }
-      if (step.target === undefined || step.target === null) {
-        // 合同允许 target 可选；无 target 时按官方页面级等待 API page.waitForLoadState 实现。
-        // hidden/detached 是元素状态，没有等价页面级语义，必须提供 target。
-        if (state === 'hidden' || state === 'detached') {
-          pushIssue(
-            ctx,
-            'INVALID_STEP',
-            'waitFor 无 target 仅支持页面加载等待（state=visible|attached）；hidden/detached 需要 target',
-            'target',
-          );
-          break;
-        }
-        const loadState = state === 'attached' ? 'domcontentloaded' : 'load';
-        ctx.warnings.push({
-          code: 'WAIT_FOR_LOAD_STATE',
-          message: `waitFor 无 target：按官方 page.waitForLoadState('${loadState}') 实现（state=${state} 用于选择加载状态）`,
-          ...(stepId === undefined ? {} : { stepId }),
-        });
-        const waitOptions = validTimeout !== undefined ? `, { timeout: ${validTimeout} }` : '';
-        lines.push(`await page.waitForLoadState(${jsonLiteral(loadState)}${waitOptions});`);
-        break;
-      }
-      const locator = target();
-      if (locator !== null) {
-        const options: string[] = [`state: ${jsonLiteral(state)}`];
-        if (validTimeout !== undefined) options.push(`timeout: ${validTimeout}`);
-        lines.push(`await ${locator}.waitFor({ ${options.join(', ')} });`);
-      }
-      break;
-    }
-    case 'expectVisible': {
-      const locator = target();
-      if (locator !== null) {
-        lines.push(`await expect(${locator}).toBeVisible(${timeoutOption});`);
-      }
-      break;
-    }
-    case 'expectText':
-    case 'expectValue': {
-      const locator = target();
-      const value = requireValue('value', MAX_VALUE_LENGTH);
-      if (locator !== null && value !== null) {
-        const matcher = compileMatcher(value, action === 'expectText' ? 'text' : 'value', step.exact, ctx, 'value');
-        if (matcher !== null) {
-          lines.push(`await expect(${locator}).${matcher.method}(${matcher.expr}${timeoutOption === '' ? '' : `, ${timeoutOption}`});`);
-        }
-      }
-      break;
-    }
-    case 'expectURL': {
-      const rawUrl = typeof step.url === 'string' && step.url !== '' ? step.url : step.value;
-      if (typeof rawUrl !== 'string' || rawUrl === '') {
-        pushIssue(ctx, 'INVALID_STEP', 'expectURL 需要 url 或 value（glob）', 'url');
-        break;
-      }
-      if (rawUrl.length > MAX_URL_LENGTH) {
-        pushIssue(ctx, 'INVALID_STEP', `url 长度超过 ${MAX_URL_LENGTH}`, 'url');
-        break;
-      }
-      const matcher = compileMatcher(rawUrl, 'url', step.exact, ctx, typeof step.url === 'string' && step.url !== '' ? 'url' : 'value');
-      if (matcher !== null) {
-        lines.push(`await expect(page).${matcher.method}(${matcher.expr}${timeoutOption === '' ? '' : `, ${timeoutOption}`});`);
-      }
-      break;
-    }
-    case 'expectTitle': {
-      const value = requireValue('value', MAX_VALUE_LENGTH);
-      if (value !== null) {
-        const matcher = compileMatcher(value, 'title', step.exact, ctx, 'value');
-        if (matcher !== null) {
-          lines.push(`await expect(page).${matcher.method}(${matcher.expr}${timeoutOption === '' ? '' : `, ${timeoutOption}`});`);
-        }
-      }
-      break;
-    }
-    case 'screenshot': {
-      const safeStep = (stepId ?? `step-${index + 1}`).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 40) || `step-${index + 1}`;
-      // v5：语义内部截图追加 semanticId + 调用序号，避免同一语义多次调用（以及用例级 index）撞名
-      const baseName = `screenshot-${index + 1}-${safeStep}`;
-      const fileName = env.screenshotTag === undefined ? `${baseName}.png` : `${baseName}-${env.screenshotTag}.png`;
-      const options: string[] = [`path: test.info().outputPath(${jsonLiteral(fileName)})`];
-      if (step.fullPage === true) options.push('fullPage: true');
-      if (validTimeout !== undefined) options.push(`timeout: ${validTimeout}`);
-      lines.push(`await page.screenshot({ ${options.join(', ')} });`);
-      break;
-    }
-    case 'setViewport': {
-      const width = step.width;
-      const height = step.height;
-      const validDimension = (value: unknown): value is number =>
-        typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 4096;
-      if (!validDimension(width) || !validDimension(height)) {
-        pushIssue(ctx, 'INVALID_STEP', 'setViewport 需要 width/height（100..4096 的整数）', 'width');
-        break;
-      }
-      lines.push(`await page.setViewportSize({ width: ${width}, height: ${height} });`);
-      break;
-    }
-    default:
-      pushIssue(ctx, 'INVALID_STEP', `未知的步骤动作：${String(action)}`, 'action');
+  // v2：strictMode 校验（strict/first/last）；first/last 且链上无显式索引时补 .first()/.last()
+  const rawStrictMode = step.strictMode;
+  if (rawStrictMode !== undefined && rawStrictMode !== null && !(STRICT_MODES as readonly string[]).includes(rawStrictMode)) {
+    pushIssue(ctx, 'INVALID_STEP', 'strictMode 必须是 ' + STRICT_MODES.join('|') + ' 之一', 'strictMode');
   }
+  const strictMode: StrictMode | undefined =
+    rawStrictMode === 'strict' || rawStrictMode === 'first' || rawStrictMode === 'last' ? rawStrictMode : undefined;
+
+  // v2：动作元数据唯一来源 = contracts 的 ACTION_META（含 elementScreenshot）
+  const meta: ActionMeta = ACTION_META[action];
+  const hasTargetValue = step.target !== undefined && step.target !== null;
+  // v1 零回归：screenshot 忽略 target（整页截图），既不编译也不校验 target
+  const ignoresTarget = TARGET_IGNORED_ACTIONS.has(action);
+  if (meta.target === 'required' && !hasTargetValue) {
+    pushIssue(ctx, 'INVALID_STEP', '缺少 target（目标元素）', 'target');
+  }
+  if (hasTargetValue && !ignoresTarget) {
+    for (const targetIssue of validateTarget(step.target)) {
+      pushIssue(ctx, 'INVALID_STEP', targetIssue.message, 'target');
+    }
+  }
+  if (step.targetTo !== undefined && step.targetTo !== null) {
+    for (const targetIssue of validateTarget(step.targetTo)) {
+      pushIssue(ctx, 'INVALID_STEP', targetIssue.message, 'targetTo');
+    }
+  }
+
+  // 只有动作声明需要 target 时才编译（v1 的 goto/setViewport 等忽略多余 target，保持零回归）
+  let compiledTarget: CompiledTarget | null = null;
+  if (meta.target !== 'none' && hasTargetValue && !ignoresTarget) {
+    const compiled = compileTarget(step.target, ctx, 'page');
+    compiledTarget = compiled === null ? null : applyStrictMode(compiled, strictMode);
+  }
+  let compiledTargetTo: CompiledTarget | null = null;
+  if (step.targetTo !== undefined && step.targetTo !== null) {
+    compiledTargetTo = compileTarget(step.targetTo, ctx, 'page');
+  }
+
+  // goto 的协议静态校验（v1 行为逐字保留；动态 origin 延到运行时由官方 page.goto 拒绝）
+  if (action === 'goto' && typeof step.url === 'string' && step.url !== '') {
+    const trimmed = step.url.trimStart();
+    if (trimmed.startsWith('{{')) {
+      ctx.warnings.push({
+        code: 'DYNAMIC_ORIGIN',
+        message: 'goto.url 以变量开头：编译期跳过协议静态校验，运行时由官方 page.goto 拒绝非 http/https',
+        ...(stepId === undefined ? {} : { stepId }),
+      });
+    } else {
+      // 去掉占位符后判断静态 scheme；http(s) 之外的 scheme（file:/ftp:/javascript: 等）一律拒绝。
+      const staticPrefix = trimmed.replace(/\{\{.*?\}\}/g, '');
+      const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(staticPrefix)?.[1] ?? null;
+      if (scheme === null) {
+        pushIssue(
+          ctx,
+          'INVALID_STEP',
+          'goto.url 必须是 http:// 或 https:// 绝对地址，或以 {{变量}} 开头的动态 origin',
+          'url',
+        );
+      } else if (!/^(http|https)$/i.test(scheme)) {
+        pushIssue(ctx, 'INVALID_STEP', 'goto.url 只允许 http/https 协议（检测到 ' + scheme + ':）', 'url');
+      }
+    }
+  }
+
+  // v2：动作发射统一走元数据表（ACTION_EMITTERS，含 elementScreenshot），specCompiler 只负责包裹 test.step
+  for (const fixture of STEP_FIXTURES[action] ?? []) env.fixtures.add(fixture);
+  const lines: string[] = ACTION_EMITTERS[action]({
+    ctx,
+    step: step as Record<string, unknown>,
+    meta,
+    assert: env.assertionObject ?? 'expect',
+    target: compiledTarget,
+    targetTo: compiledTargetTo,
+    timeoutMs: validTimeout,
+    stepIndex: index + 1,
+    ...(env.screenshotTag === undefined ? {} : { screenshotTag: env.screenshotTag }),
+  });
 
   const ok = issues.length === 0 && lines.length > 0;
   // v5：语义展开后的原子步骤计入 500 上限（顶层步骤不计）
@@ -721,6 +610,8 @@ function compileSemanticStep(step: Partial<CaseStep>, env: StepEnvironment, site
       columns: NO_COLUMNS,
       params: paramExprs,
       semantic: innerResolver,
+      fixtures: env.fixtures,
+      ...(env.assertionObject === undefined ? {} : { assertionObject: env.assertionObject }),
       insideSemantic: true,
       screenshotTag,
       pathPrefix: `${ctx.pathPrefix}.steps[${innerIndex}]`,
@@ -751,6 +642,42 @@ function compileSemanticStep(step: Partial<CaseStep>, env: StepEnvironment, site
     `}, { box: true, params: ${paramsLiteral} });`,
   ];
   return { ok: issues.length === 0 && innerLines.length > 0, lines, issues, warnings };
+}
+
+/** 用例级 config 的规范化（schema 校验；非法配置 → VALIDATION_FAILED，不静默忽略） */
+function normalizeCaseConfig(raw: unknown, issues: CompileIssue[]): CaseConfig | null {
+  if (raw === undefined || raw === null) return null;
+  const parsed = caseConfigSchema.safeParse(raw);
+  if (!parsed.success) {
+    issues.push(
+      issue(
+        'VALIDATION_FAILED',
+        'caseSnapshot.config 不合法：' + parsed.error.issues.map((entry) => entry.message).join('；'),
+        'config',
+      ),
+    );
+    return null;
+  }
+  return parsed.data;
+}
+
+/** 官方 test.use 的对象字面量（键排序保证确定性；值只允许标量/字符串数组） */
+function useLiteral(use: Record<string, unknown>): string {
+  const parts = Object.keys(use)
+    .sort((a, b) => a.localeCompare(b))
+    .map((key) => jsonLiteral(key) + ': ' + jsonLiteral(use[key]));
+  return '{ ' + parts.join(', ') + ' }';
+}
+
+/** 官方 test(title, { tag, annotation }, fn) 的第二个参数 */
+function titleOptionsLiteral(config: CaseConfig | null): string {
+  if (config === null) return '';
+  const parts: string[] = [];
+  if (config.tags !== undefined && config.tags.length > 0) parts.push('tag: ' + jsonLiteral(config.tags));
+  if (config.annotations !== undefined && config.annotations.length > 0) {
+    parts.push('annotation: ' + jsonLiteral(config.annotations));
+  }
+  return parts.length === 0 ? '' : ', { ' + parts.join(', ') + ' }';
 }
 
 export interface CompileSpecOptions {
@@ -851,8 +778,16 @@ export async function compileCaseSnapshot(
     issues.push(issue('INVALID_STEP', `步骤数 ${rawSteps.length} 超过上限 ${MAX_STEPS}`, 'steps'));
   }
 
+  // v2：用例级原生配置（缺省/null = 不发射任何用例级配置，输出与 v1 逐字节一致）
+  const caseConfig = normalizeCaseConfig(snapshot.config, issues);
+  const fixtures = new Set<RuntimeFixture>();
   const compiledSteps: string[] = [];
-  const stepEnv: StepEnvironment = { columns, semantic: resolver };
+  const stepEnv: StepEnvironment = {
+    columns,
+    semantic: resolver,
+    fixtures,
+    ...(caseConfig?.expect?.timeoutMs === undefined ? {} : { assertionObject: 'expectCase' }),
+  };
   for (const [index, rawStep] of rawSteps.entries()) {
     const result = compileStep(rawStep, index, rawSteps.length, stepEnv);
     issues.push(...result.issues);
@@ -890,8 +825,38 @@ export async function compileCaseSnapshot(
   lines.push(`const rows = ${JSON.stringify(rowsLiteral, null, 2)};`);
   lines.push('');
   lines.push(`${testObject}.describe(${jsonLiteral(caseName)}, () => {`);
+  // v2：用例级原生配置只作用于业务 spec；登录态 setup 文件不发射（避免 setup 项目被用例配置污染）
+  const config = authSetup === undefined ? caseConfig : null;
+  if (config !== null) {
+    const configureParts: string[] = [];
+    if (config.serial === true) configureParts.push("mode: 'serial'");
+    if (config.retries !== undefined) configureParts.push(`retries: ${config.retries}`);
+    if (config.timeoutMs !== undefined) configureParts.push(`timeout: ${config.timeoutMs}`);
+    if (configureParts.length > 0) {
+      lines.push(`  ${testObject}.describe.configure({ ${configureParts.join(', ')} });`);
+    }
+    if (config.expect?.timeoutMs !== undefined) {
+      lines.push(`  const expectCase = expect.configure({ timeout: ${config.expect.timeoutMs} });`);
+    }
+    if (config.use !== undefined && Object.keys(config.use).length > 0) {
+      lines.push(`  ${testObject}.use(${useLiteral(config.use)});`);
+    }
+  }
   lines.push('  rows.forEach((row) => {');
-  lines.push(`    ${testObject}(${titleExpr}, async ({ page${authSetup === undefined ? '' : ', context'} }) => {`);
+  const fixtureNames: string[] = ['page'];
+  if (authSetup !== undefined || fixtures.has('context')) fixtureNames.push('context');
+  if (fixtures.has('request')) fixtureNames.push('request');
+  const titleOptions = titleOptionsLiteral(config);
+  lines.push(`    ${testObject}(${titleExpr}${titleOptions}, async ({ ${fixtureNames.join(', ')} }) => {`);
+  if (config !== null) {
+    if (config.projects !== undefined && config.projects.length > 0) {
+      const projectList = config.projects.map((name) => jsonLiteral(name)).join(', ');
+      lines.push(`      test.skip(![${projectList}].includes(test.info().project.name), "用例仅在这些项目运行");`);
+    }
+    if (config.testStatus !== undefined) {
+      lines.push(`      test.${config.testStatus}(true, "用例配置 testStatus=${config.testStatus}");`);
+    }
+  }
   for (const line of compiledSteps) lines.push(`      ${line}`);
   if (authSetup !== undefined) {
     const saveOptions = [`path: ${jsonLiteral(authSetup.statePath)}`];

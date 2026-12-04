@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { isoDateTimeSchema, looseDateTimeSchema, resourceIdSchema } from './common.ts';
 import { runAuthCaseSchema, runAuthSnapshotSchema } from './auth.ts';
+import { CASE_CONFIG_USE_KEYS } from './case.ts';
 import { itemOutcomeSchema, runStatusSchema } from './run-status.ts';
 
 export const RUN_KINDS = ['case', 'suite'] as const;
@@ -51,8 +52,52 @@ export const runOptionsSchema = z
      * 构造 RunOptions 的调用方补字段（违反零回归纪律）；规范取值统一用 resolveAuthProfileId()。
      */
     authProfileId: z.string().min(1).max(160).nullable().optional(),
+    // ---------------------------------------------------------------- v2 增量
+    /** 分片执行（官方 --shard=current/total；缺省 null = 不分片） */
+    shard: z.object({ current: z.number().int().min(1).max(64), total: z.number().int().min(1).max(64) }).strict().nullable().optional(),
+    /** 每个用例重复执行的次数（官方 repeat-each；缺省 1） */
+    repeatEach: z.number().int().min(1).max(20).optional(),
+    /** 失败上限（官方 max-failures；0 = 不限制） */
+    maxFailures: z.number().int().min(0).max(1000).optional(),
+    /** 官方 --forbid-only（CI 纪律；缺省 false） */
+    forbidOnly: z.boolean().optional(),
+    /** 全局超时毫秒（官方 globalTimeout；0 = 不限制） */
+    globalTimeout: z.number().int().min(0).max(86400000).optional(),
+    /** 项目级 use 覆盖（键白名单同 case.config.use；缺省 {} 表示不覆盖） */
+    use: z.partialRecord(z.enum(CASE_CONFIG_USE_KEYS), z.union([z.string().max(4096), z.number(), z.boolean()])).optional(),
+    /** 项目矩阵（缺省 [] = 单项目 pw-auto；每项都带 name） */
+    projects: z
+      .array(
+        z
+          .object({
+            name: z.string().min(1).max(64),
+            use: z.partialRecord(z.enum(CASE_CONFIG_USE_KEYS), z.union([z.string().max(4096), z.number(), z.boolean()])).optional(),
+          })
+          .strict(),
+      )
+      .max(8)
+      .optional(),
+    /** 断言配置（官方 testConfig.expect 子集；缺省 {} = 不覆盖） */
+    expect: z.object({ timeoutMs: z.number().int().min(100).max(120000).optional() }).strict().optional(),
   })
   .strict();
+
+/**
+ * v2 运行选项的缺省值（与 v1 行为一致：分片关闭、不重复、不限制失败数、不禁止 only、
+ * 无全局超时、不覆盖 use/projects、不覆盖 expect）。
+ * 这些字段刻意用 .optional() 而非 .default()：避免把 RunOptions 输出类型收紧成必填，
+ * 从而保证既有按字面量构造 RunOptions 的调用方零回归。
+ */
+export const RUN_OPTIONS_V2_DEFAULTS = {
+  shard: null,
+  repeatEach: 1,
+  maxFailures: 0,
+  forbidOnly: false,
+  globalTimeout: 0,
+  use: {},
+  projects: [],
+  expect: {},
+} as const;
 
 export type RunOptions = z.infer<typeof runOptionsSchema>;
 

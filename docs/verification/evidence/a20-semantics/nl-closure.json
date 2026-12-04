@@ -1,7 +1,7 @@
 {
-  "semanticId": "semantic_cb385d6d4303617414cf993a96d5aaa7",
+  "semanticId": "semantic_52b1e14fcfa60554e30a1ffcd60fca90",
   "generation": {
-    "id": "nlg_983aa1e044983c7999c5faea030300d2",
+    "id": "nlg_4454c877a7c00bb92ed587c2d254e489",
     "status": "ready"
   },
   "accepted": {
@@ -18,32 +18,32 @@
     "status": "generated",
     "origin": "agent"
   },
-  "caseId": "case_b0e44b2772aacdfe492288c0414b5aad",
+  "caseId": "case_591b4d429c7b5d8ba2aac80d868a7872",
   "run": {
-    "id": "run_24f278cf33c5eeea9a0fa3d92422ae36",
+    "id": "run_e91d3f65d4f8621f6d0513234729ce4a",
     "status": "passed",
     "stats": {
       "expected": 1,
       "unexpected": 0,
       "flaky": 0,
       "skipped": 0,
-      "durationMs": 2067
+      "durationMs": 1490
     }
   },
   "reportSteps": [
     {
-      "title": "业务语义 A20-语义NL-1795761758869-331",
-      "durationMs": 161,
+      "title": "业务语义 A20-语义NL-1796361490938-453",
+      "durationMs": 111,
       "error": null,
       "steps": [
         {
           "title": "打开演示站",
-          "durationMs": 99,
+          "durationMs": 67,
           "error": null
         },
         {
           "title": "问候语",
-          "durationMs": 60,
+          "durationMs": 42,
           "error": null
         }
       ]

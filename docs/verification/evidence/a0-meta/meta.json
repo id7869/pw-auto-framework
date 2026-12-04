@@ -61,6 +61,18 @@
         "mcp": false,
         "localBrowser": false
       }
+    },
+    "steps": {
+      "actions": 73,
+      "targetOps": 8
+    },
+    "parity": {
+      "officialVersion": "1.65.0",
+      "coverage": 100,
+      "unclassified": 0,
+      "staleEntries": 0,
+      "exclusions": 7,
+      "officialMembers": 475
     }
   }
 }

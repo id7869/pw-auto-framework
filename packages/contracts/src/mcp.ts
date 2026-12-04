@@ -121,8 +121,11 @@ export const mcpToolCallResponseSchema = z
 export type McpToolCallResponse = z.infer<typeof mcpToolCallResponseSchema>;
 
 /**
- * 默认允许的官方工具（api-contract §8.1 清单，来自官方 `tools/list` 实测）。
- * 未列出的名字一律 403 CAPABILITY_DISABLED。
+ * 官方工具**离线快照**（api-contract §8.1 清单，来自官方 `tools/list` 实测）。
+ *
+ * ⚠️ 用途仅限离线展示 / 文档 / 前端能力页：**不是**运行时 gate。
+ * 运行时放行以「会话 tools/list ∩ 非拒绝集」为准（apps/api 调 automation 的 classifyMcpToolAccess），
+ * 未暴露的工具才 403 CAPABILITY_DISABLED；unsafe 段由 MCP_UNSAFE_TOOL_NAMES 精确闸门。
  */
 export const MCP_TOOL_WHITELIST = [
   'browser_navigate',

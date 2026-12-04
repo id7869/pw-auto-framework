@@ -1,6 +1,6 @@
 {
-  "id": "ds_ab595e704a8fc8176054717804cb9479",
-  "caseId": "case_2dfafbf7f4b68472e04a5a20f99445f6",
+  "id": "ds_1ccf9d72128adc5851eb7b1d6844d0e7",
+  "caseId": "case_001911fc904a2d54405f1cf9f2250450",
   "name": "三行启用数据（第 2 行故意错）+ 1 行 disabled",
   "source": "json",
   "columns": [
@@ -9,6 +9,6 @@
   ],
   "rowsCount": 4,
   "enabledRowsCount": 3,
-  "createdAt": "2026-11-27T06:43:00.060Z",
-  "updatedAt": "2026-11-27T06:43:00.061Z"
+  "createdAt": "2026-12-04T05:18:27.660Z",
+  "updatedAt": "2026-12-04T05:18:27.661Z"
 }

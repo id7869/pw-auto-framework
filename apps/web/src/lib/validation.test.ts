@@ -74,7 +74,9 @@ describe('lib/validation：用例表单', () => {
         name: '  首页用例  ',
         description: ' 描述 ',
         tagsText: '@fast, @fast, 首页',
-        steps: [{ id: 'st_1', action: 'click', target: { by: 'label', text: '用户名', selector: '#x' }, exact: true }],
+        steps: [
+          { id: 'st_1', action: 'click', target: { by: 'label', text: '用户名', selector: '#x' }, exact: true },
+        ] as unknown as Step[],
       }),
     );
     expect(input.name).toBe('首页用例');

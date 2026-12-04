@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BROWSERS, type BrowserName } from '@pw-auto/contracts';
+import { BROWSERS, DEFAULT_MCP_CAPS, MCP_CAPS, type BrowserName, type McpCap } from '@pw-auto/contracts';
 
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
@@ -31,7 +31,23 @@ export interface AppConfig {
   enableUnsafeTools: boolean;
   logLevel: LogLevel;
   queueLimit: number;
+  /** v2：MCP 会话上限（PW_MCP_MAX_SESSIONS，默认 2） */
   mcpMaxSessions: number;
+  /** v2：MCP 默认能力组（PW_MCP_DEFAULT_CAPS；缺省 = testing/storage/network） */
+  mcpDefaultCaps: McpCap[];
+  /**
+   * v2：run 级「非受信配置」开关（PW_ENABLE_UNTRUSTED_CONFIG），默认关闭。
+   *
+   * 作用域**只覆盖**生成的 playwright.config 里的 webServer / globalSetup / globalTeardown
+   * （可拉起任意宿主进程），由 packages/automation 读取同名 env 生效。
+   * case.config 的 use / projects 是普通官方测试配置（键受 contracts 白名单约束），**不受此开关影响**。
+   */
+  enableUntrustedConfig: boolean;
+  /**
+   * v2：是否向官方 CLI 探测「实际命令集」（PW_CLI_DISCOVERY，默认关闭）。
+   * 探测在首次请求时执行一次并进程内缓存（不重复 spawn）。
+   */
+  cliDiscovery: boolean;
   bodyLimitBytes: number;
   nlMaxLines: number;
   nlMaxChars: number;
@@ -105,6 +121,26 @@ function readBool01(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bo
   throw new ConfigError(`${name} 只接受 0/1，当前值：${raw}`);
 }
 
+/** 官方 MCP 能力组（逗号分隔）；非法值立即失败，不静默降级 */
+function readMcpCaps(env: NodeJS.ProcessEnv): McpCap[] {
+  const raw = env['PW_MCP_DEFAULT_CAPS'];
+  if (raw === undefined || raw.trim() === '') return [...DEFAULT_MCP_CAPS];
+  const items = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  if (items.length === 0) {
+    throw new ConfigError(`PW_MCP_DEFAULT_CAPS 不能为空（留空即用默认值 ${DEFAULT_MCP_CAPS.join(',')}），当前值：${raw}`);
+  }
+  const invalid = items.filter((item) => !(MCP_CAPS as readonly string[]).includes(item));
+  if (invalid.length > 0) {
+    throw new ConfigError(`PW_MCP_DEFAULT_CAPS 只接受官方能力组 ${MCP_CAPS.join('/')}，非法值：${invalid.join(',')}`);
+  }
+  const caps: McpCap[] = [];
+  for (const item of items as McpCap[]) if (!caps.includes(item)) caps.push(item);
+  return caps;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const repoRoot = env['PW_REPO_ROOT'] ? resolve(env['PW_REPO_ROOT']) : findRepoRoot();
   const dataDir = env['PW_DATA_DIR'] ? resolve(env['PW_DATA_DIR']) : join(repoRoot, '.data');
@@ -143,7 +179,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     enableUnsafeTools: readBool01(env, 'PW_ENABLE_UNSAFE_TOOLS', false),
     logLevel: logLevelRaw,
     queueLimit: QUEUE_LIMIT,
-    mcpMaxSessions: MCP_MAX_SESSIONS,
+    mcpMaxSessions: readInt(env, 'PW_MCP_MAX_SESSIONS', MCP_MAX_SESSIONS, 1, 10),
+    mcpDefaultCaps: readMcpCaps(env),
+    // v2：只影响 run 级 webServer/globalSetup/globalTeardown 透传（case.config 不设门禁）
+    enableUntrustedConfig: readBool01(env, 'PW_ENABLE_UNTRUSTED_CONFIG', false),
+    cliDiscovery: readBool01(env, 'PW_CLI_DISCOVERY', false),
     bodyLimitBytes: BODY_LIMIT_BYTES,
     nlMaxLines: readInt(env, 'PW_NL_MAX_LINES', 200, 1, 1000),
     nlMaxChars: readInt(env, 'PW_NL_MAX_CHARS', 20000, 100, 200000),

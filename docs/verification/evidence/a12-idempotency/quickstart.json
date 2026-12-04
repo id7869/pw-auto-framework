@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "caseId": "case_23d3d1c9c5fe4d3043e58bc650855885",
-  "runId": "run_2c5b8bfe239684556604cce33f0bc371",
+  "caseId": "case_d2c8d0d1521248c8dfe02965fd3fb009",
+  "runId": "run_a2c171f9a0cb9880f974831f9398a84d",
   "status": "passed",
   "statusSequence": [
     "running",
@@ -12,9 +12,9 @@
     "unexpected": 0,
     "flaky": 0,
     "skipped": 0,
-    "durationMs": 2108
+    "durationMs": 2008
   },
-  "itemKey": "case_23d3d1c9c5fe4d3043e58bc650855885",
+  "itemKey": "case_d2c8d0d1521248c8dfe02965fd3fb009",
   "itemOutcome": "expected",
   "endpointsUsed": [
     "POST /api/v1/cases",
@@ -28,7 +28,7 @@
       "method": "POST",
       "path": "/api/v1/cases",
       "status": 201,
-      "durationMs": 78
+      "durationMs": 68
     },
     {
       "method": "POST",
@@ -38,34 +38,34 @@
     },
     {
       "method": "GET",
-      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371",
-      "status": 200,
-      "durationMs": 8
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371",
-      "status": 200,
-      "durationMs": 7
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371",
-      "status": 200,
-      "durationMs": 5
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371",
-      "status": 200,
-      "durationMs": 5
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1/runs/run_2c5b8bfe239684556604cce33f0bc371/items?limit=100",
+      "path": "/api/v1/runs/run_a2c171f9a0cb9880f974831f9398a84d",
       "status": 200,
       "durationMs": 3
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_a2c171f9a0cb9880f974831f9398a84d",
+      "status": 200,
+      "durationMs": 3
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_a2c171f9a0cb9880f974831f9398a84d",
+      "status": 200,
+      "durationMs": 4
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_a2c171f9a0cb9880f974831f9398a84d",
+      "status": 200,
+      "durationMs": 4
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runs/run_a2c171f9a0cb9880f974831f9398a84d/items?limit=100",
+      "status": 200,
+      "durationMs": 4
     }
   ],
-  "durationMs": 3350
+  "durationMs": 3325
 }

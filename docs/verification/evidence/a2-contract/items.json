@@ -1,44 +1,44 @@
 [
   {
-    "itemKey": "case_f29836d7b4e2f2e27a2b2bea243c13d4",
-    "caseId": "case_f29836d7b4e2f2e27a2b2bea243c13d4",
+    "itemKey": "case_773bc930a24ae14d11b90e6cb0ba3955",
+    "caseId": "case_773bc930a24ae14d11b90e6cb0ba3955",
     "rowIndex": null,
-    "title": "A2-契约-1795761744303",
+    "title": "A2-契约-1796361480564",
     "projectName": "pw-auto",
     "outcome": "expected",
-    "durationMs": 826,
+    "durationMs": 730,
     "attempts": [
       {
         "attempt": 0,
         "status": "passed",
-        "durationMs": 826,
-        "startTime": "2026-11-27T06:42:26.225Z",
+        "durationMs": 730,
+        "startTime": "2026-12-04T05:18:01.874Z",
         "error": null,
         "errorHash": "",
         "steps": [
           {
             "title": "步骤 1/5：打开页面",
-            "durationMs": 100,
+            "durationMs": 71,
             "error": null
           },
           {
             "title": "步骤 2/5：断言可见",
-            "durationMs": 61,
+            "durationMs": 45,
             "error": null
           },
           {
             "title": "步骤 3/5：断言文本",
-            "durationMs": 14,
+            "durationMs": 9,
             "error": null
           },
           {
             "title": "步骤 4/5：按键",
-            "durationMs": 18,
+            "durationMs": 8,
             "error": null
           },
           {
             "title": "步骤 5/5：设置视口",
-            "durationMs": 13,
+            "durationMs": 10,
             "error": null
           }
         ],

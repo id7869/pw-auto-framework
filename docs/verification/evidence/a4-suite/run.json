@@ -1,13 +1,13 @@
 {
-  "id": "run_69e63be152c5dc643a4764531c46ebbc",
+  "id": "run_7572d3cdf51a00d0dd6f2ce3bd2b0cf7",
   "status": "passed",
   "stats": {
     "expected": 2,
     "unexpected": 0,
     "flaky": 0,
     "skipped": 0,
-    "durationMs": 3798
+    "durationMs": 2984
   },
   "kind": "suite",
-  "suiteId": "suite_08ca73689d9b3ac061594ed1ee0745d3"
+  "suiteId": "suite_b2f99a605e80a909b5f987ecb902684c"
 }

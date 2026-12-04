@@ -6,6 +6,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   Case,
+  CaseConfig,
   CaseListItem,
   CaseMode,
   CaseStatus,
@@ -28,6 +29,8 @@ interface CaseRow {
   description: string;
   mode: string;
   steps_json: string;
+  /** v2：用例级原生配置（JSON 文本；NOT NULL DEFAULT '{}'，老库升级后恒为 '{}'） */
+  config_json: string;
   code_text: string | null;
   tags_json: string;
   status: string;
@@ -49,6 +52,8 @@ export interface CreateCaseRecord {
   steps: Step[];
   code: string | null;
   tags: string[];
+  /** v2：用例级原生配置（undefined/null = 未配置） */
+  config?: CaseConfig | null;
   nl?: NlSourceRecord | null;
   stepOrigin?: StepOrigin | null;
   /** v4：登录态归属（全部可选；缺省 = 未归属/继承） */
@@ -65,6 +70,8 @@ export interface CasePatch {
   code?: string | null;
   tags?: string[];
   status?: CaseStatus;
+  /** v2：用例级原生配置（undefined = 保持原值；null = 清空为未配置） */
+  config?: CaseConfig | null;
   /** v4：登录态归属（undefined = 保持原值；null = 清空） */
   systemId?: string | null;
   authMode?: 'inherit' | 'none';
@@ -74,11 +81,14 @@ export interface CasePatch {
 function mapCase(db: DatabaseSync, row: CaseRow): Case {
   const nlRecord = row.nl_json === null ? null : safeJsonParse<NlSourceRecord | null>(row.nl_json, null);
   const stepOrigin = row.step_origin_json === null ? null : safeJsonParse<StepOrigin | null>(row.step_origin_json, null);
+  // v2：config_json 恒有值（老库升级后为 '{}'）→ GET 永远回显对象，旧用例得到 {}
+  const config = safeJsonParse<CaseConfig>(row.config_json, {});
   return {
     id: row.id,
     name: row.name,
     description: row.description,
     mode: row.mode as CaseMode,
+    config,
     steps: safeJsonParse<Step[]>(row.steps_json, []),
     code: row.code_text,
     tags: safeJsonParse<string[]>(row.tags_json, []),
@@ -121,8 +131,8 @@ export function insertCase(db: DatabaseSync, input: CreateCaseRecord): Case {
   const now = isoNow();
   run(
     db,
-    `INSERT INTO cases(id, name, description, mode, steps_json, code_text, tags_json, status, version, created_at, updated_at, deleted_at, nl_json, step_origin_json, system_id, auth_mode, auth_profile_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+    `INSERT INTO cases(id, name, description, mode, steps_json, code_text, tags_json, config_json, status, version, created_at, updated_at, deleted_at, nl_json, step_origin_json, system_id, auth_mode, auth_profile_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, NULL, ?, ?, ?, ?, ?)`,
     [
       id,
       input.name,
@@ -131,6 +141,7 @@ export function insertCase(db: DatabaseSync, input: CreateCaseRecord): Case {
       jsonText(input.steps),
       input.code,
       jsonText(input.tags),
+      input.config === undefined || input.config === null ? '{}' : jsonText(input.config),
       now,
       now,
       input.nl === undefined || input.nl === null ? null : jsonText(input.nl),
@@ -206,6 +217,7 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
     steps: patch.steps ?? current.steps,
     code: patch.code !== undefined ? patch.code : current.code,
     tags: patch.tags ?? current.tags,
+    config: patch.config !== undefined ? patch.config : (current.config ?? null),
     status: patch.status ?? current.status,
     systemId: patch.systemId !== undefined ? patch.systemId : (current.systemId ?? null),
     authMode: patch.authMode !== undefined ? patch.authMode : (current.authMode ?? null),
@@ -222,7 +234,7 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
 
   run(
     db,
-    `UPDATE cases SET name = ?, description = ?, mode = ?, steps_json = ?, code_text = ?, tags_json = ?, status = ?, version = ?, updated_at = ?, step_origin_json = ?, system_id = ?, auth_mode = ?, auth_profile_id = ?
+    `UPDATE cases SET name = ?, description = ?, mode = ?, steps_json = ?, code_text = ?, tags_json = ?, config_json = ?, status = ?, version = ?, updated_at = ?, step_origin_json = ?, system_id = ?, auth_mode = ?, auth_profile_id = ?
      WHERE id = ? AND version = ? AND deleted_at IS NULL`,
     [
       next.name,
@@ -231,6 +243,7 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
       jsonText(next.steps),
       next.code,
       jsonText(next.tags),
+      next.config === undefined || next.config === null ? '{}' : jsonText(next.config),
       next.status,
       next.version,
       next.updatedAt,

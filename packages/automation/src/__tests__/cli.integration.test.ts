@@ -71,11 +71,10 @@ describe('cli/官方 Playwright CLI · 离线集成', () => {
     await adapter.exec({ argv: ['close'], session, workDir });
   }, 120_000);
 
-  it('白名单与 unsafe 规则：install/attach/未知命令/run-code 未授权 → CAPABILITY_DISABLED', async () => {
-    for (const argv of [['install-browser'], ['install'], ['attach'], ['codegen'], ['config-print']]) {
+  it('安装类/未知命令被拒；unsafe 关闭时 run-code 一律拒绝（confirm 也不放行）', async () => {
+    for (const argv of [['install'], ['install-browser'], ['install-deps'], ['uninstall'], ['codegen']]) {
       await expect(adapter.exec({ argv, workDir })).rejects.toMatchObject({ code: 'CAPABILITY_DISABLED' });
     }
-    // run-code：未 confirm / confirm 但 PW_ENABLE_UNSAFE_TOOLS 未开 → 均拒绝。
     await expect(adapter.exec({ argv: ['run-code', '1+1'], workDir })).rejects.toMatchObject({
       code: 'CAPABILITY_DISABLED',
     });
@@ -86,6 +85,70 @@ describe('cli/官方 Playwright CLI · 离线集成', () => {
       code: 'CAPABILITY_DISABLED',
     });
   });
+
+  it('run-code：unsafe 开启但无 confirm → 拒绝；带 confirm:true → 真实执行', async () => {
+    const unsafe = createCliAdapter({
+      allowedWorkDirRoots: [workDir],
+      defaultTimeoutMs: 60_000,
+      unsafeToolsEnabled: true,
+    });
+    try {
+      await expect(unsafe.exec({ argv: ['run-code', '1+1'], workDir })).rejects.toMatchObject({
+        code: 'CAPABILITY_DISABLED',
+      });
+      const opened = await unsafe.exec({
+        argv: ['open', `http://127.0.0.1:${server.port}/`],
+        session: 'pw-cli-unsafe',
+        workDir,
+      });
+      expect(opened.exitCode).toBe(0);
+      // 官方 run-code 执行的是一个以 page 为入参的 JS 函数
+      const runCode = await unsafe.exec({
+        argv: ['run-code', 'async (page) => { const title = await page.title(); return title; }'],
+        session: 'pw-cli-unsafe',
+        workDir,
+        confirm: true,
+      });
+      expect(runCode.exitCode).toBe(0);
+      expect(runCode.isError).toBe(false);
+      await unsafe.exec({ argv: ['close'], session: 'pw-cli-unsafe', workDir });
+    } finally {
+      await unsafe.killAll();
+    }
+  }, 180_000);
+
+  it('启动期发现：source=discovered 且覆盖官方 --help 分组；PW_CLI_DISCOVERY=0 回退快照', async () => {
+    const catalogue = await adapter.ensureCommandCatalogue();
+    expect(catalogue.source).toBe('discovered');
+    for (const command of [
+      'open',
+      'route',
+      'route-list',
+      'unroute',
+      'show',
+      'step-over',
+      'resume',
+      'recording-start',
+      'video-show-actions',
+      'webmcp-list',
+    ]) {
+      expect(catalogue.allow).toContain(command);
+    }
+    // t16 口径裁定：attach / detach 接管用户真实浏览器 → needsConfirm；config-print 恒 deny
+    expect(catalogue.needsConfirm).toEqual(['run-code', 'eval', 'attach', 'detach']);
+    expect(catalogue.deny).toEqual(['install', 'install-browser', 'install-deps', 'uninstall', 'config-print']);
+    expect(Object.keys(catalogue.groups).length).toBeGreaterThan(3);
+    // 同步查询与发现结果一致（listCommands 走缓存）
+    expect(adapter.listCommands().allow).toEqual(catalogue.allow);
+
+    // PW_CLI_DISCOVERY=0 → 内置快照兜底，绝不「未知即放行」
+    const off = createCliAdapter({ cliDiscovery: false, allowedWorkDirRoots: [workDir] });
+    const snapshot = await off.ensureCommandCatalogue();
+    expect(snapshot.source).toBe('snapshot');
+    expect(snapshot.deny).toContain('install');
+    expect(snapshot.deny).toContain('config-print');
+    expect(snapshot.needsConfirm).toContain('attach');
+  }, 120_000);
 
   it('Windows 绝对路径不作为位置参数（INVALID_PATH）', async () => {
     await expect(adapter.exec({ argv: ['open', 'C:\\Windows\\System32'], workDir })).rejects.toMatchObject({

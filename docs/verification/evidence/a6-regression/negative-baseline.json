@@ -2,6 +2,6 @@
   "error": {
     "code": "BASELINE_SCOPE_MISMATCH",
     "message": "只有 passed 的运行可设为基线（当前状态：failed）；请先修复失败项并重新运行",
-    "requestId": "req_4604fc26-a85e-4792-9c4b-d6a681cd8f5c"
+    "requestId": "req_f2aa4fba-dc0c-4d10-912b-5151f6049358"
   }
 }

@@ -1,12 +1,12 @@
 {
-  "id": "run_fa269dbc1d8bbae77cdd26b736b24c97",
+  "id": "run_7bb0c5c8d1ff05cae5460e4810e59191",
   "status": "passed",
   "stats": {
     "expected": 1,
     "unexpected": 0,
     "flaky": 0,
     "skipped": 0,
-    "durationMs": 1946
+    "durationMs": 1508
   },
   "exitCode": 0,
   "diagnostics": {
@@ -16,11 +16,11 @@
       "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",
       "test",
       "--config",
-      "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_fa269dbc1d8bbae77cdd26b736b24c97\\case-0\\playwright.config.ts"
+      "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_7bb0c5c8d1ff05cae5460e4810e59191\\case-0\\playwright.config.ts"
     ],
-    "specPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_fa269dbc1d8bbae77cdd26b736b24c97\\case-0\\specs\\case_f29836d7b4e2f2e27a2b2bea243c13d4.spec.ts",
-    "reportPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_fa269dbc1d8bbae77cdd26b736b24c97\\case-0\\report.json",
-    "workspaceDir": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_fa269dbc1d8bbae77cdd26b736b24c97",
+    "specPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_7bb0c5c8d1ff05cae5460e4810e59191\\case-0\\specs\\case_773bc930a24ae14d11b90e6cb0ba3955.spec.ts",
+    "reportPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_7bb0c5c8d1ff05cae5460e4810e59191\\case-0\\report.json",
+    "workspaceDir": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_7bb0c5c8d1ff05cae5460e4810e59191",
     "warnings": [
       "产物 playwright.config.ts 含敏感路径，已跳过索引（case-0）"
     ]

@@ -1,4 +1,4 @@
-chrome(global) baseline=16 after=16
+chrome(global) baseline=0 after=0
 chrome(dataDir marker) after=0
-session=mcps_17ed6b3225631eec8d912155e9a2ede1 workDir=C:\Users\chengyx\AppData\Local\Temp\pw-e2e-acceptance\data\mcp\mcps_17ed6b3225631eec8d912155e9a2ede1
+session=mcps_fd201946a848c9d465503f744db4f2ca workDir=C:\Users\chengyx\AppData\Local\Temp\pw-e2e-acceptance\data\mcp\mcps_fd201946a848c9d465503f744db4f2ca
 getAfterClose=200

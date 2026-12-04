@@ -11,6 +11,16 @@
 
 import path from 'node:path';
 
+import {
+  CASE_CONFIG_USE_KEYS,
+  STEP_ACTIONS as CONTRACT_STEP_ACTIONS,
+  type CaseConfig,
+  type RunOptions as ContractRunOptions,
+  type Step as ContractStep,
+  type StepAction as ContractStepAction,
+  type Target as ContractTarget,
+} from '@pw-auto/contracts';
+
 // ---------------------------------------------------------------------------
 // 运行状态 / 选项
 // ---------------------------------------------------------------------------
@@ -76,6 +86,23 @@ export interface EngineRunOptions {
   proxy?: EngineProxyOption;
   /** v4：登录态注入（缺省 = 不注入，行为与今天完全一致）。 */
   auth?: EngineAuthStateOption;
+  // ---------------------------------------------------------------- v2 增量
+  /** 分片执行（官方 config.shard；缺省 null = 不分片）。 */
+  shard?: ContractRunOptions['shard'];
+  /** 每个用例重复次数（官方 config.repeatEach；缺省 1）。 */
+  repeatEach?: ContractRunOptions['repeatEach'];
+  /** 失败上限（官方 config.maxFailures；缺省 0 = 不限制）。 */
+  maxFailures?: ContractRunOptions['maxFailures'];
+  /** 只允许存在 .only（官方 config.forbidOnly；缺省 false）。 */
+  forbidOnly?: ContractRunOptions['forbidOnly'];
+  /** 全局超时毫秒（官方 config.globalTimeout；缺省 0 = 不限制）。 */
+  globalTimeout?: ContractRunOptions['globalTimeout'];
+  /** 运行级 use 覆盖（键白名单同 case.config.use）。 */
+  use?: ContractRunOptions['use'];
+  /** 项目矩阵（缺省空 = 单项目 pw-auto）。 */
+  projects?: ContractRunOptions['projects'];
+  /** 断言配置（官方 config.expect 子集）。 */
+  expect?: ContractRunOptions['expect'];
 }
 
 /** 内部使用的已补齐选项。 */
@@ -93,6 +120,23 @@ export interface ResolvedEngineRunOptions {
   proxy?: EngineProxyOption;
   /** v4：登录态注入（缺省 = 不注入）。 */
   auth?: EngineAuthStateOption;
+  // ---------------------------------------------------------------- v2 增量
+  /** 官方 config.shard（null = 不分片）。 */
+  shard: { current: number; total: number } | null;
+  /** 官方 config.repeatEach。 */
+  repeatEach: number;
+  /** 官方 config.maxFailures（0 = 不限制）。 */
+  maxFailures: number;
+  /** 官方 config.forbidOnly。 */
+  forbidOnly: boolean;
+  /** 官方 config.globalTimeout（0 = 不限制）。 */
+  globalTimeout: number;
+  /** 运行级 use 覆盖（已按白名单校验）。 */
+  use: NonNullable<ContractRunOptions['use']>;
+  /** 项目矩阵（空数组 = 单项目 pw-auto）。 */
+  projects: NonNullable<ContractRunOptions['projects']>;
+  /** 官方 config.expect 覆盖。 */
+  expect: NonNullable<ContractRunOptions['expect']>;
 }
 
 export const DEFAULT_ENGINE_RUN_OPTIONS: ResolvedEngineRunOptions = {
@@ -106,34 +150,27 @@ export const DEFAULT_ENGINE_RUN_OPTIONS: ResolvedEngineRunOptions = {
   headed: false,
   browser: 'chromium',
   failOnFlaky: false,
+  // v2：缺省值与 v1 行为等价（不分片/不重复/不限制失败/不禁止 only/无全局超时/不覆盖）
+  shard: null,
+  repeatEach: 1,
+  maxFailures: 0,
+  forbidOnly: false,
+  globalTimeout: 0,
+  use: {},
+  projects: [],
+  expect: {},
 };
 
 // ---------------------------------------------------------------------------
 // 用例快照 / 步骤模型
 // ---------------------------------------------------------------------------
 
-export const STEP_ACTIONS = [
-  'goto',
-  'click',
-  'dblclick',
-  'fill',
-  'press',
-  'select',
-  'check',
-  'uncheck',
-  'hover',
-  'waitFor',
-  'expectVisible',
-  'expectText',
-  'expectValue',
-  'expectURL',
-  'expectTitle',
-  'screenshot',
-  'setViewport',
-  // v5 增量：业务语义（多步骤组合复用）——编译期内联为嵌套 test.step
-  'semantic',
-] as const;
-export type StepAction = (typeof STEP_ACTIONS)[number];
+/**
+ * v2：动作表真相在 contracts（v1 的 18 个动作 + 54 个增量），本包直接复用同一份常量，
+ * 不再维护第二份动作清单（避免「表里有、编译器里没有」）。
+ */
+export const STEP_ACTIONS = CONTRACT_STEP_ACTIONS;
+export type StepAction = ContractStepAction;
 
 export const TARGET_TYPES = ['role', 'testId', 'label', 'placeholder', 'text', 'alt', 'title', 'css'] as const;
 export type TargetType = (typeof TARGET_TYPES)[number];
@@ -141,43 +178,18 @@ export type TargetType = (typeof TARGET_TYPES)[number];
 export const WAIT_STATES = ['visible', 'hidden', 'attached', 'detached'] as const;
 export type WaitState = (typeof WAIT_STATES)[number];
 
-/** 官方 locator 的声明式目标（docs/api-contract.md §2.2）。 */
-export interface StepTarget {
-  by: TargetType;
-  /** by=role */
-  role?: string;
-  /** by=role 的可访问名称 */
-  name?: string;
-  /** by=testId */
-  testId?: string;
-  /** label/placeholder/text/alt/title */
-  text?: string;
-  /** by=css（兜底，编译期产生 CSS_SELECTOR 警告） */
-  selector?: string;
-  exact?: boolean;
-  /** by=role 的 heading level（1..6） */
-  level?: number;
-}
+/**
+ * v2：目标定位器直接复用 contracts 的 Target
+ * （v1 八族 + xpath/page/frame + pipeline 链式算子）。
+ * 编译期仍以 unknown 入参做运行时校验，类型只服务于调用方构造。
+ */
+export type StepTarget = ContractTarget;
 
-export interface CaseStep {
-  id: string;
-  action: StepAction;
-  label?: string;
-  target?: StepTarget;
-  value?: string;
-  url?: string;
-  key?: string;
-  state?: WaitState;
-  fullPage?: boolean;
-  width?: number;
-  height?: number;
-  timeoutMs?: number;
-  exact?: boolean;
-  /** v5 增量（业务语义）：被引用的语义 id（1..160） */
-  semanticId?: string;
-  /** v5 增量（业务语义）：实参映射（键 = 语义 params.name；值可含 {{列}} 变量） */
-  args?: Record<string, string>;
-}
+/**
+ * v2：步骤模型直接复用 contracts 的 Step（含 targetTo/strictMode/soft/button/... 全部 v2 字段）。
+ * 旧字段（value/url/key/state/fullPage/width/height/timeoutMs/exact/semanticId/args）逐字保留。
+ */
+export type CaseStep = ContractStep;
 
 export type DataCell = string | number | boolean | null;
 
@@ -229,6 +241,11 @@ export interface CaseSnapshot {
    * 缺省 = 旧快照；此时出现 semantic 步骤会在编译期报 SEMANTIC_NOT_FOUND。
    */
   semantics?: SemanticSnapshot[];
+  /**
+   * v2 增量：用例级原生配置（官方 test.use / configure / title 选项 / testStatus）。
+   * 缺省或 null = 不发射任何用例级配置，输出与 v1 逐字节一致。
+   */
+  config?: CaseConfig | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -478,6 +495,8 @@ function pickEnum<T extends string>(value: unknown, allowed: readonly T[], fallb
 export function resolveEngineRunOptions(options?: EngineRunOptions): ResolvedEngineRunOptions {
   const input: Record<string, unknown> = isRecord(options) ? options : {};
   const resolved: ResolvedEngineRunOptions = {
+    // v2：先铺缺省（缺省即 v1 行为），再由入参覆盖
+    ...DEFAULT_ENGINE_RUN_OPTIONS,
     timeoutMs: pickNumber(input['timeoutMs'], DEFAULT_ENGINE_RUN_OPTIONS.timeoutMs, 1_000, 3_600_000, 'options.timeoutMs'),
     caseTimeoutMs: pickNumber(input['caseTimeoutMs'], DEFAULT_ENGINE_RUN_OPTIONS.caseTimeoutMs, 1_000, 3_600_000, 'options.caseTimeoutMs'),
     retries: pickNumber(input['retries'], DEFAULT_ENGINE_RUN_OPTIONS.retries, 0, 5, 'options.retries'),
@@ -515,5 +534,73 @@ export function resolveEngineRunOptions(options?: EngineRunOptions): ResolvedEng
     }
     resolved.auth = { mode: 'state', statePath };
   }
+  // ---------------------------------------------------------------- v2 增量
+  const shard = input['shard'];
+  if (shard !== undefined && shard !== null) {
+    if (!isRecord(shard)) throw new RangeError('options.shard 必须是对象');
+    const current = pickNumber(shard['current'], Number.NaN, 1, 64, 'options.shard.current');
+    const total = pickNumber(shard['total'], Number.NaN, 1, 64, 'options.shard.total');
+    if (!Number.isFinite(current) || !Number.isFinite(total) || current > total) {
+      throw new RangeError('options.shard 必须满足 1 ≤ current ≤ total ≤ 64');
+    }
+    resolved.shard = { current, total };
+  }
+  resolved.repeatEach = pickNumber(input['repeatEach'], 1, 1, 20, 'options.repeatEach');
+  resolved.maxFailures = pickNumber(input['maxFailures'], 0, 0, 1000, 'options.maxFailures');
+  resolved.forbidOnly = input['forbidOnly'] === true;
+  resolved.globalTimeout = pickNumber(input['globalTimeout'], 0, 0, 86_400_000, 'options.globalTimeout');
+  resolved.use = pickUseMap(input['use'], 'options.use');
+  resolved.projects = pickProjects(input['projects']);
+  resolved.expect = pickExpect(input['expect']);
   return resolved;
+}
+
+/** use 覆盖值：官方 test.use 里常用的标量/字符串数组（与 contracts 的取值域一致）。 */
+function pickUseMap(value: unknown, field: string): NonNullable<ContractRunOptions['use']> {
+  if (value === undefined || value === null) return {};
+  if (!isRecord(value)) throw new RangeError(`${field} 必须是对象`);
+  const output: Record<string, string | number | boolean | string[]> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!(CASE_CONFIG_USE_KEYS as readonly string[]).includes(key)) {
+      throw new RangeError(`${field}.${key} 不在官方 test.use 白名单内`);
+    }
+    if (typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean') {
+      output[key] = entry;
+      continue;
+    }
+    if (Array.isArray(entry) && entry.every((item) => typeof item === 'string')) {
+      output[key] = entry as string[];
+      continue;
+    }
+    throw new RangeError(`${field}.${key} 只允许字符串/数字/布尔/字符串数组`);
+  }
+  return output as NonNullable<ContractRunOptions['use']>;
+}
+
+/** 项目矩阵：每项必须带 name，use 走同一白名单。 */
+function pickProjects(value: unknown): NonNullable<ContractRunOptions['projects']> {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new RangeError('options.projects 必须是数组');
+  if (value.length > 8) throw new RangeError('options.projects 最多 8 项');
+  const names = new Set<string>();
+  return value.map((entry, index) => {
+    if (!isRecord(entry)) throw new RangeError(`options.projects[${index}] 必须是对象`);
+    const name = entry['name'];
+    if (typeof name !== 'string' || name.trim() === '' || name.length > 64) {
+      throw new RangeError(`options.projects[${index}].name 必须是 1..64 字符`);
+    }
+    if (names.has(name)) throw new RangeError(`options.projects 项目名重复：${name}`);
+    names.add(name);
+    const use = pickUseMap(entry['use'], `options.projects[${index}].use`);
+    return { name, use };
+  }) as NonNullable<ContractRunOptions['projects']>;
+}
+
+/** 断言配置：只支持官方 config.expect.timeout。 */
+function pickExpect(value: unknown): NonNullable<ContractRunOptions['expect']> {
+  if (value === undefined || value === null) return {};
+  if (!isRecord(value)) throw new RangeError('options.expect 必须是对象');
+  const timeoutMs = value['timeoutMs'];
+  if (timeoutMs === undefined || timeoutMs === null) return {};
+  return { timeoutMs: pickNumber(timeoutMs, 5000, 100, 120_000, 'options.expect.timeoutMs') };
 }

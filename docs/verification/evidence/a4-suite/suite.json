@@ -1,12 +1,12 @@
 {
-  "id": "suite_08ca73689d9b3ac061594ed1ee0745d3",
-  "name": "A4-套件-1795761794018",
+  "id": "suite_b2f99a605e80a909b5f987ecb902684c",
+  "name": "A4-套件-1796361519970",
   "description": "",
   "caseIds": [
-    "case_39ba0596e84e8555df6a92d25a03d5c1",
-    "case_64dd30367ebeb3554efb2e6e9991652d"
+    "case_b951165339d7bbcac54b46f55cc33077",
+    "case_8752b026aeef4f0969867161d40bb68e"
   ],
   "casesCount": 2,
-  "createdAt": "2026-11-27T06:43:14.025Z",
-  "updatedAt": "2026-11-27T06:43:14.025Z"
+  "createdAt": "2026-12-04T05:18:39.976Z",
+  "updatedAt": "2026-12-04T05:18:39.976Z"
 }

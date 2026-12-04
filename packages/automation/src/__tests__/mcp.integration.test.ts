@@ -10,11 +10,14 @@ import {
 
 import {
   AutomationError,
+  classifyMcpToolAccess,
   createMcpAdapter,
   isProcessAlive,
   isUnsafeMcpTool,
+  MCP_CATALOGUE_CAPS,
+  MCP_CATALOGUE_FINGERPRINT,
+  MCP_CATALOGUE_TOOL_NAMES,
   MCP_DEFAULT_CAPS,
-  MCP_DEFAULT_ALLOWED_TOOLS,
   MCP_PROTOCOL_VERSION,
   MCP_UNSAFE_TOOLS,
   type McpAdapter,
@@ -77,20 +80,48 @@ describe('mcp/官方 MCP 服务 · 离线集成', () => {
     expect(text).toContain('演示站');
   }, 120_000);
 
-  it('白名单/未知工具/unsafe 二次确认：未授权一律 CAPABILITY_DISABLED', async () => {
-    // 暴露在 tools/list 但不在合同默认白名单内。
-    expect(session.tools.map((tool) => tool.name)).toContain('browser_cookie_list');
-    await expect(adapter.callTool(session.id, 'browser_cookie_list', {})).rejects.toMatchObject({
-      code: 'CAPABILITY_DISABLED',
-    });
+  it('运行时白名单 = 会话 tools/list：官方暴露的工具不再被静态清单裁剪；未知工具仍拒绝', async () => {
+    const toolNames = session.tools.map((tool) => tool.name);
+    // 之前被 contracts 静态白名单裁掉的 storage 工具，现在必须放行（暴露即可调用）
+    expect(toolNames).toContain('browser_cookie_list');
+    let gateError: unknown = null;
+    try {
+      await adapter.callTool(session.id, 'browser_cookie_list', {});
+    } catch (error) {
+      gateError = error;
+    }
+    expect(gateError).toBeNull();
+
+    // 逐个工具过放行判定：非 unsafe 一律 allowed（证明没有静态裁剪）
+    for (const toolName of toolNames) {
+      const decision = classifyMcpToolAccess({ toolName, exposed: true, unsafeEnabled: false });
+      if (isUnsafeMcpTool(toolName)) {
+        expect(decision.allowed).toBe(false);
+      } else {
+        expect(decision.allowed, toolName).toBe(true);
+      }
+    }
+
+    // 不在 tools/list 的名字（含形似名）一律拒绝，不按前缀猜测
     await expect(adapter.callTool(session.id, 'browser_not_exists', {})).rejects.toMatchObject({
       code: 'CAPABILITY_DISABLED',
     });
-    await expect(adapter.callTool(session.id, 'browser_evaluate', { function: '() => 1 + 1' })).rejects.toMatchObject({
-      code: 'CAPABILITY_DISABLED',
-    });
-    expect(MCP_DEFAULT_ALLOWED_TOOLS).not.toContain('browser_evaluate');
-  });
+  }, 120_000);
+
+  it('unsafe 闸门：无 PW_ENABLE_UNSAFE_TOOLS 或 无 confirm → CAPABILITY_DISABLED', async () => {
+    const noUnsafe = createMcpAdapter({ allowedWorkDirRoots: [workDir], startupTimeoutMs: 60_000, unsafeToolsEnabled: false });
+    const blocked = await noUnsafe.createSession({ headless: true, isolated: true, workDir });
+    try {
+      await expect(noUnsafe.callTool(blocked.id, 'browser_evaluate', { function: '() => 1 + 1' })).rejects.toMatchObject({
+        code: 'CAPABILITY_DISABLED',
+      });
+      await expect(
+        noUnsafe.callTool(blocked.id, 'browser_evaluate', { function: '() => 1 + 1' }, { confirm: true }),
+      ).rejects.toMatchObject({ code: 'CAPABILITY_DISABLED' });
+    } finally {
+      await noUnsafe.closeAll();
+    }
+  }, 120_000);
 
   it('unsafe 工具：开关开启 + confirm:true 才可执行', async () => {
     const result = await adapter.callTool(
@@ -103,18 +134,31 @@ describe('mcp/官方 MCP 服务 · 离线集成', () => {
     expect(result.content.length).toBeGreaterThan(0);
   }, 60_000);
 
-  it('contracts↔automation unsafe/白名单/caps 常量完全一致（精确集合，含 down/up/wheel）', () => {
+  it('实测快照与官方 tools/list 一致：全 caps 会话逐项相同、contracts 白名单是子集、unsafe 仍精确', async () => {
+    // 全 caps 会话（官方并集口径）必须与入库快照逐项一致
+    const full = await adapter.createSession({ headless: true, isolated: true, workDir, caps: [...MCP_CATALOGUE_CAPS] });
+    try {
+      const listed = full.tools.map((tool) => tool.name).sort();
+      expect(listed).toEqual([...MCP_CATALOGUE_TOOL_NAMES].sort());
+      expect(listed.length).toBe(MCP_CATALOGUE_TOOL_NAMES.length);
+    } finally {
+      await adapter.closeSession(full.id);
+    }
+
+    // 默认 caps 会话是并集子集
+    for (const tool of session.tools) expect(MCP_CATALOGUE_TOOL_NAMES).toContain(tool.name);
+    // contracts 静态白名单是实测目录子集（不再作为放行依据）
+    for (const name of MCP_TOOL_WHITELIST) expect(MCP_CATALOGUE_TOOL_NAMES).toContain(name);
+    expect(MCP_CATALOGUE_TOOL_NAMES.length).toBeGreaterThan(MCP_TOOL_WHITELIST.length);
+    expect(MCP_CATALOGUE_FINGERPRINT).toMatch(/^sha256:[a-f0-9]{64}$/);
+
+    // unsafe 精确集合仍与 contracts 一致
     expect([...MCP_UNSAFE_TOOLS]).toEqual([...MCP_UNSAFE_TOOL_NAMES]);
     expect(MCP_UNSAFE_TOOLS).toHaveLength(8);
-    expect([...MCP_DEFAULT_ALLOWED_TOOLS]).toEqual([...MCP_TOOL_WHITELIST]);
     expect([...MCP_DEFAULT_CAPS]).toEqual([...DEFAULT_MCP_CAPS]);
-    expect(MCP_UNSAFE_TOOL_NAMES).toEqual(
-      expect.arrayContaining(['browser_mouse_down', 'browser_mouse_up', 'browser_mouse_wheel']),
-    );
     for (const toolName of MCP_UNSAFE_TOOL_NAMES) {
       expect(isUnsafeMcpTool(toolName)).toBe(true);
     }
-    // 不按前缀/正则猜测：形似名一律不是 unsafe（后续由白名单/未知工具拒绝）。
     for (const lookalike of [
       'browser_mouse_move',
       'browser_mouse_fly_xy',
@@ -124,7 +168,7 @@ describe('mcp/官方 MCP 服务 · 离线集成', () => {
     ]) {
       expect(isUnsafeMcpTool(lookalike)).toBe(false);
     }
-  });
+  }, 180_000);
 
   it('vision 会话：8 个 unsafe 暴露；未 confirm 一律拒绝；confirm 后可执行；形似名拒绝', async () => {
     const vision = await adapter.createSession({

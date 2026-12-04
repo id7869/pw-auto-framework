@@ -8,6 +8,7 @@ export * from './run-status.ts';
 export * from './health.ts';
 export * from './common.ts';
 export * from './target.ts';
+export * from './actions.ts';
 export * from './step.ts';
 export * from './case.ts';
 export * from './dataset.ts';
@@ -27,6 +28,10 @@ export * from './meta.ts';
 export * from './events.ts';
 export * from './surfaces.ts';
 export * from './locale.ts';
+
+// 官方对齐门禁（P0）：生成的官方能力清单 + 逐条显式对齐表
+export * from './official-surface.generated.ts';
+export * from './parity.ts';
 
 // 统一中文校验文案（前后端一致；幂等）
 import { configureChineseValidationMessages } from './locale.ts';

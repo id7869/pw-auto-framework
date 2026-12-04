@@ -1,17 +1,17 @@
 {
   "session": "pw-e2e-api",
-  "allowCount": 72,
+  "allowCount": 94,
   "open": {
     "exitCode": 0,
-    "stdout": "{\n  \"session\": \"pw-e2e-api\",\n  \"pid\": 21920,\n  \"result\": {\n    \"snapshot\": {\n      \"file\": \".playwright-cli\\\\page-2026-11-27T06-44-45-581Z.yml\"\n    }\n  }\n}\n",
+    "stdout": "{\n  \"session\": \"pw-e2e-api\",\n  \"pid\": 21232,\n  \"result\": {\n    \"snapshot\": {\n      \"file\": \".playwright-cli\\\\page-2026-12-04T05-19-55-129Z.yml\"\n    }\n  }\n}\n",
     "artifacts": [
       {
         "kind": "console",
-        "path": ".playwright-cli/console-2026-11-27T06-44-45-436Z.log"
+        "path": ".playwright-cli/console-2026-12-04T05-19-54-941Z.log"
       },
       {
         "kind": "snapshot",
-        "path": ".playwright-cli/page-2026-11-27T06-44-45-581Z.yml"
+        "path": ".playwright-cli/page-2026-12-04T05-19-55-129Z.yml"
       }
     ]
   },
@@ -30,48 +30,48 @@
       "error": {
         "code": "CAPABILITY_DISABLED",
         "message": "命令被禁止：install-browser（安装类/未证实命令不允许通过 API 执行）",
-        "requestId": "req_e8f53e45-6fbf-48fa-9508-09b45ab40840"
+        "requestId": "req_f00a6547-6520-4e8c-a092-ea63cc62be5b"
       }
     },
     "attach": {
       "error": {
         "code": "CAPABILITY_DISABLED",
         "message": "命令 attach 需显式开启本机浏览器接管（PW_AUTH_ALLOW_LOCAL_BROWSER=1）",
-        "requestId": "req_7ac856a7-45eb-44b0-a530-f19284f0e329"
+        "requestId": "req_af2792a6-4482-4cff-be3f-316157f6403f"
       }
     },
     "unknown": {
       "error": {
         "code": "CAPABILITY_DISABLED",
-        "message": "命令不在白名单内：rm-rf",
-        "requestId": "req_6a9e7d98-7561-4a0a-a393-c99671da3983"
+        "message": "命令不在白名单内：rm-rf（白名单由官方 CLI --help 动态发现，见 GET /api/v1/cli/commands）",
+        "requestId": "req_596f27f0-1bba-4907-ad65-32cd10fb9cee"
       }
     },
     "runCode": {
       "error": {
         "code": "CAPABILITY_DISABLED",
         "message": "命令 run-code 需二次确认：需 PW_ENABLE_UNSAFE_TOOLS=1 且请求体 confirm:true",
-        "requestId": "req_25a9817b-a5cd-4347-9674-6de4e213a76d"
+        "requestId": "req_9619d41e-b954-460b-94a9-7b7bb4266bee"
       }
     },
     "runCodeConfirm": {
       "error": {
         "code": "CAPABILITY_DISABLED",
         "message": "命令 run-code 需二次确认：需 PW_ENABLE_UNSAFE_TOOLS=1 且请求体 confirm:true",
-        "requestId": "req_5e775017-18c0-4430-abc8-58edced0e98c"
+        "requestId": "req_c25a621d-8f47-4db3-a3fa-914d32842743"
       }
     },
     "traversal": {
       "error": {
         "code": "INVALID_PATH",
         "message": "CLI 工作目录越界",
-        "requestId": "req_6b5bc50b-6395-4042-808b-529c9d9a919b"
+        "requestId": "req_90dba1c9-28bf-4958-92fb-533eaa4dab90"
       }
     }
   },
   "processCount": {
-    "chromeBaselineGlobal": 16,
-    "chromeAfterGlobal": 16,
+    "chromeBaselineGlobal": 0,
+    "chromeAfterGlobal": 0,
     "chromeAfterDataDir": 0
   }
 }

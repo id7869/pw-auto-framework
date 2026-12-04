@@ -1,7 +1,7 @@
 {
-  "caseId": "case_ac2779d5b2714147fb952ef9f585b7a5",
+  "caseId": "case_18c33efab0fa8fbf0c3af61139d02866",
   "dataset": {
-    "id": "ds_fa3899b6053a5bbe7ae67c12088fd123",
+    "id": "ds_13ee6d6e7b00899dae514b5b0a50596c",
     "columns": [
       "期望",
       "用户名"
@@ -10,7 +10,7 @@
     "enabledRowsCount": 2
   },
   "generation": {
-    "id": "nlg_5d059ab8dd8c0dc6cd1c670950930e0b",
+    "id": "nlg_9438810a26bf10bc9b890de5a0ff33b6",
     "datasetColumns": [
       "期望",
       "用户名"
@@ -116,52 +116,52 @@
     "warnings": []
   },
   "run": {
-    "id": "run_4554c7c2197c94328e9b0b60d785e9a6",
+    "id": "run_b1474fd2cc4ea5b384b80e6abd241f42",
     "status": "failed",
     "stats": {
       "expected": 1,
       "unexpected": 1,
       "flaky": 0,
       "skipped": 0,
-      "durationMs": 7372
+      "durationMs": 7391
     }
   },
   "items": [
     {
-      "itemKey": "case_ac2779d5b2714147fb952ef9f585b7a5#row:0",
-      "caseId": "case_ac2779d5b2714147fb952ef9f585b7a5",
+      "itemKey": "case_18c33efab0fa8fbf0c3af61139d02866#row:0",
+      "caseId": "case_18c33efab0fa8fbf0c3af61139d02866",
       "rowIndex": 0,
-      "title": "A15-NLData-1795761640798-113 [row:0]",
+      "title": "A15-NLData-1796361393327-950 [row:0]",
       "projectName": "pw-auto",
       "outcome": "expected",
-      "durationMs": 1084,
+      "durationMs": 1190,
       "attempts": [
         {
           "attempt": 0,
           "status": "passed",
-          "durationMs": 1084,
-          "startTime": "2026-11-27T06:40:41.694Z",
+          "durationMs": 1190,
+          "startTime": "2026-12-04T05:16:34.216Z",
           "error": null,
           "errorHash": "",
           "steps": [
             {
               "title": "打开问候页（变量 URL）",
-              "durationMs": 58,
+              "durationMs": 51,
               "error": null
             },
             {
               "title": "标题可见",
-              "durationMs": 35,
+              "durationMs": 29,
               "error": null
             },
             {
               "title": "按用户名问候",
-              "durationMs": 7,
+              "durationMs": 6,
               "error": null
             },
             {
               "title": "按期望列断言",
-              "durationMs": 6,
+              "durationMs": 5,
               "error": null
             }
           ],
@@ -173,47 +173,47 @@
       ]
     },
     {
-      "itemKey": "case_ac2779d5b2714147fb952ef9f585b7a5#row:1",
-      "caseId": "case_ac2779d5b2714147fb952ef9f585b7a5",
+      "itemKey": "case_18c33efab0fa8fbf0c3af61139d02866#row:1",
+      "caseId": "case_18c33efab0fa8fbf0c3af61139d02866",
       "rowIndex": 1,
-      "title": "A15-NLData-1795761640798-113 [row:1]",
+      "title": "A15-NLData-1796361393327-950 [row:1]",
       "projectName": "pw-auto",
       "outcome": "unexpected",
-      "durationMs": 5243,
+      "durationMs": 5166,
       "attempts": [
         {
           "attempt": 0,
           "status": "failed",
-          "durationMs": 5243,
-          "startTime": "2026-11-27T06:40:42.883Z",
+          "durationMs": 5166,
+          "startTime": "2026-12-04T05:16:35.497Z",
           "error": {
-            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('hello')\nExpected: \u001b[32m\"错误期望\"\u001b[39m\nReceived: \u001b[31m\"你好，李四\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('hello') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('hello')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"hello\">你好，李四</p>\u001b[22m\n\u001b[2m       - unexpected value \"你好，李四\"\u001b[22m\n\n\n  28 |       });\n  29 |       await test.step(\"按期望列断言\", async () => {\n> 30 |         await expect(page.getByTestId(\"hello\")).toHaveText(String(row[\"期望\"]));\n     |                                                 ^\n  31 |       });\n  32 |     });\n  33 |   });\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_4554c7c2197c94328e9b0b60d785e9a6\\case-0\\specs\\case_ac2779d5b2714147fb952ef9f585b7a5.spec.ts:30:49\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_4554c7c2197c94328e9b0b60d785e9a6\\case-0\\specs\\case_ac2779d5b2714147fb952ef9f585b7a5.spec.ts:29:7",
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('hello')\nExpected: \u001b[32m\"错误期望\"\u001b[39m\nReceived: \u001b[31m\"你好，李四\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('hello') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('hello')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"hello\">你好，李四</p>\u001b[22m\n\u001b[2m       - unexpected value \"你好，李四\"\u001b[22m\n\n\n  28 |       });\n  29 |       await test.step(\"按期望列断言\", async () => {\n> 30 |         await expect(page.getByTestId(\"hello\")).toHaveText(String(row[\"期望\"]));\n     |                                                 ^\n  31 |       });\n  32 |     });\n  33 |   });\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_b1474fd2cc4ea5b384b80e6abd241f42\\case-0\\specs\\case_18c33efab0fa8fbf0c3af61139d02866.spec.ts:30:49\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_b1474fd2cc4ea5b384b80e6abd241f42\\case-0\\specs\\case_18c33efab0fa8fbf0c3af61139d02866.spec.ts:29:7",
             "location": {
-              "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_4554c7c2197c94328e9b0b60d785e9a6\\case-0\\specs\\case_ac2779d5b2714147fb952ef9f585b7a5.spec.ts",
+              "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_b1474fd2cc4ea5b384b80e6abd241f42\\case-0\\specs\\case_18c33efab0fa8fbf0c3af61139d02866.spec.ts",
               "line": 30,
               "column": 49
             }
           },
-          "errorHash": "88256d9e3d2ebef7188af04e941e98d2387f316f21cc3fad078b7a0c1d54c859",
+          "errorHash": "39de072941bf5d7ca4fa6de8a91bedce8eee4feec91f86ac549821e646c22d07",
           "steps": [
             {
               "title": "打开问候页（变量 URL）",
-              "durationMs": 61,
+              "durationMs": 37,
               "error": null
             },
             {
               "title": "标题可见",
-              "durationMs": 33,
+              "durationMs": 22,
               "error": null
             },
             {
               "title": "按用户名问候",
-              "durationMs": 8,
+              "durationMs": 5,
               "error": null
             },
             {
               "title": "按期望列断言",
-              "durationMs": 5018,
+              "durationMs": 5005,
               "error": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByTestId('hello')\nExpected: \u001b[32m\"错误期望\"\u001b[39m\nReceived: \u001b[31m\"你好，李四\"\u001b[39m\nTimeout:  5000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveText\" getByTestId('hello') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByTestId('hello')\u001b[22m\n\u001b[2m    14 × locator resolved to <p data-testid=\"hello\">你好，李四</p>\u001b[22m\n\u001b[2m       - unexpected value \"你好，李四\"\u001b[22m\n"
             }
           ],
@@ -256,7 +256,7 @@
     },
     {
       "kind": "trace",
-      "sizeBytes": 29669
+      "sizeBytes": 29678
     },
     {
       "kind": "json-report",
@@ -268,11 +268,11 @@
     },
     {
       "kind": "stdout",
-      "sizeBytes": 3250
+      "sizeBytes": 3256
     },
     {
       "kind": "stderr",
-      "sizeBytes": 327
+      "sizeBytes": 328
     }
   ]
 }

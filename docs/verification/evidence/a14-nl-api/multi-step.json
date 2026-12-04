@@ -1,5 +1,5 @@
 {
-  "caseId": "case_1fef85c5a1ecbc8b83ea60c9c7a3db60",
+  "caseId": "case_3c7d711cbb8cb7394b4e888e5ffc34b1",
   "acceptedSteps": 6,
   "stepOrigin": {
     "l1": {
@@ -22,14 +22,14 @@
     }
   },
   "run": {
-    "id": "run_b427d7a911f7d7cf35852ce9218304a5",
+    "id": "run_eaff85dc056ad59f6811fc874cc4b182",
     "status": "passed",
     "stats": {
       "expected": 1,
       "unexpected": 0,
       "flaky": 0,
       "skipped": 0,
-      "durationMs": 2047
+      "durationMs": 1712
     }
   },
   "ambiguous": [
@@ -43,15 +43,15 @@
   "cancelled": "cancelled",
   "generationList": [
     {
-      "id": "nlg_790b9f53959b1651138826214169704d",
+      "id": "nlg_1aa52f89118fc480ecc1420eb7a28840",
       "status": "cancelled"
     },
     {
-      "id": "nlg_1af8114b495a7eb391c0466fb5029bdf",
+      "id": "nlg_ae8d40797a73a750c7ca3ffedd4e7ef2",
       "status": "rejected"
     },
     {
-      "id": "nlg_ae2b9f17f6ec643d58951ec4fcece5d3",
+      "id": "nlg_35e0900ba23b2cbf3cb8a423ccd8cad9",
       "status": "accepted"
     }
   ]

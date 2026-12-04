@@ -1,5 +1,5 @@
 {
-  "runId": "run_534962ff44bd26290395f154954ad15f",
+  "runId": "run_708f0b194f08021c1c9a26f64234b2e4",
   "status": "failed",
   "exitCode": 1,
   "stats": {
@@ -7,13 +7,13 @@
     "unexpected": 1,
     "flaky": 0,
     "skipped": 0,
-    "durationMs": 4698
+    "durationMs": 4185
   },
   "attempt": {
     "attempt": 0,
     "status": "timedOut",
-    "durationMs": 2023,
-    "startTime": "2026-11-27T06:39:52.418Z",
+    "durationMs": 2008,
+    "startTime": "2026-12-04T05:15:46.297Z",
     "error": {
       "message": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m"
     },
@@ -28,9 +28,9 @@
         "message": "\u001b[31mFixture \"trace recording\" timeout of 1000ms exceeded during teardown.\u001b[39m"
       },
       {
-        "message": "Error: page.goto: net::ERR_ABORTED at http://127.0.0.1:4174/slow?ms=5000\nCall log:\n\u001b[2m  - navigating to \"http://127.0.0.1:4174/slow?ms=5000\", waiting until \"load\"\u001b[22m\n\n\n  12 |     test(\"A11-超时-1795761590582\" + (row.__rowIndex >= 0 ? ` [row:${row.__rowIndex}]` : ''), async ({ page }) => {\n  13 |       await test.step(\"步骤 1/2：打开页面\", async () => {\n> 14 |         await page.goto(\"http://127.0.0.1:4174/slow?ms=5000\");\n     |                    ^\n  15 |       });\n  16 |       await test.step(\"步骤 2/2：断言可见\", async () => {\n  17 |         await expect(page.getByTestId(\"slow-done\")).toBeVisible();\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_534962ff44bd26290395f154954ad15f\\case-0\\specs\\case_4ebcc38dd0036d584bf282ce993778fd.spec.ts:14:20\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_534962ff44bd26290395f154954ad15f\\case-0\\specs\\case_4ebcc38dd0036d584bf282ce993778fd.spec.ts:13:7",
+        "message": "Error: page.goto: net::ERR_ABORTED at http://127.0.0.1:4174/slow?ms=5000\nCall log:\n\u001b[2m  - navigating to \"http://127.0.0.1:4174/slow?ms=5000\", waiting until \"load\"\u001b[22m\n\n\n  12 |     test(\"A11-超时-1796361345418\" + (row.__rowIndex >= 0 ? ` [row:${row.__rowIndex}]` : ''), async ({ page }) => {\n  13 |       await test.step(\"步骤 1/2：打开页面\", async () => {\n> 14 |         await page.goto(\"http://127.0.0.1:4174/slow?ms=5000\");\n     |                    ^\n  15 |       });\n  16 |       await test.step(\"步骤 2/2：断言可见\", async () => {\n  17 |         await expect(page.getByTestId(\"slow-done\")).toBeVisible();\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_708f0b194f08021c1c9a26f64234b2e4\\case-0\\specs\\case_8e5fcf6d78df0d567547438cde2ce711.spec.ts:14:20\n    at C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_708f0b194f08021c1c9a26f64234b2e4\\case-0\\specs\\case_8e5fcf6d78df0d567547438cde2ce711.spec.ts:13:7",
         "location": {
-          "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_534962ff44bd26290395f154954ad15f\\case-0\\specs\\case_4ebcc38dd0036d584bf282ce993778fd.spec.ts",
+          "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_708f0b194f08021c1c9a26f64234b2e4\\case-0\\specs\\case_8e5fcf6d78df0d567547438cde2ce711.spec.ts",
           "line": 14,
           "column": 20
         }
@@ -40,7 +40,7 @@
     "steps": [
       {
         "title": "步骤 1/2：打开页面",
-        "durationMs": 2868,
+        "durationMs": 2937,
         "error": "Error: page.goto: net::ERR_ABORTED at http://127.0.0.1:4174/slow?ms=5000\nCall log:\n\u001b[2m  - navigating to \"http://127.0.0.1:4174/slow?ms=5000\", waiting until \"load\"\u001b[22m\n"
       }
     ],
@@ -67,11 +67,11 @@
       "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",
       "test",
       "--config",
-      "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_534962ff44bd26290395f154954ad15f\\case-0\\playwright.config.ts"
+      "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_708f0b194f08021c1c9a26f64234b2e4\\case-0\\playwright.config.ts"
     ],
-    "specPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_534962ff44bd26290395f154954ad15f\\case-0\\specs\\case_4ebcc38dd0036d584bf282ce993778fd.spec.ts",
-    "reportPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_534962ff44bd26290395f154954ad15f\\case-0\\report.json",
-    "workspaceDir": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_534962ff44bd26290395f154954ad15f",
+    "specPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_708f0b194f08021c1c9a26f64234b2e4\\case-0\\specs\\case_8e5fcf6d78df0d567547438cde2ce711.spec.ts",
+    "reportPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_708f0b194f08021c1c9a26f64234b2e4\\case-0\\report.json",
+    "workspaceDir": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_708f0b194f08021c1c9a26f64234b2e4",
     "warnings": [
       "产物 playwright.config.ts 含敏感路径，已跳过索引（case-0）"
     ]

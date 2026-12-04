@@ -66,6 +66,8 @@ async function checkSkillFiles(checks) {
     'references/agent-handoff.md',
     'references/troubleshooting.md',
     'references/workspace-layout.md',
+    'references/locator-capability.md',
+    'references/action-catalog.md',
     'scripts/api.mjs',
     'scripts/verify.mjs',
     'scripts/agent-loop.mjs',

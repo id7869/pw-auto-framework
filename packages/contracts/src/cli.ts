@@ -8,7 +8,13 @@
 
 import { z } from 'zod';
 
-/** 允许的 CLI 命令（api-contract §9.1，与官方 `playwright cli --help` 实测集一致） */
+/**
+ * 允许的 CLI 命令**离线快照**（与官方 `playwright cli --help` 实测集一致）。
+ *
+ * ⚠️ 用途仅限离线展示 / 文档 / 前端能力页：**不是**运行时 gate。
+ * 运行时 allow/needsConfirm/deny 由 automation 的 discoverCliCommands 动态目录给出，
+ * apps/api 的 /api/v1/cli/commands 与 /cli/exec 判定同源（见 services/cli.ts）。
+ */
 export const CLI_ALLOW_COMMANDS = [
   'open',
   'close',
@@ -85,13 +91,21 @@ export const CLI_ALLOW_COMMANDS = [
 ] as const;
 
 /**
- * 需二次确认的命令（且多数还需 PW_ENABLE_UNSAFE_TOOLS=1）。
+ * 需二次确认的命令（离线快照；运行时以 automation 动态目录为白名单，exec 取本表与目录的**更严者**）。
  * v4：attach 从 deny 移入此处——连接本机真实浏览器是“登录态抓取”的既定通道，
  * 但必须显式 confirm + PW_AUTH_ALLOW_LOCAL_BROWSER=1（由 apps/api 的 CLI 服务二次门禁）。
+ *
+ * t16 口径裁定：attach、detach 都归入 needsConfirm（接管用户真实浏览器属特权操作），
+ * automation 的动态目录已同口径；apps/api 的 exec 仍取「本表 ∩ 目录」的更严者作为兜底。
  */
-export const CLI_NEEDS_CONFIRM_COMMANDS = ['run-code', 'eval', 'attach'] as const;
+export const CLI_NEEDS_CONFIRM_COMMANDS = ['run-code', 'eval', 'attach', 'detach'] as const;
 
-/** 禁止（安装副作用 / 未证实命令）；v4 起 attach 不再在此列，见 CLI_LOCAL_ATTACH_COMMANDS */
+/**
+ * 禁止（安装副作用 / 未证实命令）；v4 起 attach 不再在此列，见 CLI_LOCAL_ATTACH_COMMANDS。
+ *
+ * t16 口径裁定：config-print 会导出可能含凭据的运行配置，即使动态发现到也保持 deny
+ * （automation 的 CLI_DENIED_COMMANDS 已同步登记，两边同口径）。
+ */
 export const CLI_DENY_COMMANDS = ['install', 'install-browser', 'config-print'] as const;
 
 /** v4 增量：连接本机真实浏览器的命令（需 confirm + PW_AUTH_ALLOW_LOCAL_BROWSER） */

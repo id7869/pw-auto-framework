@@ -11,7 +11,16 @@ export * from './playwrightCli.ts';
 export * from './capabilities.ts';
 
 export { compileCaseSnapshot, normalizeDatasetRows, sanitizeCaseId, buildSpecFileName, itemKeyFor, type CompileSpecOptions } from './compiler/specCompiler.ts';
-export { compileValueExpression, compileTargetExpression, compileMatcher, globToRegExpSource } from './compiler/expressions.ts';
+export { compileValueExpression, compileTargetExpression, compileMatcher, globToRegExpSource, escapeRegExpSource } from './compiler/expressions.ts';
+export {
+  applyStrictMode,
+  compileLeaf,
+  compileLeafRelative,
+  compileTarget,
+  type CompiledTarget,
+  type LocatorReceiver,
+} from './compiler/locator.ts';
+export { ACTION_EMITTERS, STEP_FIXTURES, type EmitInput, type Emitter } from './compiler/actionEmitters.ts';
 export { buildPlaywrightConfig, buildAuthSetupConfig, mapBrowserSelection, PLAYWRIGHT_PROJECT_NAME, AUTH_SETUP_PROJECT_NAME, type AuthSetupConfigInput } from './runner/config.ts';
 export { resolvePlaywrightApi, PLAYWRIGHT_API_ENTRY_CANDIDATES, type PlaywrightApi, type PlaywrightApiBrowser, type PlaywrightApiChromium, type PlaywrightApiContext, type PlaywrightApiPage, type ResolvedPlaywrightApi } from './playwrightCli.ts';
 export {
@@ -54,10 +63,48 @@ export { PlaywrightTestRunner, readEnvironmentFingerprint, type PlaywrightTestRu
 export { ProcessRegistry, isProcessAlive, killProcessTree, runProcess, type ProcessRunOptions, type ProcessRunResult, type ProcessRegistration } from './process/process-tree.ts';
 
 export { McpAdapter, createMcpAdapter, MCP_PROTOCOL_VERSION, type McpAdapterOptions, type McpCallOptions, type McpCallResult, type McpCreateSessionInput, type McpSessionInfo, type McpSessionStatus } from './mcp/client.ts';
-export { MCP_DEFAULT_CAPS, MCP_DEFAULT_ALLOWED_TOOLS, MCP_UNSAFE_TOOLS, isUnsafeMcpTool, isDefaultAllowedMcpTool } from './mcp/whitelist.ts';
+export {
+  MCP_DEFAULT_CAPS,
+  MCP_DEFAULT_ALLOWED_TOOLS,
+  MCP_UNSAFE_TOOLS,
+  MCP_DENIED_TOOL_NAMES,
+  MCP_CATALOGUE_TOOLS,
+  MCP_CATALOGUE_TOOL_NAMES,
+  MCP_CATALOGUE_CAPS,
+  MCP_CATALOGUE_FINGERPRINT,
+  MCP_CATALOGUE_SERVER,
+  MCP_CATALOGUE_SOURCE,
+  MCP_CATALOGUE_PROTOCOL_VERSION,
+  classifyMcpToolAccess,
+  isUnsafeMcpTool,
+  isDeniedMcpTool,
+  isDefaultAllowedMcpTool,
+  isCatalogueMcpTool,
+  type McpToolAccessDecision,
+  type McpCatalogueTool,
+} from './mcp/whitelist.ts';
 
 export { CliAdapter, createCliAdapter, type CliAdapterOptions, type CliExecRequest, type CliExecResult, type CliExecArtifact } from './cli/client.ts';
-export { CLI_ALLOWED_COMMANDS, CLI_CONFIRM_COMMANDS, CLI_DENIED_COMMANDS, describeCliCommands, isAllowedCliCommand, isDeniedCliCommand, needsConfirmCliCommand, type CliCommand } from './cli/whitelist.ts';
+export {
+  CLI_ALLOWED_COMMANDS,
+  CLI_CONFIRM_COMMANDS,
+  CLI_DENIED_COMMANDS,
+  CLI_SNAPSHOT_COMMANDS,
+  CLI_GLOBAL_OPTIONS,
+  buildCliCatalogue,
+  describeCliCommands,
+  discoverCliCommands,
+  getCliCommandCatalogue,
+  isAllowedCliCommand,
+  isDeniedCliCommand,
+  needsConfirmCliCommand,
+  parseCliHelpCommands,
+  resetCliCommandCatalogue,
+  setCliCommandCatalogue,
+  snapshotCliCatalogue,
+  type CliCommand,
+  type CliCommandCatalogue,
+} from './cli/whitelist.ts';
 
 export { AgentsAdapter, createAgentsAdapter, AGENT_LOOPS, AGENT_LOOP_DESCRIPTIONS, AGENT_LOOP_FILES, listAgentLoops, type AgentLoop, type AgentScaffoldFile, type AgentScaffoldInput, type AgentScaffoldResult, type AgentPromptsInput, type AgentWorkspaceEntry, type AgentWorkspaceInput, type AgentsAdapterOptions } from './agents/scaffold.ts';
 export { FRAMEWORK_PROMPT_TEMPLATES, AGENT_PROMPT_KEYS, getFrameworkPromptTemplates, type AgentPromptKey, type AgentPromptTemplate } from './agents/prompts.ts';

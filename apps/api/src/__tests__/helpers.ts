@@ -34,6 +34,10 @@ export function testConfig(dataDir: string, overrides: Partial<AppConfig> = {}):
     logLevel: 'error',
     queueLimit: 32,
     mcpMaxSessions: 2,
+    // v2 增量（与 loadConfig 默认一致；单测按需 overrides 覆盖）
+    mcpDefaultCaps: ['testing', 'storage', 'network'],
+    enableUntrustedConfig: false,
+    cliDiscovery: false,
     bodyLimitBytes: 1024 * 1024,
     nlMaxLines: 200,
     nlMaxChars: 20000,

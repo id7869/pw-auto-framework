@@ -2,8 +2,8 @@
   "root": "<系统临时目录，已删除>",
   "init": {
     "command": "init",
-    "root": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-a20-ws-q6fKep",
-    "metaPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-a20-ws-q6fKep\\_meta.json",
+    "root": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-a20-ws-pTzzDV",
+    "metaPath": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-a20-ws-pTzzDV\\_meta.json",
     "apiBase": "http://127.0.0.1:8787",
     "format": "pw-auto-workspace/1",
     "dirs": {
@@ -51,7 +51,7 @@
       }
     ],
     "meta": {
-      "name": "pw-a20-ws-q6fKep",
+      "name": "pw-a20-ws-pTzzDV",
       "format": "pw-auto-workspace/1",
       "systemId": null,
       "dirs": {
@@ -67,19 +67,19 @@
         "state": "added",
         "kind": "semantic",
         "path": "语义/open-login.semantic.md",
-        "id": "semantic_f6680115b90b58b6a57a296c8faba40c"
+        "id": "semantic_bb57279fda342eabbfe0be932aa10fd9"
       },
       {
         "state": "added",
         "kind": "case",
         "path": "用例/login.spec.md",
-        "id": "case_c0043fa3ac6ba440b3c1a59fef82bea2"
+        "id": "case_c4c4a676839b1749e541b32247282b8a"
       },
       {
         "state": "added",
         "kind": "dataset",
         "path": "数据集/login.csv",
-        "id": "ds_a2df1128a4b7c164a32201111519d0b3"
+        "id": "ds_ad471ce93350eb24b69cce85dfa850e0"
       }
     ],
     "states": {
@@ -106,27 +106,27 @@
   "manifest": {
     "语义/open-login.semantic.md": {
       "kind": "semantic",
-      "id": "semantic_f6680115b90b58b6a57a296c8faba40c",
+      "id": "semantic_bb57279fda342eabbfe0be932aa10fd9",
       "name": "打开登录页（A20 目录同步）",
       "localHash": "ab30b98cd5446f64",
-      "syncedAt": "2026-11-27T06:42:50.496Z",
+      "syncedAt": "2026-12-04T05:18:19.547Z",
       "remoteVersion": 1
     },
     "用例/login.spec.md": {
       "kind": "case",
-      "id": "case_c0043fa3ac6ba440b3c1a59fef82bea2",
+      "id": "case_c4c4a676839b1749e541b32247282b8a",
       "name": "登录后看到成功文案（A20 目录同步）",
       "localHash": "089906eb997d91b7",
-      "syncedAt": "2026-11-27T06:42:50.507Z",
+      "syncedAt": "2026-12-04T05:18:19.553Z",
       "remoteVersion": 1
     },
     "数据集/login.csv": {
       "kind": "dataset",
-      "id": "ds_a2df1128a4b7c164a32201111519d0b3",
+      "id": "ds_ad471ce93350eb24b69cce85dfa850e0",
       "name": "login",
       "localHash": "fb894dcd1c55b244",
-      "syncedAt": "2026-11-27T06:42:50.513Z",
-      "caseId": "case_c0043fa3ac6ba440b3c1a59fef82bea2",
+      "syncedAt": "2026-12-04T05:18:19.556Z",
+      "caseId": "case_c4c4a676839b1749e541b32247282b8a",
       "rowsCount": 1
     }
   },

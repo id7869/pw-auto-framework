@@ -1,8 +1,9 @@
 {
-  "id": "case_f29836d7b4e2f2e27a2b2bea243c13d4",
-  "name": "A2-契约-1795761744303",
+  "id": "case_773bc930a24ae14d11b90e6cb0ba3955",
+  "name": "A2-契约-1796361480564",
   "description": "验收：编译契约（goto/expectVisible/expectText/press/setViewport）",
   "mode": "steps",
+  "config": {},
   "steps": [
     {
       "id": "st_1",
@@ -45,8 +46,8 @@
   "nl": null,
   "stepOrigin": null,
   "version": 1,
-  "createdAt": "2026-11-27T06:42:24.305Z",
-  "updatedAt": "2026-11-27T06:42:24.305Z",
+  "createdAt": "2026-12-04T05:18:00.565Z",
+  "updatedAt": "2026-12-04T05:18:00.565Z",
   "deletedAt": null,
   "systemId": null,
   "authProfileId": null

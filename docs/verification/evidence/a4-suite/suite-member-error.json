@@ -1,6 +1,6 @@
 {
-  "suiteId": "suite_77b9e35f066461a8deed642b42f7769d",
-  "runId": "run_aae0012fd127f7815f89f2732b357202",
+  "suiteId": "suite_eb41c3bd61a5f95b1957edd3e155d757",
+  "runId": "run_02c834a7cc9ff43f1a14d54abe5c1346",
   "status": "error",
   "exitCode": 0,
   "stats": {
@@ -8,28 +8,28 @@
     "unexpected": 1,
     "flaky": 0,
     "skipped": 0,
-    "durationMs": 1980
+    "durationMs": 1445
   },
   "itemsCount": 2,
   "items": [
     {
-      "itemKey": "case_142eeeddb3f02eb1b1bf3ebed8efaefc",
-      "outcome": "missing",
-      "title": "A4-成员编译失败-1795761800673（未执行：INVALID_STEP）"
+      "itemKey": "case_7e388bf0daa11ab3b8a1e0ffb516be88",
+      "outcome": "expected",
+      "title": "A4-成员成功-1796361525095"
     },
     {
-      "itemKey": "case_3f89115e95715be4b0400c8b199f33a5",
-      "outcome": "expected",
-      "title": "A4-成员成功-1795761800673"
+      "itemKey": "case_de74fed3795ec6bc3c33668f2b330fc5",
+      "outcome": "missing",
+      "title": "A4-成员编译失败-1796361525095（未执行：INVALID_STEP）"
     }
   ],
   "error": {
     "code": "INVALID_STEP",
-    "message": "套件中 1 个成员用例执行失败：case_142eeeddb3f02eb1b1bf3ebed8efaefc（INVALID_STEP：expectText 缺少必填的 value）；已完成的成员结果已保留",
+    "message": "套件中 1 个成员用例执行失败：case_de74fed3795ec6bc3c33668f2b330fc5（INVALID_STEP：expectText 缺少必填的 value）；已完成的成员结果已保留",
     "detail": {
       "cases": [
         {
-          "caseId": "case_142eeeddb3f02eb1b1bf3ebed8efaefc",
+          "caseId": "case_de74fed3795ec6bc3c33668f2b330fc5",
           "code": "INVALID_STEP",
           "message": "expectText 缺少必填的 value",
           "detail": {
@@ -52,13 +52,13 @@
       "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",
       "test",
       "--config",
-      "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_aae0012fd127f7815f89f2732b357202\\case-0\\playwright.config.ts"
+      "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_02c834a7cc9ff43f1a14d54abe5c1346\\case-0\\playwright.config.ts"
     ],
     "warnings": [
       "产物 playwright.config.ts 含敏感路径，已跳过索引（case-0）",
-      "用例 case_142eeeddb3f02eb1b1bf3ebed8efaefc 引擎级失败（INVALID_STEP）：expectText 缺少必填的 value"
+      "用例 case_de74fed3795ec6bc3c33668f2b330fc5 引擎级失败（INVALID_STEP）：expectText 缺少必填的 value"
     ]
   },
-  "goodCaseId": "case_3f89115e95715be4b0400c8b199f33a5",
-  "brokenCaseId": "case_142eeeddb3f02eb1b1bf3ebed8efaefc"
+  "goodCaseId": "case_7e388bf0daa11ab3b8a1e0ffb516be88",
+  "brokenCaseId": "case_de74fed3795ec6bc3c33668f2b330fc5"
 }

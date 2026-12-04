@@ -15,8 +15,9 @@
 | 官方能力 | 本框架用法 | 来源 |
 |---|---|---|
 | **Playwright Test**（`playwright test`） | 执行回归：编译产物是官方规格（`test.describe`/`test`/`test.step`/`expect`），`--reporter json` 为唯一入库契约 | <https://playwright.dev/docs/test-cli> |
-| **Playwright CLI**（`playwright cli`） | 运行期动作/取证（`snapshot`/`click`/`generated-locator` 等），经白名单子进程调用 | <https://playwright.dev/agent-cli/introduction> |
-| **Playwright MCP**（`playwright mcp`） | 探索/取证工具面（`browser_*`），后端以 stdio 子进程托管，工具白名单 + unsafe 默认关闭 | <https://playwright.dev/mcp/introduction> |
+| **Playwright CLI**（`playwright cli`） | **动态对齐**官方命令目录（启动/取证/存储/网络/跟踪等 70+ 命令）：安装类与 `config-print` 永久拒绝，`run-code`/`eval`/`attach` 需 confirm + `PW_ENABLE_UNSAFE_TOOLS` | <https://playwright.dev/agent-cli/introduction> |
+| **Playwright MCP**（`playwright mcp`） | **动态对齐**：运行期可用工具 = 官方 `tools/list` ∩ 非拒绝集（实测 72 工具 / 协议 2025-06-18），unsafe 工具三重闸门（`PW_ENABLE_UNSAFE_TOOLS` + confirm + 精确名单） | <https://playwright.dev/mcp/introduction> |
+| **定位与动作表达力**（Locator 链式 API） | steps 覆盖官方 Locator 的声明式子集：**12 个定位族 + 8 个管道算子**（nth/first/last/filter/and/or/child/frame）+ **73 个动作**；覆盖率 100%，只剩 7 类「不可声明化」能力需降级 code | 本框架 contracts v2（机器可读报表见 [docs/CAPABILITY_PARITY.md](docs/CAPABILITY_PARITY.md)） |
 | **三个原生 Agent**（`playwright init-agents`） | 生成官方 planner/generator/healer 定义与 `specs/`、`seed.spec.ts` 脚手架，交给外部 coding agent；**后端只暴露 3 个 harness 入口**（`claude`/`codex`/`deepseek`），`deepseek` 无官方 loop（`officialLoop=null`，用官方 `--prompts` 同构模板） | <https://playwright.dev/docs/test-agents> |
 | **Trace**（`playwright trace`） | 失败证据（trace 产物入库，可按需用官方 `show-trace` 打开） | <https://playwright.dev/docs/trace-viewer> |
 | **登录态**（`storageState` / `test --project`） | 按被测系统继承：项目级 `use.storageState` 注入业务项目；`setup` 策略用独立 `--project=setup` 跑批预登录；`cdp` 通道抓取（可带 IndexedDB）。**未实现**：MCP 抓取、扩展抓取、setup 手动刷新、sessionStorage 承载 token——详见 [docs/AUTH.md](docs/AUTH.md) | 框架能力（承重仍是官方 `storageState` 与官方 CLI） |
@@ -26,6 +27,12 @@
 **框架自有资产（非官方能力）**：`skills/pw-auto-test/` 是一份**静态**通用 skill（`SKILL.md` + 8 篇 references + 4 个 scripts + 5 个官方 `--prompts` 同构模板）。框架**不安装、不复制、不落盘**该 skill；用户按 `GET /api/v1/agents/harnesses` 返回的 `skillPaths` 自行复制到 harness 技能目录（`scripts/verify.mjs` 只做只读自检）。
 
 **明确不使用**：`playwright-cli@0.262.0`（npm 已弃用空壳、无 bin）、单独安装的 `@playwright/mcp` / `@playwright/cli`（会引入 `playwright-core@1.66.0-alpha`，造成双 core 与双浏览器 registry）、`test.each`（官方不存在）、`page.perform` / `--run-agents`（官方 API 参考与类型声明均无）、`--only-changed`（官方仅支持 Git，本工作区非 git）。
+
+**steps 表达力与开启方式（v2）**：
+
+- 机器可读对齐报表：[`docs/CAPABILITY_PARITY.md`](docs/CAPABILITY_PARITY.md)（官方 475 个成员逐条登记，覆盖率 100%，由 `node scripts/gen-parity-report.mjs --check` 做 CI 门禁）；动作目录：[`skills/pw-auto-test/references/action-catalog.md`](skills/pw-auto-test/references/action-catalog.md)（72 个动作的字段 / 官方 API / 示例）。
+- `policy-excluded`（6 条，均带中文原因）：`Page.pause`、`PlaywrightTestConfig.globalSetup` / `globalTeardown` / `projects` / `updateSnapshots` / `webServer`。
+- 开关：用例级 `config.use` / `config.projects` 需 `PW_ENABLE_UNTRUSTED_CONFIG=1`（默认关闭，防任意配置渗透）；动作级 unsafe（`run-code`/`eval`/MCP unsafe 工具）需 `PW_ENABLE_UNSAFE_TOOLS=1` + 显式 confirm。
 
 ---
 

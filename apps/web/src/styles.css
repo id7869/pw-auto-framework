@@ -1949,3 +1949,75 @@ textarea.input {
     padding: 12px;
   }
 }
+
+
+/* ── v2：定位器构建器 / 步骤编辑器增量样式 ───────────────────────── */
+.locator-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border: 1px solid #d8dee9;
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.locator-box-compact {
+  border: none;
+  border-left: 3px solid #d8dee9;
+  border-radius: 0;
+  padding: 0.25rem 0 0.25rem 0.75rem;
+}
+
+.locator-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.locator-preview {
+  display: block;
+  padding: 0.5rem 0.6rem;
+  background: rgba(15, 23, 42, 0.05);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.pipeline-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.op-row {
+  border: 1px dashed #c3ccda;
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.op-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.op-row-head h4 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.nested-target {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.step-group-badge {
+  margin-left: 0.5rem;
+}

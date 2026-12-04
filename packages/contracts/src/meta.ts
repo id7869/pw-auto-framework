@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import { BROWSERS } from './run.ts';
 import { agentEntrySchema } from './nl.ts';
+import { parityMetaSummarySchema } from './parity.ts';
 
 export const metaResponseSchema = z
   .object({
@@ -118,6 +119,24 @@ export const metaResponseSchema = z
           })
           .strict()
           .optional(),
+        /**
+         * v2 增量（保持 optional，纯增量）：结构化动作与目标算子的计数。
+         * 旧响应（不返回该字段）仍然合法；apps/api 装配后恒返回（与 STEP_ACTIONS / TARGET_OPS 同源）。
+         */
+        steps: z
+          .object({
+            /** STEP_ACTIONS 个数（结构化动作总数） */
+            actions: z.number().int().positive(),
+            /** TARGET_OPS 个数（pipeline 算子总数） */
+            targetOps: z.number().int().positive(),
+          })
+          .strict()
+          .optional(),
+        /**
+         * v2 增量（保持 optional，纯增量）：官方对齐摘要（与 GET /api/v1/parity 同源）。
+         * 完整明细在 /api/v1/parity，这里只放能一眼判断「有没有漏归类」的计数。
+         */
+        parity: parityMetaSummarySchema.optional(),
       })
       .strict(),
   })

@@ -533,9 +533,12 @@ describe('业务语义快照与门禁', () => {
     expect(semantics.count).toBeGreaterThanOrEqual(1);
     expect(semantics.maxDepth).toBe(3);
     expect(semantics.maxExpandedSteps).toBe(500);
-    // 严格契约（strict）：meta 响应整包必须被 contracts 的 metaResponseSchema 接受，
-    // 不再靠 `as MetaResponse['capabilities'] & {...}` 交叉类型绕过。
+    // 严格契约（strict）：meta 响应**整包**必须被 contracts 的 metaResponseSchema 接受。
+    // v2 起 capabilities.steps / capabilities.parity 已进契约，不再做投影（不再剥字段后再 parse）。
     const parsed = metaResponseSchema.safeParse(meta.body.data);
     expect(parsed.success, parsed.success ? '' : JSON.stringify(parsed.error.issues)).toBe(true);
+    // 新增能力字段仍单独断言语义（契约只保证形状，计数口径由 /api/v1/parity 用例覆盖）
+    expect(meta.body.data.capabilities.steps).toEqual({ actions: expect.any(Number), targetOps: expect.any(Number) });
+    expect(meta.body.data.capabilities.parity).toMatchObject({ coverage: expect.any(Number), unclassified: 0 });
   });
 });

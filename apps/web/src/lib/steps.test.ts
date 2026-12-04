@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { STEP_ACTIONS } from '../api/types.ts';
+import { ACTION_GROUPS, STEP_ACTIONS, STEP_ACTIONS_V1, TARGET_OPS } from '../api/types.ts';
+import type { Step } from '../api/types.ts';
 import {
   SEMANTIC_ARG_KEY_PATTERN,
   STEP_ACTION_META,
@@ -11,6 +12,7 @@ import {
   moveStep,
   normalizeStep,
   normalizeSteps,
+  normalizeTarget,
   removeStep,
   summarizeStep,
   summarizeTarget,
@@ -20,18 +22,32 @@ import {
   validateSteps,
 } from './steps.ts';
 
-describe('lib/steps：动作元数据与默认值', () => {
-  it('18 个动作全部有元数据（v5 追加 semantic）', () => {
-    expect(STEP_ACTIONS).toHaveLength(18);
+describe('lib/steps：动作元数据（生成物驱动）', () => {
+  it('v1 18 个动作是前缀，全量动作都有元数据', () => {
+    expect(STEP_ACTIONS.slice(0, STEP_ACTIONS_V1.length)).toEqual([...STEP_ACTIONS_V1]);
+    // v2 增量个数随契约增长（t14 追加 elementScreenshot 后为 55）：只断言「有增量且无重复」，不写死数字
+    expect(STEP_ACTIONS.length).toBeGreaterThan(STEP_ACTIONS_V1.length);
+    expect(new Set(STEP_ACTIONS).size).toBe(STEP_ACTIONS.length);
     for (const action of STEP_ACTIONS) {
       const meta = STEP_ACTION_META[action];
       expect(meta.action).toBe(action);
       expect(meta.label.length).toBeGreaterThan(0);
-      expect(meta.hint.length).toBeGreaterThan(0);
+      expect(meta.hint).toContain(meta.official);
+      expect(ACTION_GROUPS).toContain(meta.group);
     }
   });
 
-  it('新建步骤按动作填充默认值', () => {
+  it('22 条断言动作都支持 soft，v1 动作的官方签名保持可读', () => {
+    const assertions = STEP_ACTIONS.filter((action) => STEP_ACTION_META[action].group === '断言');
+    expect(assertions).toHaveLength(22);
+    for (const action of assertions) expect(STEP_ACTION_META[action].soft).toBe(true);
+    expect(STEP_ACTION_META.click.official).toBe('locator.click(options?)');
+    expect(STEP_ACTION_META.rightclick.official).toContain("button: 'right'");
+    expect(STEP_ACTION_META.setInputFiles.official).toBe('locator.setInputFiles(files)');
+    expect(TARGET_OPS).toContain('frame');
+  });
+
+  it('新建步骤按元数据填充默认值', () => {
     expect(createStep('goto', [])).toMatchObject({ id: 'st_1', action: 'goto', url: '' });
     expect(createStep('press', [])).toMatchObject({ key: 'Enter', target: defaultTarget() });
     expect(createStep('waitFor', [])).toMatchObject({ state: 'visible' });
@@ -39,6 +55,12 @@ describe('lib/steps：动作元数据与默认值', () => {
     expect(createStep('setViewport', [])).toMatchObject({ width: 1280, height: 720 });
     expect(createStep('expectText', [])).toMatchObject({ target: defaultTarget(), value: '' });
     expect(createStep('expectURL', [])).toMatchObject({ url: '', exact: false });
+    // v2：新动作同样有合理默认值
+    expect(createStep('rightclick', [])).toMatchObject({ action: 'rightclick', target: defaultTarget() });
+    expect(createStep('setInputFiles', [])).toMatchObject({ action: 'setInputFiles', files: [], target: defaultTarget() });
+    expect(createStep('apiRequest', [])).toMatchObject({ action: 'apiRequest', method: 'GET', url: '' });
+    expect(createStep('route', [])).toMatchObject({ routeAction: 'fulfill' });
+    expect(createStep('dialogHandle', [])).toMatchObject({ dialogAction: 'accept' });
   });
 
   it('步骤 ID 递增且稳定', () => {
@@ -59,6 +81,19 @@ describe('lib/steps：动作元数据与默认值', () => {
     expect(next.target).toEqual(defaultTarget());
     expect(next.timeoutMs).toBe(5000);
   });
+
+  it('切换动作：进入语义保留引用与实参，切走时丢弃', () => {
+    const entered = changeStepAction({ id: 'st_1', action: 'click', target: defaultTarget() }, 'semantic');
+    expect(entered.semanticId).toBe('');
+    expect(entered.args).toEqual({});
+    expect(entered.target).toBeUndefined();
+
+    const withArgs = { ...entered, semanticId: 'sem_1', args: { username: '{{名字}}' } };
+    const back = changeStepAction(withArgs, 'click');
+    expect(back.semanticId).toBeUndefined();
+    expect(back.args).toBeUndefined();
+    expect(changeStepAction(withArgs, 'semantic').args).toEqual({ username: '{{名字}}' });
+  });
 });
 
 describe('lib/steps：排序与删除', () => {
@@ -78,7 +113,7 @@ describe('lib/steps：排序与删除', () => {
   });
 });
 
-describe('lib/steps：逐步骤校验（api-contract §2.2）', () => {
+describe('lib/steps：逐步骤校验（元数据驱动，api-contract §2.2）', () => {
   it('click 缺少目标', () => {
     const errors = validateStep({ id: 'st_1', action: 'click' }, 0);
     expect(errors[0]?.path).toBe('steps[0].target');
@@ -114,8 +149,70 @@ describe('lib/steps：逐步骤校验（api-contract §2.2）', () => {
     expect(validateStep({ id: 's', action: 'click', target: valid, timeoutMs: 0 }, 0)).toEqual([]);
   });
 
-  it('expectURL 可用 value 而不是 url', () => {
+  it('expectURL 可用 value 而不是 url；requireAny 给出中文提示', () => {
     expect(validateStep({ id: 's', action: 'expectURL', value: '**/login' }, 0)).toEqual([]);
+    expect(validateStep({ id: 's', action: 'expectURL' }, 0)[0]).toMatchObject({
+      path: 'steps[0].url',
+      message: '第 1 步：请填写期望 URL 或匹配模式',
+    });
+  });
+
+  it('v2：setInputFiles 至少一个文件、dragTo 需要终点、apiRequest 需要地址', () => {
+    const fileErrors = validateStep(
+      { id: 's', action: 'setInputFiles', target: { by: 'testId', testId: 'upload' }, files: [] },
+      0,
+    );
+    expect(fileErrors.some((error) => error.path === 'steps[0].files')).toBe(true);
+    expect(
+      validateStep({ id: 's', action: 'setInputFiles', target: { by: 'testId', testId: 'upload' }, files: ['a.pdf'] }, 0),
+    ).toEqual([]);
+
+    const drag = validateStep({ id: 's', action: 'dragTo', target: { by: 'testId', testId: 'a' } }, 0);
+    expect(drag.some((error) => error.message.includes('拖拽终点'))).toBe(true);
+
+    const api = validateStep({ id: 's', action: 'apiRequest', method: 'GET' }, 0);
+    expect(api.some((error) => error.path === 'steps[0].url')).toBe(true);
+  });
+
+  it('v2：pipeline 结构问题就地提示（空管道 / frame 之后禁用算子）', () => {
+    const empty = validateStep(
+      { id: 's', action: 'click', target: { by: 'pipeline', root: { by: 'testId', testId: 'x' }, ops: [] } },
+      0,
+    );
+    expect(empty.some((error) => error.path === 'steps[0].target.ops' && error.message.includes('至少'))).toBe(true);
+
+    const afterFrame = validateStep(
+      {
+        id: 's',
+        action: 'click',
+        target: {
+          by: 'pipeline',
+          root: { by: 'testId', testId: 'x' },
+          ops: [{ op: 'frame', target: { by: 'css', selector: 'iframe' } }, { op: 'nth', index: 0 }],
+        },
+      },
+      0,
+    );
+    expect(afterFrame.some((error) => error.message.includes('进入 iframe 后不能再用'))).toBe(true);
+
+    const ok = validateStep(
+      {
+        id: 's',
+        action: 'click',
+        target: {
+          by: 'pipeline',
+          root: { by: 'role', role: 'listitem' },
+          ops: [{ op: 'filter', hasText: '删除' }, { op: 'child', target: { by: 'css', selector: '.row' } }],
+        },
+      },
+      0,
+    );
+    expect(ok).toEqual([]);
+  });
+
+  it('v1 动作拒绝 by:page 目标', () => {
+    const errors = validateStep({ id: 's', action: 'click', target: { by: 'page' } }, 0);
+    expect(errors[0]?.message).toBe('第 1 步：该动作的目标必须是元素定位器（不能是页面）');
   });
 
   it('重复步骤 ID 与超过 200 步被拒绝', () => {
@@ -124,24 +221,39 @@ describe('lib/steps：逐步骤校验（api-contract §2.2）', () => {
     const errors = validateSteps(duplicate);
     expect(errors.some((error) => error.path === 'steps[1].id')).toBe(true);
 
-    const tooMany = Array.from({ length: 201 }, (_, index) => ({ id: `st_${String(index + 1)}`, action: 'click' as const, target: defaultTarget() }));
+    const tooMany = Array.from({ length: 201 }, (_, index) => ({
+      id: 'st_' + String(index + 1),
+      action: 'click' as const,
+      target: defaultTarget(),
+    }));
     expect(validateSteps(tooMany).some((error) => error.path === 'steps')).toBe(true);
   });
 });
 
 describe('lib/steps：摘要与合同归一化', () => {
-  it('目标摘要', () => {
+  it('目标摘要（v1 八族 + v2 新族）', () => {
     expect(summarizeTarget(undefined)).toBe('未设置目标');
     expect(summarizeTarget({ by: 'role', role: 'heading', name: '演示站' })).toContain('heading');
     expect(summarizeTarget({ by: 'testId', testId: 'hello' })).toContain('hello');
     expect(summarizeTarget({ by: 'css', selector: '#btn' })).toContain('#btn');
     expect(summarizeTarget({ by: 'label', text: '用户名' })).toContain('用户名');
+    expect(summarizeTarget({ by: 'xpath', selector: '//div' })).toContain('XPath');
+    expect(summarizeTarget({ by: 'page' })).toBe('页面');
+    expect(summarizeTarget({ by: 'frame', name: 'pay' })).toContain('iframe');
+    expect(
+      summarizeTarget({
+        by: 'pipeline',
+        root: { by: 'role', role: 'listitem' },
+        ops: [{ op: 'filter', hasText: '删除' }, { op: 'child', target: { by: 'css', selector: '.row' } }],
+      }),
+    ).toContain('过滤(含「删除」)');
   });
 
   it('步骤摘要包含关键参数', () => {
     expect(summarizeStep({ id: 's', action: 'goto', url: 'http://x' })).toContain('http://x');
     expect(summarizeStep({ id: 's', action: 'press', key: 'Enter' })).toContain('Enter');
     expect(summarizeStep({ id: 's', action: 'setViewport', width: 800, height: 600 })).toContain('800×600');
+    expect(summarizeStep({ id: 's', action: 'setInputFiles', target: defaultTarget(), files: ['a', 'b'] })).toContain('2 个文件');
   });
 
   it('归一化剔除无关字段（Target additionalProperties:false）', () => {
@@ -149,28 +261,101 @@ describe('lib/steps：摘要与合同归一化', () => {
       id: 'st_1',
       action: 'expectVisible',
       target: { by: 'role', role: 'heading', name: '', text: '脏数据', selector: '#x', exact: false, level: 2 },
-    });
+    } as unknown as Step);
     expect(role.target).toEqual({ by: 'role', role: 'heading', level: 2 });
 
-    const text = normalizeStep({ id: 'st_2', action: 'click', target: { by: 'label', text: '用户名', selector: '#x', exact: true } });
+    const text = normalizeStep({
+      id: 'st_2',
+      action: 'click',
+      target: { by: 'label', text: '用户名', selector: '#x', exact: true },
+    } as unknown as Step);
     expect(text.target).toEqual({ by: 'label', text: '用户名', exact: true });
   });
 
+  it('空定位器不会写进合同（避免 422）', () => {
+    const normalized = normalizeStep({ id: 'st_1', action: 'expectVisible', target: { by: 'testId', testId: '   ' } });
+    expect(normalized.target).toBeUndefined();
+  });
+
   it('expectURL 的 value 归一化为 url，且只在该动作保留 exact', () => {
-    const normalized = normalizeStep({ id: 'st_1', action: 'expectURL', value: '**/login', exact: true, target: defaultTarget() });
+    const normalized = normalizeStep({
+      id: 'st_1',
+      action: 'expectURL',
+      value: '**/login',
+      exact: true,
+      target: defaultTarget(),
+    });
     expect(normalized.url).toBe('**/login');
     expect(normalized.value).toBeUndefined();
     expect(normalized.target).toBeUndefined();
     expect(normalized.exact).toBe(true);
 
-    const valueStep = normalizeStep({ id: 'st_2', action: 'expectValue', target: { by: 'testId', testId: 'x' }, value: 'v', exact: true });
+    const valueStep = normalizeStep({
+      id: 'st_2',
+      action: 'expectValue',
+      target: { by: 'testId', testId: 'x' },
+      value: 'v',
+      exact: true,
+    });
     expect(valueStep.exact).toBeUndefined();
   });
 
-  it('emptyTargetFor 生成干净的定位器', () => {
+  it('pipeline 归一化：去空白、丢空条件、递归处理子目标', () => {
+    const normalized = normalizeTarget({
+      by: 'pipeline',
+      root: { by: 'role', role: ' listitem ', name: '' },
+      ops: [
+        { op: 'filter', hasText: ' 删除 ', hasNotText: '', has: { by: 'text', text: ' 订单 ' } },
+        { op: 'child', target: { by: 'css', selector: ' .row ' } },
+      ],
+    });
+    expect(normalized).toEqual({
+      by: 'pipeline',
+      root: { by: 'role', role: 'listitem' },
+      ops: [
+        { op: 'filter', hasText: ' 删除 ', has: { by: 'text', text: '订单' } },
+        { op: 'child', target: { by: 'css', selector: '.row' } },
+      ],
+    });
+  });
+
+  it('v2 字段归一化：files/headers/targetTo 只保留有效内容', () => {
+    const normalized = normalizeStep({
+      id: 'st_1',
+      action: 'setInputFiles',
+      target: { by: 'testId', testId: 'upload' },
+      files: [' a.pdf ', '  '],
+    });
+    expect(normalized.files).toEqual(['a.pdf']);
+
+    const api = normalizeStep({
+      id: 'st_2',
+      action: 'apiRequest',
+      method: 'POST',
+      url: 'https://example.com/api',
+      headers: { ' Content-Type ': 'application/json', '': 'drop' },
+      body: '{}',
+    });
+    expect(api.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(api.body).toBe('{}');
+
+    const drag = normalizeStep({
+      id: 'st_3',
+      action: 'dragTo',
+      target: { by: 'testId', testId: 'a' },
+      targetTo: { by: 'css', selector: ' .drop ' },
+    });
+    expect(drag.targetTo).toEqual({ by: 'css', selector: '.drop' });
+  });
+
+  it('emptyTargetFor 生成干净的定位器（含 v2 族）', () => {
     expect(emptyTargetFor('role')).toEqual({ by: 'role', role: '' });
     expect(emptyTargetFor('css')).toEqual({ by: 'css', selector: '' });
     expect(emptyTargetFor('text')).toEqual({ by: 'text', text: '' });
+    expect(emptyTargetFor('xpath')).toEqual({ by: 'xpath', selector: '' });
+    expect(emptyTargetFor('page')).toEqual({ by: 'page' });
+    expect(emptyTargetFor('frame')).toEqual({ by: 'frame' });
+    expect(emptyTargetFor('pipeline')).toEqual({ by: 'pipeline', root: defaultTarget(), ops: [] });
     expect(normalizeSteps([{ id: 's', action: 'goto', url: 'http://x' }])[0]?.url).toBe('http://x');
   });
 });
@@ -187,19 +372,6 @@ describe('lib/steps：业务语义（v5 复用）', () => {
     expect(meta.semantic).toBe(true);
     expect(meta.label).toBe('业务语义');
     expect(createStep('semantic', [])).toMatchObject({ id: 'st_1', action: 'semantic', semanticId: '', args: {} });
-  });
-
-  it('切换动作：进入语义保留引用与实参，切走时丢弃', () => {
-    const entered = changeStepAction({ id: 'st_1', action: 'click', target: defaultTarget() }, 'semantic');
-    expect(entered.semanticId).toBe('');
-    expect(entered.args).toEqual({});
-    expect(entered.target).toBeUndefined();
-
-    const withArgs = { ...entered, semanticId: 'sem_1', args: { username: '{{名字}}' } };
-    const back = changeStepAction(withArgs, 'click');
-    expect(back.semanticId).toBeUndefined();
-    expect(back.args).toBeUndefined();
-    expect(changeStepAction(withArgs, 'semantic').args).toEqual({ username: '{{名字}}' });
   });
 
   it('semanticId 必填；args 键必须是安全标识符', () => {

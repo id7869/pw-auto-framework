@@ -1,41 +1,41 @@
 {
-  "semanticId": "semantic_4cb0eee16b1f2f97eada5ce312b90f25",
-  "caseId": "case_08aeaacee8f670c9e605e1638fb878e8",
+  "semanticId": "semantic_dac4f9d6527774e02bb96ec155e3e2aa",
+  "caseId": "case_add377b4063ae60f7d1d47fefa2db4a6",
   "validateWarnings": [
     {
       "code": "SEMANTIC_STALE",
-      "message": "业务语义「A20-stale-1795761762532-186」的 NL 文本已修改但未重新生成，本次使用上次 accept 的步骤"
+      "message": "业务语义「A20-stale-1796361493530-627」的 NL 文本已修改但未重新生成，本次使用上次 accept 的步骤"
     }
   ],
   "runWarnings": [
-    "业务语义「A20-stale-1795761762532-186」的 NL 文本已修改但未重新生成，本次使用上次 accept 的步骤",
+    "业务语义「A20-stale-1796361493530-627」的 NL 文本已修改但未重新生成，本次使用上次 accept 的步骤",
     "产物 playwright.config.ts 含敏感路径，已跳过索引（case-0）"
   ],
   "run": {
-    "id": "run_5067fb88ada46580f7e2fb36824dcf12",
+    "id": "run_b053453cace0988a87088d0d79853991",
     "status": "passed",
     "stats": {
       "expected": 1,
       "unexpected": 0,
       "flaky": 0,
       "skipped": 0,
-      "durationMs": 2194
+      "durationMs": 1856
     }
   },
   "reportSteps": [
     {
       "title": "复用：stale 语义",
-      "durationMs": 253,
+      "durationMs": 137,
       "error": null,
       "steps": [
         {
           "title": "打开演示站",
-          "durationMs": 147,
+          "durationMs": 82,
           "error": null
         },
         {
           "title": "问候语",
-          "durationMs": 103,
+          "durationMs": 53,
           "error": null
         }
       ]

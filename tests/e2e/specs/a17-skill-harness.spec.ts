@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test, expect } from '@playwright/test';
+import { discoverCliCommands } from '../../../packages/automation/src/index.ts';
 import {
   acceptNlGeneration,
   createCase,
@@ -208,11 +209,14 @@ test.describe('A17 通用 skill 与官方入口安全', () => {
     const cliCommands = await http('GET', '/api/v1/cli/commands');
     expect(cliCommands.status).toBe(200);
     const commands = unwrap<{ allow: string[]; needsConfirm: string[]; deny: string[] }>(cliCommands);
-    expect(commands.allow.length).toBe(72);
-    // v4：attach 由 deny 移入 needsConfirm → 档位为 3/3（与 a8-cli.spec.ts:79-80、surfaces.test.ts:482-483 同一口径）
-    // 精确值断言（不放宽为 >=/动态长度），以后改档位必须同步这三处，防止悄悄漏测
-    expect(commands.needsConfirm.length).toBe(3);
-    expect(commands.deny.length).toBe(3);
+    // F3：数量从**进程内动态目录**派生（不再写死 72/3/3），并与 a8-cli.spec.ts 同口径
+    const directory = await discoverCliCommands();
+    expect(commands.allow).toEqual(directory.allow);
+    expect(commands.needsConfirm).toEqual(directory.needsConfirm);
+    expect(commands.deny).toEqual(directory.deny);
+    // t16 口径裁定：attach/detach → needsConfirm；config-print 恒 deny
+    expect(commands.needsConfirm).toEqual(expect.arrayContaining(['attach', 'detach']));
+    expect(commands.deny).toContain('config-print');
     const unsafeCli = await http('POST', '/api/v1/cli/exec', { body: { argv: ['run-code', 'console.log(1)'] } });
     expect(unsafeCli.status).toBe(403);
     expect(errorCodeOf(unsafeCli)).toBe('CAPABILITY_DISABLED');

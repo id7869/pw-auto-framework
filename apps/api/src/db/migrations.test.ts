@@ -1,9 +1,11 @@
 /**
- * 迁移测试：v4（semantics）与 v5（nl_generations 泛化为 case|semantic 双目标）。
+ * 迁移测试：v4（semantics）、v5（nl_generations 泛化为 case|semantic 双目标）与
+ * v6（cases.config_json：v2 用例级原生配置列）。
  *
- * 覆盖两条升级路径：
- * 1) 空库：一次 migrate() 建出全部结构，版本表 1..5；
+ * 覆盖三条升级路径：
+ * 1) 空库：一次 migrate() 建出全部结构，版本表 1..6；
  * 2) v3 种子库：既有 nl_generations 行回填 target_kind='case' / target_id=case_id，旧 case_id 列消失；
+ * 3) v5 种子库：既有 cases 行升级后 config_json='{}' 且 steps/version 原样（v2 配置缺省语义）。
  * 另外验证幂等（重复 migrate 不报错、不重复回填）。
  *
  * 位置约定：apps/api/src/db/migrations.test.ts（vitest include = src/** /*.test.ts）。
@@ -35,7 +37,7 @@ afterEach(() => {
   }
 });
 
-/** 只应用到指定版本，用于构造「升级前」的库（如 v3 种子库） */
+/** 只应用到指定版本，用于构造「升级前」的库（如 v3 / v5 种子库） */
 function applyThrough(db: DatabaseSync, maxVersion: number): void {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
   for (const migration of MIGRATIONS) {
@@ -80,13 +82,29 @@ function seedNlGeneration(db: DatabaseSync, id: string, caseId: string): void {
   ).run(id, caseId, '种子用例', '打开首页');
 }
 
-describe('数据库迁移 v4/v5', () => {
-  it('空库：migrate() 建出 semantics 与泛化后的 nl_generations，版本 1..5 且可重复执行', () => {
+const LEGACY_STEPS = [
+  { id: 'st_seed_1', action: 'goto', url: 'https://example.test/' },
+  { id: 'st_seed_2', action: 'click', target: { by: 'css', selector: '#submit' } },
+];
+
+/** v5 结构下的老用例行（没有 config_json 列，靠 v6 补列 + 默认值） */
+function seedLegacyCase(db: DatabaseSync, id: string): void {
+  db.prepare(
+    `INSERT INTO cases(id, name, description, mode, steps_json, code_text, tags_json, status, version, created_at, updated_at, deleted_at)
+     VALUES (?, '升级前的用例', '', 'steps', ?, NULL, '[]', 'active', 7, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL)`,
+  ).run(id, JSON.stringify(LEGACY_STEPS));
+}
+
+describe('数据库迁移 v4/v5/v6', () => {
+  it('空库：migrate() 建出 semantics 与泛化后的 nl_generations，版本 1..6 且可重复执行', () => {
     const db = openDb();
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(tableNames(db)).toContain('semantics');
+
+    // v6：用例级原生配置列（老库升级后既有行恒为 '{}'）
+    expect(columnNames(db, 'cases')).toContain('config_json');
 
     // v4：语义表列与索引
     expect(columnNames(db, 'semantics')).toEqual([
@@ -116,7 +134,7 @@ describe('数据库迁移 v4/v5', () => {
 
     // 幂等：重复启动不报错、版本表不重复
     expect(() => migrate(db)).not.toThrow();
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it('v3 种子库：既有行回填 target_kind=case / target_id=case_id，其余列原样保留', () => {
@@ -131,7 +149,7 @@ describe('数据库迁移 v4/v5', () => {
 
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
     const rows = all<Record<string, unknown>>(db, 'SELECT * FROM nl_generations ORDER BY id ASC');
     expect(rows).toHaveLength(2);
     const first = rows[0]!;
@@ -169,7 +187,7 @@ describe('数据库迁移 v4/v5', () => {
     const afterSecond = all<Record<string, unknown>>(db, 'SELECT * FROM nl_generations');
     expect(afterSecond).toHaveLength(1);
     expect(afterSecond[0]!['target_id']).toBe('case_seed_1');
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it('v5 新结构可直接写入 semantic 目标（target_kind 无 CHECK 约束、target_id NOT NULL）', () => {
@@ -196,5 +214,33 @@ describe('数据库迁移 v4/v5', () => {
         )
         .run(),
     ).toThrow();
+  });
+
+  it('v5 种子库：升级到 v6 后既有 cases 行 config_json 缺省 {}，steps/version 原样', () => {
+    const db = openDb();
+    applyThrough(db, 5);
+    expect(columnNames(db, 'cases')).not.toContain('config_json');
+    seedLegacyCase(db, 'case_seed_1');
+
+    migrate(db);
+
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(columnNames(db, 'cases')).toContain('config_json');
+    const row = db.prepare('SELECT config_json, steps_json, version FROM cases WHERE id = ?').get('case_seed_1') as unknown as {
+      config_json: string;
+      steps_json: string;
+      version: number;
+    };
+    // v6 的核心语义：老行天然是「未配置」，不是 NULL 也不是缺列
+    expect(row.config_json).toBe('{}');
+    expect(JSON.parse(row.steps_json)).toEqual(LEGACY_STEPS);
+    expect(Number(row.version)).toBe(7);
+
+    // 幂等：再次 migrate 不重建列、不改值
+    expect(() => migrate(db)).not.toThrow();
+    const again = db.prepare('SELECT config_json FROM cases WHERE id = ?').get('case_seed_1') as unknown as {
+      config_json: string;
+    };
+    expect(again.config_json).toBe('{}');
   });
 });

@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { useApi } from '../api/context.tsx';
 import type { ApiErrorInfo } from '../api/http.ts';
 import type { Case, CaseValidateResult, Dataset, SemanticListItem } from '../api/types.ts';
+import type { CaseConfigFormValues } from '../lib/validation.ts';
 import type { PageResult } from '../api/types.ts';
 import { useApiResource } from '../hooks/use-api-resource.ts';
 import { navigate, useRoute } from '../hooks/use-route.ts';
@@ -19,7 +20,16 @@ import { normalizeSteps } from '../lib/steps.ts';
 import type { CaseDraft } from '../lib/drafts.ts';
 import { clearCaseDraft, getLocalStorage, loadCaseDraft, saveCaseDraft } from '../lib/drafts.ts';
 import type { CaseFormValues, FieldError } from '../lib/validation.ts';
-import { formatTagsInput, parseTagsInput, toCaseInput, toCasePatchInput, toFieldErrors, validateCaseForm } from '../lib/validation.ts';
+import {
+  caseConfigToForm,
+  emptyCaseConfigForm,
+  formatTagsInput,
+  parseTagsInput,
+  toCaseInput,
+  toCasePatchInput,
+  toFieldErrors,
+  validateCaseForm,
+} from '../lib/validation.ts';
 import { StepEditor } from '../components/StepEditor.tsx';
 import { RunDialog } from '../components/RunDialog.tsx';
 import { NlCaseEditor } from './NlCaseEditor.tsx';
@@ -32,6 +42,7 @@ import {
   KeyValueList,
   LoadingState,
   Notice,
+  NumberField,
   PageHeader,
   SelectField,
   TagList,
@@ -51,6 +62,7 @@ function emptyCaseForm(): CaseFormValues {
     status: 'active',
     systemId: '',
     authMode: 'inherit',
+    config: emptyCaseConfigForm(),
   };
 }
 
@@ -65,6 +77,7 @@ function fromCase(item: Case): CaseFormValues {
     status: item.status === 'archived' ? 'archived' : 'active',
     systemId: item.systemId ?? '',
     authMode: item.authMode === 'none' ? 'none' : 'inherit',
+    config: caseConfigToForm(item.config),
   };
 }
 
@@ -149,6 +162,11 @@ export function CaseEditorPage() {
 
   const setField = <K extends keyof CaseFormValues>(key: K, value: CaseFormValues[K]): void => {
     setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const config = form.config ?? emptyCaseConfigForm();
+  const setConfig = (patch: Partial<CaseConfigFormValues>): void => {
+    setForm((prev) => ({ ...prev, config: { ...(prev.config ?? emptyCaseConfigForm()), ...patch } }));
   };
 
   const handleSaveDraft = (): void => {
@@ -419,6 +437,169 @@ export function CaseEditorPage() {
         </div>
       </Card>
 
+
+      <Card
+        title="运行配置（用例级）"
+        description="对应官方 test.use / test.describe.configure / expect 的用例级覆盖；全部留空 = 不覆盖任何官方配置（行为与默认完全一致）。"
+      >
+        <div className="form-grid">
+          <SelectField
+            id="case-config-test-status"
+            label="官方 test 状态"
+            value={config.testStatus}
+            options={[
+              { value: 'skip', label: '跳过（test.skip）' },
+              { value: 'fixme', label: '待修（test.fixme）' },
+              { value: 'fail', label: '预期失败（test.fail）' },
+              { value: 'slow', label: '慢用例（test.slow，超时 ×3）' },
+            ]}
+            onChange={(value) => setConfig({ testStatus: value === '' ? '' : (value as CaseConfigFormValues['testStatus']) })}
+            emptyLabel="不设置"
+            hint="编译为官方 test.skip / fixme / fail / slow"
+            error={errorAt('config.testStatus')}
+            disabled={saving}
+          />
+          <CheckboxField
+            id="case-config-serial"
+            label="串行执行（serial）"
+            checked={config.serial}
+            onChange={(checked) => setConfig({ serial: checked })}
+            hint="编译为 test.describe.configure({ mode: 'serial' })：前一步失败后跳过后续步骤"
+            disabled={saving}
+          />
+          <TextField
+            id="case-config-projects"
+            label="参与项目（可选）"
+            value={config.projectsText}
+            onChange={(value) => setConfig({ projectsText: value })}
+            placeholder="chromium, firefox"
+            hint="官方 projects 矩阵的子集（最多 8 个）；留空 = 全部项目"
+            error={errorAt('config.projects')}
+            disabled={saving}
+          />
+          <TextField
+            id="case-config-tags"
+            label="官方标签（可选）"
+            value={config.tagsText}
+            onChange={(value) => setConfig({ tagsText: value })}
+            placeholder="@smoke, @p0"
+            hint="写入官方 test 的 tags（与用例自身的业务标签独立）"
+            error={errorAt('config.tags')}
+            disabled={saving}
+          />
+          <NumberField
+            id="case-config-timeout"
+            label="用例超时（毫秒，可选）"
+            value={config.timeoutMs}
+            onChange={(value) => setConfig({ timeoutMs: value })}
+            min={100}
+            max={3600000}
+            hint="官方 test.setTimeout：100~3600000"
+            error={errorAt('config.timeoutMs')}
+            disabled={saving}
+          />
+          <NumberField
+            id="case-config-retries"
+            label="用例重试（可选）"
+            value={config.retries}
+            onChange={(value) => setConfig({ retries: value })}
+            min={0}
+            max={5}
+            hint="官方 test.describe.configure({ retries })：0~5"
+            error={errorAt('config.retries')}
+            disabled={saving}
+          />
+        </div>
+
+        <details className="advanced" open={config.useText !== ''}>
+          <summary>test.use 覆盖（JSON，白名单键）</summary>
+          <TextField
+            id="case-config-use"
+            label="use JSON"
+            value={config.useText}
+            onChange={(value) => setConfig({ useText: value })}
+            placeholder={'{\n  "locale": "zh-CN",\n  "viewport": "1280x720"\n}'}
+            hint="只允许白名单键（trace/video/screenshot/headless/browser/viewport/baseURL/locale/timezoneId/colorScheme/permissions/extraHTTPHeaders/storageState/javaScriptEnabled/ignoreHTTPSErrors/acceptDownloads/deviceScaleFactor/hasTouch/isMobile）"
+            error={errorAt('config.use')}
+            multiline
+            monospace
+            disabled={saving}
+          />
+        </details>
+
+        <details className="advanced" open={config.annotationsText !== ''}>
+          <summary>注解（annotations，每行一条 type 或 type: description）</summary>
+          <TextField
+            id="case-config-annotations"
+            label="注解"
+            value={config.annotationsText}
+            onChange={(value) => setConfig({ annotationsText: value })}
+            placeholder={'issue: JIRA-123\nslow'}
+            hint="写入官方 test 的 annotations（最多 10 条）"
+            error={errorAt('config.annotations')}
+            multiline
+            monospace
+            disabled={saving}
+          />
+        </details>
+
+        <details className="advanced" open={config.expectTimeoutMs !== '' || config.threshold !== '' || config.maxDiffPixels !== '' || config.maxDiffPixelRatio !== ''}>
+          <summary>断言配置（expect）</summary>
+          <div className="step-grid">
+            <NumberField
+              id="case-config-expect-timeout"
+              label="断言超时（毫秒，可选）"
+              value={config.expectTimeoutMs}
+              onChange={(value) => setConfig({ expectTimeoutMs: value })}
+              min={100}
+              max={120000}
+              hint="官方 expect.timeout：100~120000"
+              error={errorAt('config.expect.timeoutMs')}
+              disabled={saving}
+            />
+            <NumberField
+              id="case-config-threshold"
+              label="截图阈值（threshold，可选）"
+              value={config.threshold}
+              onChange={(value) => setConfig({ threshold: value })}
+              min={0}
+              max={1}
+              step={0.01}
+              hint="官方 toHaveScreenshot.threshold：0~1"
+              error={errorAt('config.expect.threshold')}
+              disabled={saving}
+            />
+            <NumberField
+              id="case-config-max-diff-pixels"
+              label="允许差异像素（可选）"
+              value={config.maxDiffPixels}
+              onChange={(value) => setConfig({ maxDiffPixels: value })}
+              min={0}
+              max={100000}
+              hint="官方 toHaveScreenshot.maxDiffPixels"
+              error={errorAt('config.expect.maxDiffPixels')}
+              disabled={saving}
+            />
+            <NumberField
+              id="case-config-max-diff-ratio"
+              label="允许差异比例（可选）"
+              value={config.maxDiffPixelRatio}
+              onChange={(value) => setConfig({ maxDiffPixelRatio: value })}
+              min={0}
+              max={1}
+              step={0.01}
+              hint="官方 toHaveScreenshot.maxDiffPixelRatio：0~1"
+              error={errorAt('config.expect.maxDiffPixelRatio')}
+              disabled={saving}
+            />
+          </div>
+        </details>
+
+        <p className="muted">
+          留空即不覆盖；保存时随 PATCH 一起写入 case.config（null = 清空，缺省 = 保持不变）。
+        </p>
+      </Card>
+
       <Card
         title={form.mode === 'steps' ? '结构化步骤' : '原始 Playwright Test 代码'}
         description={
@@ -520,6 +701,11 @@ export function CaseEditorPage() {
           <CodeText>{JSON.stringify(normalizeSteps(form.steps), null, 2)}</CodeText>
         </details>
       ) : null}
+
+      <details className="advanced">
+        <summary>查看将提交的运行配置（合同 CaseConfig JSON）</summary>
+        <CodeText>{JSON.stringify(toCaseInput(form).config, null, 2)}</CodeText>
+      </details>
 
       <Card title="版本信息" description="PATCH 使用 If-Match: &quot;&lt;version&gt;&quot; 做乐观锁；版本冲突时需重新加载。">
         <KeyValueList

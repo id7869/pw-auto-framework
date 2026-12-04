@@ -10,10 +10,12 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  caseConfigSchema,
   splitStepIssues,
   validateStepColumns,
   validateSteps,
   type Case,
+  type CaseConfig,
   type CaseListQuery,
   type CaseListItem,
   type CaseMode,
@@ -22,6 +24,7 @@ import {
   type PatchCaseRequest,
   type RowData,
   type Step,
+  type StepIssue,
   type ValidateCaseResponse,
 } from '@pw-auto/contracts';
 import type { EngineHandle } from '../engine.ts';
@@ -37,6 +40,9 @@ export interface CaseServiceDeps {
   engine: EngineHandle;
   /** NL 门禁（无 nl 的旧用例完全不受影响） */
   nl: NlService;
+  // 注意：case.config 不设「非受信配置」门禁 —— use / projects 属于普通官方测试配置
+  // （键受 contracts 的 CASE_CONFIG_USE_KEYS 白名单约束，值只允许标量/字符串数组），默认即可用。
+  // PW_ENABLE_UNTRUSTED_CONFIG 只作用于 run 级 webServer / globalSetup / globalTeardown（见 config.ts）。
 }
 
 export interface CaseWriteInput {
@@ -46,6 +52,33 @@ export interface CaseWriteInput {
   steps: Step[];
   code: string | null;
   tags: string[];
+  /** v2：用例级原生配置（已归一：null = 未配置） */
+  config: CaseConfig | null;
+}
+
+/**
+ * v2：用例级原生配置的**服务端统一校验点**（create / patch 共用）。
+ *
+ * - 结构由 contracts 的 caseConfigSchema 严格校验（未声明的键、越界枚举一律 422）；
+ * - `use` / `projects` 属于普通官方测试配置（键受 CASE_CONFIG_USE_KEYS 白名单约束，
+ *   值只允许标量/字符串数组），**默认即可用**，不受 PW_ENABLE_UNTRUSTED_CONFIG 影响；
+ *   该开关只覆盖 run 级 webServer / globalSetup / globalTeardown（宿主进程权限）；
+ * - 空对象归一为 null（= 不覆盖任何配置，编译产物与 v1 逐字节一致）。
+ */
+export function normalizeCaseConfig(config: unknown): CaseConfig | null {
+  if (config === undefined || config === null) return null;
+  const parsed = caseConfigSchema.safeParse(config);
+  if (!parsed.success) {
+    throw new AppError(
+      'VALIDATION_FAILED',
+      '用例配置（config）不合法',
+      parsed.error.issues.map((issue) => ({
+        path: `config.${issue.path.map((part) => String(part)).join('.')}`,
+        message: issue.message,
+      })),
+    );
+  }
+  return Object.keys(parsed.data).length === 0 ? null : parsed.data;
 }
 
 /** If-Match: "3" / 3 / W/"3" → 3 */
@@ -65,7 +98,10 @@ export function parseIfMatch(header: string | undefined): number {
   return version;
 }
 
-function normalizeShape(input: CaseWriteInput, columns: readonly string[] | null): { steps: Step[]; code: string | null; warnings: string[] } {
+function normalizeShape(
+  input: CaseWriteInput,
+  columns: readonly string[] | null,
+): { steps: Step[]; code: string | null; config: CaseConfig | null; warnings: StepIssue[] } {
   const semantic = validateSteps(input.steps);
   const split = splitStepIssues(semantic);
   if (split.errors.length > 0) {
@@ -107,7 +143,9 @@ function normalizeShape(input: CaseWriteInput, columns: readonly string[] | null
   return {
     steps: input.steps,
     code: input.mode === 'code' ? input.code : null,
-    warnings: split.warnings.map((issue) => `${issue.message}（${issue.path}）`),
+    config: input.config,
+    // v2：保留结构化 issue（含真实 code），由调用方决定回显 or 只做审计
+    warnings: split.warnings,
   };
 }
 
@@ -139,6 +177,9 @@ export class CaseService {
   }
 
   create(input: CreateCaseRequest, actor: string): Case {
+    // v2：契约已收录 config —— 有则按 caseConfigSchema 校验，缺省/null = 不覆盖任何配置。
+    // use / projects 属普通官方测试配置，默认即可用（不做非受信门禁）。
+    const config = normalizeCaseConfig(input.config);
     const normalized = normalizeShape(
       {
         name: input.name,
@@ -147,6 +188,7 @@ export class CaseService {
         steps: input.steps,
         code: input.code,
         tags: dedupeTags(input.tags),
+        config,
       },
       null,
     );
@@ -159,6 +201,7 @@ export class CaseService {
       steps: normalized.steps,
       code: normalized.code,
       tags: dedupeTags(input.tags),
+      config: normalized.config,
       ...(input.systemId === undefined ? {} : { systemId: input.systemId }),
       ...(input.authMode === undefined ? {} : { authMode: input.authMode }),
       ...(input.authProfileId === undefined ? {} : { authProfileId: input.authProfileId }),
@@ -168,13 +211,20 @@ export class CaseService {
       actor,
       action: 'case.create',
       target: created.id,
-      detail: { mode: created.mode, stepsCount: created.steps.length, warnings: normalized.warnings.length },
+      detail: {
+        mode: created.mode,
+        stepsCount: created.steps.length,
+        warnings: normalized.warnings.length,
+        config: normalized.config === null ? 'none' : 'custom',
+      },
     });
     return created;
   }
 
   patch(id: string, expectedVersion: number, patch: PatchCaseRequest, actor: string): Case {
     const current = this.get(id);
+    // 同 create：config 由服务层「有则校验」，缺省 = 保持既有值、null = 清空（If-Match 语义不变）
+    const patchConfig = patch.config === undefined ? undefined : normalizeCaseConfig(patch.config);
     const merged: CaseWriteInput = {
       name: patch.name ?? current.name,
       description: patch.description ?? current.description,
@@ -182,6 +232,7 @@ export class CaseService {
       steps: patch.steps ?? current.steps,
       code: patch.code !== undefined ? patch.code : current.code,
       tags: patch.tags !== undefined ? dedupeTags(patch.tags) : current.tags,
+      config: patchConfig === undefined ? (current.config ?? null) : patchConfig,
     };
     const normalized = normalizeShape(merged, null);
     // v5 保存门禁（PATCH 同样拦截草稿态语义）
@@ -193,6 +244,7 @@ export class CaseService {
       steps: normalized.steps,
       code: normalized.code,
       tags: merged.tags,
+      config: normalized.config,
       status: patch.status,
       ...(patch.systemId === undefined ? {} : { systemId: patch.systemId }),
       ...(patch.authMode === undefined ? {} : { authMode: patch.authMode }),
@@ -261,11 +313,18 @@ export class CaseService {
         steps: found.steps,
         code: found.code,
         tags: found.tags,
+        config: found.config ?? null,
       },
       datasetSnapshot?.columns ?? null,
     );
 
-    const warnings = normalized.warnings.map((message) => ({ code: 'CSS_SELECTOR', message }));
+    // v2 修复：告警码必须透传 contracts 的真实 issue.code（CSS_SELECTOR / XPATH_SELECTOR / …）。
+    // 旧实现把一切告警硬编码成 CSS_SELECTOR，会把 xpath 降级告警误报成 css 降级。
+    const warnings = normalized.warnings.map((issue) => ({
+      code: issue.code,
+      message: `${issue.message}（${issue.path}）`,
+      ...(issue.stepId === undefined ? {} : { stepId: issue.stepId }),
+    }));
 
     if (this.engine.engine) {
       try {

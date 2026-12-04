@@ -1,10 +1,10 @@
 {
-  "id": "cmp_5439e9911af31b6d5e4a531ba078d41b",
-  "baselineId": "base_b64e2c81659379907e184ba22e617e9a",
-  "baselineRunId": "run_6ca60eaa2e7a2e815100a180b2f16978",
-  "runId": "run_25283457f6448bbbee58837e0c90b841",
+  "id": "cmp_88b3565625eecfee0455431c63695bc5",
+  "baselineId": "base_e539fb263b178a79b185f1e16460823d",
+  "baselineRunId": "run_0cb3e727190121679ca743912a2e6cc8",
+  "runId": "run_b1b211c0fa12487aa4020b60df5523b5",
   "scope": "case",
-  "scopeId": "case_848ca5a502d54c9d618b139448951d83",
+  "scopeId": "case_6862158d048a9d64b62caddb2719c5d1",
   "summary": {
     "total": 1,
     "newly_failed": 1,
@@ -20,18 +20,18 @@
     "verdict": "regression",
     "verdictBasis": "computed"
   },
-  "createdAt": "2026-11-27T06:44:02.830Z",
+  "createdAt": "2026-12-04T05:19:17.271Z",
   "items": [
     {
-      "itemKey": "case_848ca5a502d54c9d618b139448951d83",
+      "itemKey": "case_6862158d048a9d64b62caddb2719c5d1",
       "rowIndex": null,
       "change": "newly_failed",
       "baseOutcome": "expected",
       "targetOutcome": "unexpected",
       "errorChanged": true,
       "baseErrorHash": null,
-      "targetErrorHash": "2468d41bf78a28241bab71f86630fe9e7eba20b7110400ea49a419a6954d59c6",
-      "durationDeltaMs": 4814,
+      "targetErrorHash": "53909dd1f1ffbc8b85cc2e34a2a42bc098506199d6f09cd6e5e832a0be0ca8ae",
+      "durationDeltaMs": 4207,
       "artifactDelta": {
         "added": [
           "other",
@@ -46,10 +46,10 @@
         "confidence": "high",
         "evidence": [
           "基线为通过、本次为失败（回归变化）",
-          "错误哈希变化：无 → 2468d41bf78a28241bab71f86630fe9e7eba20b7110400ea49a419a6954d59c6",
+          "错误哈希变化：无 → 53909dd1f1ffbc8b85cc2e34a2a42bc098506199d6f09cd6e5e832a0be0ca8ae",
           "归因依据：官方 error.message 命中 /expected:|tohavetext|tobevisible|expect\\(/",
           "官方 error.message：Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed Locator: getByTestId('hello') Expected: \u001b[32m\"错误期望（本行必须失败）\"\u001b[39m Received: \u001b[31m\"你好，自动化\"\u001b[39m…",
-          "官方 errorLocation：C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_25283457f6448bbbee58837e0c90b841\\case-0\\specs\\case_848ca5a502d54c9d618b139448951d83.spec.ts:17:49",
+          "官方 errorLocation：C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_b1b211c0fa12487aa4020b60df5523b5\\case-0\\specs\\case_6862158d048a9d64b62caddb2719c5d1.spec.ts:17:49",
           "官方 steps[] 首个失败步骤：步骤 2/2：断言文本",
           "官方 attachments：screenshot (image/png)、error-context (text/markdown)、trace (application/zip)",
           "attempt #0 状态=failed，outcome=unexpected"

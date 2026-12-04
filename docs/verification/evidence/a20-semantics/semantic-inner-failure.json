@@ -1,15 +1,15 @@
 {
-  "semanticId": "semantic_b0b14ad468b40035883c09bdcbfa59f1",
-  "caseId": "case_7878d1e6eb4c53791581f58e9a6627f8",
+  "semanticId": "semantic_f686a4b72e1e4c5a7efa87b1da177749",
+  "caseId": "case_afd6f31a6e33d60705a29b440bb3d073",
   "run": {
-    "id": "run_35c9c954f968bf7f3f6c27f80d0ef906",
+    "id": "run_b00e5aa1d5a03d88b560849af32bc098",
     "status": "failed",
     "stats": {
       "expected": 0,
       "unexpected": 1,
       "flaky": 0,
       "skipped": 0,
-      "durationMs": 6948
+      "durationMs": 6511
     }
   },
   "itemOutcome": "unexpected",
@@ -17,7 +17,7 @@
     "status": "failed",
     "error": "Error: expect(locator).toHaveText(expected) failed\n\nLocator:  getByTestId('count')\nExpected: \"共 1 行（注定失败）\"\nReceived: \"共 1 行\"\nTimeout:  5000ms\n\nCall log:\n  - Expect \"toHaveText\" getByTestId('count') with timeout 5000ms\n  - waiting for getByTestId('count')\n    14 × locator resolved to <p data-testid=\"count\">共 1 行</p>\n       - unexpected value \"共 1 行\"\n\n",
     "location": {
-      "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_35c9c954f968bf7f3f6c27f80d0ef906\\case-0\\specs\\case_7878d1e6eb4c53791581f58e9a6627f8.spec.ts",
+      "file": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_b00e5aa1d5a03d88b560849af32bc098\\case-0\\specs\\case_afd6f31a6e33d60705a29b440bb3d073.spec.ts",
       "line": 13,
       "column": 0
     },

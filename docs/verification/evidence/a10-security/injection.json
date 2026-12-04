@@ -1,19 +1,19 @@
 {
-  "runId": "run_07455658eda42e7e5aebc9a16f47d073",
+  "runId": "run_065a4855595d01b6f54a72cebf841927",
   "status": "passed",
   "command": [
     "C:\\Program Files\\nodejs\\node.exe",
     "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",
     "test",
     "--config",
-    "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_07455658eda42e7e5aebc9a16f47d073\\case-0\\playwright.config.ts"
+    "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\runs\\run_065a4855595d01b6f54a72cebf841927\\case-0\\playwright.config.ts"
   ],
   "stats": {
     "expected": 1,
     "unexpected": 0,
     "flaky": 0,
     "skipped": 0,
-    "durationMs": 1847
+    "durationMs": 1209
   },
   "nodeProcessesWithDataDir": {
     "before": 0,

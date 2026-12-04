@@ -5,7 +5,7 @@
       "error": {
         "code": "PAYLOAD_TOO_LARGE",
         "message": "请求体超过上限 1024 KiB",
-        "requestId": "req_83c572c9-b874-4fc3-a8d8-5c5dd7bcc8dd"
+        "requestId": "req_263ccd56-a974-4d63-a77d-2f424becd211"
       }
     }
   },
@@ -16,7 +16,7 @@
   },
   "traversalArtifactId": {
     "status": 404,
-    "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"产物不存在：../../package.json\",\"requestId\":\"req_1ba42319-1366-4043-a4ed-0cde3ab40a51\"}}"
+    "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"产物不存在：../../package.json\",\"requestId\":\"req_e6f2300a-719e-4b18-b5b8-e3dd2ffa039e\"}}"
   },
   "workspaceWindows": {
     "status": 404,
@@ -24,7 +24,7 @@
       "error": {
         "code": "NOT_FOUND",
         "message": "尚无脚手架产物，请先 POST /api/v1/agents/scaffolds",
-        "requestId": "req_699476e4-5d81-4c35-bc4e-5dad1cad5f00"
+        "requestId": "req_7e35e72f-caff-4105-99af-0072559db16e"
       }
     }
   },
@@ -34,7 +34,7 @@
       "error": {
         "code": "NOT_FOUND",
         "message": "尚无脚手架产物，请先 POST /api/v1/agents/scaffolds",
-        "requestId": "req_fb90c23a-5850-4f19-a6d1-8864a6081239"
+        "requestId": "req_60d7b3a4-6a53-4d0f-9767-1aa3fdc32dcd"
       }
     }
   }

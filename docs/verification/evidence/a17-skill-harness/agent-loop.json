@@ -4,23 +4,23 @@
     "baseUrl": "http://127.0.0.1:4174/",
     "steps": 3,
     "dataset": null,
-    "generationId": "nlg_7ca2c7f1828c4271f98a0d3c82c06845",
-    "runId": "run_8e283e19aed1472b9da8521f944d805f",
+    "generationId": "nlg_82a6c04186d1185ca2392eebf7c08218",
+    "runId": "run_7713b69f0e839d53f4fe0d1b258d66fa",
     "status": "passed",
     "stats": {
       "expected": 1,
       "unexpected": 0,
       "flaky": 0,
       "skipped": 0,
-      "durationMs": 2519
+      "durationMs": 1896
     },
     "items": [
       {
-        "itemKey": "case_5f1f14c3108d90b044d2c540d9458d79",
+        "itemKey": "case_68ce5017e745d20b29984e5bd1e8bdec",
         "rowIndex": null,
         "outcome": "expected",
         "title": "pw-auto-skill-full",
-        "durationMs": 1255,
+        "durationMs": 1119,
         "errorHash": "",
         "error": ""
       }
@@ -28,14 +28,14 @@
     "artifacts": [
       {
         "kind": "spec",
-        "fileName": "case_5f1f14c3108d90b044d2c540d9458d79.spec.ts",
+        "fileName": "case_68ce5017e745d20b29984e5bd1e8bdec.spec.ts",
         "sizeBytes": 798,
         "itemKey": null
       },
       {
         "kind": "json-report",
         "fileName": "report.json",
-        "sizeBytes": 5511,
+        "sizeBytes": 5510,
         "itemKey": null
       },
       {
@@ -45,22 +45,22 @@
         "itemKey": null
       },
       {
+        "kind": "stderr",
+        "fileName": "stderr.log",
+        "sizeBytes": 328,
+        "itemKey": null
+      },
+      {
         "kind": "stdout",
         "fileName": "stdout.log",
         "sizeBytes": 174,
         "itemKey": null
-      },
-      {
-        "kind": "stderr",
-        "fileName": "stderr.log",
-        "sizeBytes": 327,
-        "itemKey": null
       }
     ],
     "warnings": [],
-    "caseId": "case_5f1f14c3108d90b044d2c540d9458d79",
+    "caseId": "case_68ce5017e745d20b29984e5bd1e8bdec",
     "mcp": {
-      "sessionId": "mcps_fea13f25a8fbc0cad6eb4a2fa807a314",
+      "sessionId": "mcps_53ba08528be469b44ab63476ec96a3e0",
       "toolCount": 51,
       "snapshotBytes": 553
     },
@@ -87,38 +87,38 @@
     "baseUrl": "http://127.0.0.1:4174/",
     "steps": 2,
     "dataset": {
-      "id": "ds_37209a82115aca25ad92f69a2049d10a",
+      "id": "ds_2a2179ff9f0d340d554c3701ef3ebade",
       "columns": [
         "名字"
       ],
       "rowsCount": 2
     },
-    "generationId": "nlg_575678e26134031636f06982e6231839",
-    "runId": "run_c38229ddfcac2e80ebf38009d2736290",
+    "generationId": "nlg_df413fdb0254acaa4b96d0656e1711aa",
+    "runId": "run_be77d42743f2e725cbf7cc4a23e5794e",
     "status": "passed",
     "stats": {
       "expected": 2,
       "unexpected": 0,
       "flaky": 0,
       "skipped": 0,
-      "durationMs": 2938
+      "durationMs": 2325
     },
     "items": [
       {
-        "itemKey": "case_1e7517cdf406a13cf1fe4369f2e4ad06#row:0",
+        "itemKey": "case_2026defb6be53d247c48c2af4240d70b#row:0",
         "rowIndex": 0,
         "outcome": "expected",
         "title": "pw-auto-skill-data [row:0]",
-        "durationMs": 1158,
+        "durationMs": 719,
         "errorHash": "",
         "error": ""
       },
       {
-        "itemKey": "case_1e7517cdf406a13cf1fe4369f2e4ad06#row:1",
+        "itemKey": "case_2026defb6be53d247c48c2af4240d70b#row:1",
         "rowIndex": 1,
         "outcome": "expected",
         "title": "pw-auto-skill-data [row:1]",
-        "durationMs": 240,
+        "durationMs": 207,
         "errorHash": "",
         "error": ""
       }
@@ -126,14 +126,14 @@
     "artifacts": [
       {
         "kind": "spec",
-        "fileName": "case_1e7517cdf406a13cf1fe4369f2e4ad06.spec.ts",
+        "fileName": "case_2026defb6be53d247c48c2af4240d70b.spec.ts",
         "sizeBytes": 784,
         "itemKey": null
       },
       {
         "kind": "json-report",
         "fileName": "report.json",
-        "sizeBytes": 6924,
+        "sizeBytes": 6923,
         "itemKey": null
       },
       {
@@ -143,22 +143,22 @@
         "itemKey": null
       },
       {
-        "kind": "stdout",
-        "fileName": "stdout.log",
-        "sizeBytes": 314,
-        "itemKey": null
-      },
-      {
         "kind": "stderr",
         "fileName": "stderr.log",
         "sizeBytes": 327,
         "itemKey": null
+      },
+      {
+        "kind": "stdout",
+        "fileName": "stdout.log",
+        "sizeBytes": 314,
+        "itemKey": null
       }
     ],
     "warnings": [],
-    "caseId": "case_1e7517cdf406a13cf1fe4369f2e4ad06",
+    "caseId": "case_2026defb6be53d247c48c2af4240d70b",
     "mcp": {
-      "sessionId": "mcps_38f807cd2f055289f145d9a994e05f4a",
+      "sessionId": "mcps_c09312ab062dadf898b06750c1147b8d",
       "toolCount": 51,
       "snapshotBytes": 553
     },
@@ -178,15 +178,15 @@
     }
   },
   "heal": {
-    "caseId": "case_bc68709193c849b74c8a02f63ba1de48",
+    "caseId": "case_4b7b0e06bfd904f21f4e1a16c34237f0",
     "brokenRun": "failed",
-    "brokenErrorHash": "904ff7003895c62ba6a536a2cd95a1692081f2f97c0b8669949608d1288dfeed",
+    "brokenErrorHash": "54fb66ed8417fcfd7ffc8d169d5913a84c793cc946d7c57a4a938414210a1d4e",
     "healedRun": "passed",
     "healedOutcome": "expected"
   },
   "skillsTree": {
-    "before": 18,
-    "after": 18,
+    "before": 20,
+    "after": 20,
     "unchanged": true
   }
 }

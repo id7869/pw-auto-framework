@@ -19,6 +19,92 @@ export const caseStatusSchema = z.enum(CASE_STATUSES);
 
 export const tagSchema = z.string().min(1).max(30);
 
+/** 用例级 use 允许清单（官方 test.use 白名单键；只允许这些，避免任意配置穿透） */
+export const CASE_CONFIG_USE_KEYS = [
+  'trace',
+  'video',
+  'screenshot',
+  'headless',
+  'browser',
+  'viewport',
+  'baseURL',
+  'locale',
+  'timezoneId',
+  'colorScheme',
+  'permissions',
+  'extraHTTPHeaders',
+  'storageState',
+  'javaScriptEnabled',
+  'ignoreHTTPSErrors',
+  'acceptDownloads',
+  'deviceScaleFactor',
+  'hasTouch',
+  'isMobile',
+] as const;
+export type CaseConfigUseKey = (typeof CASE_CONFIG_USE_KEYS)[number];
+
+/** 用例级 test 状态（官方 test.skip / fixme / fail / slow） */
+export const CASE_TEST_STATUSES = ['skip', 'fixme', 'fail', 'slow'] as const;
+export type CaseTestStatus = (typeof CASE_TEST_STATUSES)[number];
+
+/** use 的取值只允许标量或字符串数组（官方 test.use 的常用形态） */
+const caseConfigUseValueSchema = z.union([
+  z.string().max(4096),
+  z.number(),
+  z.boolean(),
+  z.array(z.string().max(512)).max(16),
+]);
+
+/** 断言配置（官方 testConfig.expect 的子集） */
+export const caseExpectConfigSchema = z
+  .object({
+    timeoutMs: z.number().int().min(100).max(120000).optional(),
+    toHaveScreenshot: z
+      .object({
+        maxDiffPixelRatio: z.number().min(0).max(1).optional(),
+        maxDiffPixels: z.number().int().min(0).max(100000).optional(),
+        threshold: z.number().min(0).max(1).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export type CaseExpectConfig = z.infer<typeof caseExpectConfigSchema>;
+
+/**
+ * 用例级原生配置（v2 增量，纯可选）。
+ * 缺省时完全不发射任何 test.use / configure，行为与 v1 逐字节一致。
+ */
+export const caseConfigSchema = z
+  .object({
+    /** 官方 test.use({...})，键必须在 CASE_CONFIG_USE_KEYS 白名单内 */
+    use: z.partialRecord(z.enum(CASE_CONFIG_USE_KEYS), caseConfigUseValueSchema).optional(),
+    expect: caseExpectConfigSchema.optional(),
+    /** 用例参与的项目名（官方 projects 矩阵的子集；缺省 = 全部项目） */
+    projects: z.array(z.string().min(1).max(64)).max(8).optional(),
+    timeoutMs: z.number().int().min(100).max(3600000).optional(),
+    retries: z.number().int().min(0).max(5).optional(),
+    annotations: z
+      .array(
+        z
+          .object({
+            type: z.string().min(1).max(64),
+            description: z.string().max(500).optional(),
+          })
+          .strict(),
+      )
+      .max(10)
+      .optional(),
+    tags: z.array(tagSchema).max(10).optional(),
+    testStatus: z.enum(CASE_TEST_STATUSES).optional(),
+    /** test.describe.configure({ mode: 'serial' }) */
+    serial: z.boolean().optional(),
+  })
+  .strict();
+
+export type CaseConfig = z.infer<typeof caseConfigSchema>;
+
 export const caseSchema = z
   .object({
     id: resourceIdSchema,
@@ -36,6 +122,8 @@ export const caseSchema = z
     /** v4 增量：用例级登录态档案（优先于系统设置；null = 不指定） */
     authProfileId: z.string().min(1).max(160).nullable().optional(),
     /** NL-first 增量（R6）：只读派生视图；无 NL 的旧用例不返回该字段值（null） */
+    /** v2 增量：用例级原生配置（null/缺省 = 不覆盖任何配置，行为与 v1 一致） */
+    config: caseConfigSchema.nullable().optional(),
     nl: nlSourceSchema.nullable().optional(),
     /** stepId → NL 行号映射（accept 写入；手改 steps 后可能缺项） */
     stepOrigin: stepOriginSchema.nullable().optional(),
@@ -73,6 +161,11 @@ export const createCaseRequestSchema = z
     authProfileId: z.string().min(1).max(160).nullish(),
     /** 可选 NL 初值（只接受 text；status/sourceHash/lines 由服务端派生） */
     nl: createNlSourceInputSchema.optional(),
+    /**
+     * v2 增量：用例级原生配置（纯可选；不传 = 旧行为，null = 无覆盖）。
+     * 与 caseSchema.config 同一 schema，保证「写入什么就校验什么」。
+     */
+    config: caseConfigSchema.nullish(),
   })
   .strict();
 
@@ -91,6 +184,8 @@ export const patchCaseRequestSchema = z
     systemId: z.string().min(1).max(160).nullish(),
     authMode: authModeSchema.optional(),
     authProfileId: z.string().min(1).max(160).nullish(),
+    /** v2 增量：用例级原生配置（null = 清空；不传 = 保持既有值） */
+    config: caseConfigSchema.nullish(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: '至少提供一个待更新字段' });

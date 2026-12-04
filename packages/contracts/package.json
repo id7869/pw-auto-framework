@@ -12,7 +12,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "tsc -p tsconfig.json",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run",
+    "gen:surface": "node ../../scripts/gen-official-surface.mjs",
+    "parity:check": "node ../../scripts/gen-official-surface.mjs --check && vitest run src/__tests__/parity.test.ts"
   },
   "dependencies": {
     "zod": "4.6.7"

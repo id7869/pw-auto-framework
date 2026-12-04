@@ -1,6 +1,6 @@
 {
   "session": {
-    "id": "mcps_17ed6b3225631eec8d912155e9a2ede1",
+    "id": "mcps_fd201946a848c9d465503f744db4f2ca",
     "status": "ready",
     "serverInfo": {
       "name": "Playwright",
@@ -220,37 +220,37 @@
     ],
     "headless": true,
     "isolated": true,
-    "workDir": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\mcp\\mcps_17ed6b3225631eec8d912155e9a2ede1",
-    "pid": 19588,
-    "startedAt": "2026-11-27T06:44:32.734Z",
+    "workDir": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\data\\mcp\\mcps_fd201946a848c9d465503f744db4f2ca",
+    "pid": 12292,
+    "startedAt": "2026-12-04T05:19:40.555Z",
     "endedAt": null,
     "error": null
   },
   "navigate": {
     "isError": false,
-    "text": "### Ran Playwright code\n```js\nawait page.goto('http://127.0.0.1:4174/');\n```\n### Page\n- Page URL: http://127.0.0.1:4174/\n- Page Title: 演示站\n- Console: 1 errors, 0 warnings\n### Snapshot\n- [Snapshot](.playwright-mcp\\page-2026-11-27T06-44-34-302Z.yml)\n### Events\n- New console entries: .playwright-mcp\\console-2026-11-27T06-44-34-144Z.log#L1"
+    "text": "### Ran Playwright code\n```js\nawait page.goto('http://127.0.0.1:4174/');\n```\n### Page\n- Page URL: http://127.0.0.1:4174/\n- Page Title: 演示站\n- Console: 1 errors, 0 warnings\n### Snapshot\n- [Snapshot](.playwright-mcp\\page-2026-12-04T05-19-42-164Z.yml)\n### Events\n- New console entries: .playwright-mcp\\console-2026-12-04T05-19-41-989Z.log#L1"
   },
   "snapshotExcerpt": "### Page\n- Page URL: http://127.0.0.1:4174/\n- Page Title: 演示站\n- Console: 1 errors, 0 warnings\n### Snapshot\n```yaml\n- generic [active] [ref=e1]:\n  - heading \"演示站\" [level=1] [ref=e2]\n  - paragraph [ref=e3]: 你好，自动化\n  - list [ref=e4]:\n    - listitem [ref=e5]: 第一项\n    - listitem [ref=e6]: 第二项\n    - listitem [ref=e7]: 第三项\n  - generic [ref=e8]:\n    - generic [ref=e9]: 名字\n    - textbox \"名字\" [ref=e10]\n    - generic [ref=e11]: 备注\n    - textbox \"备注\" [ref=e12]\n    - button \"提交\" [ref=e13]\n  - paragraph\n```",
   "negative": {
     "unsafeTool": {
       "error": {
         "code": "CAPABILITY_DISABLED",
-        "message": "不安全工具 browser_run_code_unsafe 默认关闭：需 PW_ENABLE_UNSAFE_TOOLS=1 且请求体 confirm:true（官方描述为 RCE-equivalent）",
-        "requestId": "req_d5db190b-fa1a-4618-9d9e-990014d55a38"
+        "message": "工具「browser_run_code_unsafe」等价于任意代码执行；需设置 PW_ENABLE_UNSAFE_TOOLS=1 后重启服务",
+        "requestId": "req_e81e8ec3-6e11-4f94-b267-8d7f18a3e87f"
       }
     },
     "evaluate": {
       "error": {
         "code": "CAPABILITY_DISABLED",
-        "message": "不安全工具 browser_evaluate 默认关闭：需 PW_ENABLE_UNSAFE_TOOLS=1 且请求体 confirm:true（官方描述为 RCE-equivalent）",
-        "requestId": "req_9b6371e3-e2fc-48f5-a80f-5ec8b7e67f24"
+        "message": "工具「browser_evaluate」等价于任意代码执行；需设置 PW_ENABLE_UNSAFE_TOOLS=1 后重启服务",
+        "requestId": "req_75e6adc5-33d2-4031-a0af-1b3f8f7286fa"
       }
     },
     "unknownTool": {
       "error": {
         "code": "CAPABILITY_DISABLED",
-        "message": "工具不在白名单内：browser_run_anything（仅允许官方 tools/list 实测清单内的工具）",
-        "requestId": "req_aac5d7a4-622f-43cb-947f-7a940f2a2728"
+        "message": "工具「browser_run_anything」不在当前会话的官方 tools/list 中，已拒绝",
+        "requestId": "req_0c56603b-3663-4bc3-bbe1-08fe8189bfb5"
       }
     }
   }

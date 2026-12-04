@@ -272,7 +272,7 @@ export interface Matcher {
   expr: string;
 }
 
-function escapeRegExpSource(value: string): string {
+export function escapeRegExpSource(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 

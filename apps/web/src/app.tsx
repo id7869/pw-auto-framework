@@ -18,6 +18,7 @@ import { RunsPage } from './pages/RunsPage.tsx';
 import { RunDetailPage } from './pages/RunDetailPage.tsx';
 import { RegressionPage } from './pages/RegressionPage.tsx';
 import { AgentsPage } from './pages/AgentsPage.tsx';
+import { CapabilitiesPage } from './pages/CapabilitiesPage.tsx';
 import { HealthPage } from './pages/HealthPage.tsx';
 
 export function App() {
@@ -53,6 +54,8 @@ function renderRoute(route: Route) {
       return <RegressionPage />;
     case 'agents':
       return <AgentsPage />;
+    case 'capabilities':
+      return <CapabilitiesPage />;
     case 'health':
       return <HealthPage />;
     default:

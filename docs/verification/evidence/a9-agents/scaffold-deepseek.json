@@ -1,10 +1,10 @@
 {
-  "id": "scf_7e13d04f3642d58d45392e08b48dcee2",
+  "id": "scf_8e696127b5a2ca2f9f5b213d5ea1057e",
   "loop": null,
   "entry": "deepseek",
   "officialLoop": null,
   "prompts": true,
-  "targetDir": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\agents\\scf_7e13d04f3642d58d45392e08b48dcee2",
+  "targetDir": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\agents\\scf_8e696127b5a2ca2f9f5b213d5ea1057e",
   "status": "completed",
   "command": [],
   "files": [
@@ -32,6 +32,6 @@
   "missing": [],
   "notes": "deepseek 无官方 Playwright loop（officialLoop:null）；未执行 init-agents，已写入框架内与官方 --prompts 同构的 4 个交接模板（source=framework）",
   "error": null,
-  "createdAt": "2026-11-27T06:44:51.100Z",
-  "finishedAt": "2026-11-27T06:44:51.105Z"
+  "createdAt": "2026-12-04T05:20:02.742Z",
+  "finishedAt": "2026-12-04T05:20:02.744Z"
 }

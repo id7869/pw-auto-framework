@@ -1,39 +1,39 @@
 {
-  "id": "run_4ec21168999214f7a4dfa5f24ec0d50e",
+  "id": "run_d525fe7535ea113140a364b08c3549b4",
   "status": "passed",
   "stats": {
     "expected": 1,
     "unexpected": 0,
     "flaky": 0,
     "skipped": 0,
-    "durationMs": 1939
+    "durationMs": 1499
   },
   "items": [
     {
-      "itemKey": "case_fcd8f293c9b0f0b1a672a0557e12872a#row:0",
-      "caseId": "case_fcd8f293c9b0f0b1a672a0557e12872a",
+      "itemKey": "case_555a4606e463353d58e2f66243a8caac#row:0",
+      "caseId": "case_555a4606e463353d58e2f66243a8caac",
       "rowIndex": 0,
-      "title": "A3-特殊字符-1795761790829 [row:0]",
+      "title": "A3-特殊字符-1796361517357 [row:0]",
       "projectName": "pw-auto",
       "outcome": "expected",
-      "durationMs": 812,
+      "durationMs": 727,
       "attempts": [
         {
           "attempt": 0,
           "status": "passed",
-          "durationMs": 812,
-          "startTime": "2026-11-27T06:43:12.644Z",
+          "durationMs": 727,
+          "startTime": "2026-12-04T05:18:38.611Z",
           "error": null,
           "errorHash": "",
           "steps": [
             {
               "title": "步骤 1/2：打开页面",
-              "durationMs": 126,
+              "durationMs": 71,
               "error": null
             },
             {
               "title": "步骤 2/2：断言文本",
-              "durationMs": 66,
+              "durationMs": 43,
               "error": null
             }
           ],

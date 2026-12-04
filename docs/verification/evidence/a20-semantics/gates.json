@@ -4,8 +4,8 @@
     "preview": {
       "error": {
         "code": "SEMANTIC_CYCLE",
-        "message": "业务语义存在循环引用：semantic_877ab559c8da5bf8292b3e2570cd7bbf → semantic_56bed75ef6314588817ccc2a1d204fc6 → semantic_877ab559c8da5bf8292b3e2570cd7bbf",
-        "requestId": "req_068dd3a4-a039-4a8e-93f6-5d60f56aaa68",
+        "message": "业务语义存在循环引用：semantic_7a5ff3d8d4be29ea689d1aa3143f2147 → semantic_2982871cb37abad6f5b30945c90efd11 → semantic_7a5ff3d8d4be29ea689d1aa3143f2147",
+        "requestId": "req_d005894e-ff84-4ce8-be6a-9b50d7de6f09",
         "details": [
           {
             "path": "steps[0].semanticId",
@@ -17,8 +17,8 @@
     "case": {
       "error": {
         "code": "SEMANTIC_CYCLE",
-        "message": "业务语义存在循环引用：semantic_877ab559c8da5bf8292b3e2570cd7bbf → semantic_56bed75ef6314588817ccc2a1d204fc6 → semantic_877ab559c8da5bf8292b3e2570cd7bbf",
-        "requestId": "req_aee068fe-6650-4fd9-9b58-9b3668abb39c",
+        "message": "业务语义存在循环引用：semantic_7a5ff3d8d4be29ea689d1aa3143f2147 → semantic_2982871cb37abad6f5b30945c90efd11 → semantic_7a5ff3d8d4be29ea689d1aa3143f2147",
+        "requestId": "req_9ed350d4-cb17-47db-9d34-a345294b9df5",
         "details": [
           {
             "path": "steps[0].semanticId",
@@ -32,12 +32,12 @@
     "validate": {
       "error": {
         "code": "SEMANTIC_PARAM_MISSING",
-        "message": "调用业务语义「A20-缺参-1795761758825-595」缺少必填实参：path（第 1 步）",
-        "requestId": "req_cff22d8c-d7d2-4639-b1a9-6f5b19414f89",
+        "message": "调用业务语义「A20-缺参-1796361490909-124」缺少必填实参：path（第 1 步）",
+        "requestId": "req_b868024c-5933-4b24-8f13-a741ca575261",
         "details": [
           {
             "path": "steps[0].args.path",
-            "message": "缺少业务语义「A20-缺参-1795761758825-595」的必填参数 path"
+            "message": "缺少业务语义「A20-缺参-1796361490909-124」的必填参数 path"
           }
         ]
       }
@@ -45,12 +45,12 @@
     "run": {
       "error": {
         "code": "SEMANTIC_PARAM_MISSING",
-        "message": "调用业务语义「A20-缺参-1795761758825-595」缺少必填实参：path（第 1 步）",
-        "requestId": "req_69b1cda2-c718-49b5-b152-43f1f6fa4f94",
+        "message": "调用业务语义「A20-缺参-1796361490909-124」缺少必填实参：path（第 1 步）",
+        "requestId": "req_672a90ae-7595-4ca9-b832-370701121020",
         "details": [
           {
             "path": "steps[0].args.path",
-            "message": "缺少业务语义「A20-缺参-1795761758825-595」的必填参数 path"
+            "message": "缺少业务语义「A20-缺参-1796361490909-124」的必填参数 path"
           }
         ]
       }
@@ -60,8 +60,8 @@
     "preview": {
       "error": {
         "code": "SEMANTIC_DEPTH_EXCEEDED",
-        "message": "业务语义嵌套超过 3 层：semantic_d488a2309fe1772e7f16cf5d7d31192c → semantic_842d464595953981f8c41e262aebcc49 → semantic_7cf95e8ad77c20f97505279969547c9f → semantic_8f6a234f18892d2e4775e0910bad8469",
-        "requestId": "req_5c88dfae-1bdd-4cda-b3e2-c8610d685d7c",
+        "message": "业务语义嵌套超过 3 层：semantic_00962ace729fca5dcce52c441d9165d7 → semantic_f4930415115f731807839312513df83c → semantic_3c91f4df2ba59223d6872dcb46e557e4 → semantic_f78a58abc0f7bb12b8ada48bd34da118",
+        "requestId": "req_4c3c2980-58f4-4727-9f60-657d6b90c15c",
         "details": [
           {
             "path": "steps[0].semanticId",
@@ -73,8 +73,8 @@
     "case": {
       "error": {
         "code": "SEMANTIC_DEPTH_EXCEEDED",
-        "message": "业务语义嵌套超过 3 层：semantic_d488a2309fe1772e7f16cf5d7d31192c → semantic_842d464595953981f8c41e262aebcc49 → semantic_7cf95e8ad77c20f97505279969547c9f → semantic_8f6a234f18892d2e4775e0910bad8469",
-        "requestId": "req_1929175b-8e77-410f-98a7-bc03f7f928ec",
+        "message": "业务语义嵌套超过 3 层：semantic_00962ace729fca5dcce52c441d9165d7 → semantic_f4930415115f731807839312513df83c → semantic_3c91f4df2ba59223d6872dcb46e557e4 → semantic_f78a58abc0f7bb12b8ada48bd34da118",
+        "requestId": "req_502e81ad-d406-47fe-96cd-ae02987d3e7a",
         "details": [
           {
             "path": "steps[0].semanticId",
@@ -84,10 +84,10 @@
       }
     },
     "chain": [
-      "semantic_8f6a234f18892d2e4775e0910bad8469",
-      "semantic_7cf95e8ad77c20f97505279969547c9f",
-      "semantic_842d464595953981f8c41e262aebcc49",
-      "semantic_d488a2309fe1772e7f16cf5d7d31192c"
+      "semantic_f78a58abc0f7bb12b8ada48bd34da118",
+      "semantic_3c91f4df2ba59223d6872dcb46e557e4",
+      "semantic_f4930415115f731807839312513df83c",
+      "semantic_00962ace729fca5dcce52c441d9165d7"
     ]
   }
 }

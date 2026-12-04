@@ -1,6 +1,6 @@
 {
   "stepsCase": {
-    "id": "case_57d945aa7ba94e4a00d707274b16f93f",
+    "id": "case_85f69e1e9f4eab635735c4ed13c4b281",
     "validate": {
       "ok": true,
       "compiledSpecPath": null,
@@ -9,38 +9,38 @@
       "warnings": []
     },
     "run": {
-      "id": "run_d6d062bac5a6dd2edf3f833b98c30230",
+      "id": "run_f93d783c897843f48f805bfb52e0a0d9",
       "status": "passed",
       "stats": {
         "expected": 1,
         "unexpected": 0,
         "flaky": 0,
         "skipped": 0,
-        "durationMs": 2163
+        "durationMs": 1518
       }
     }
   },
   "codeCase": {
-    "id": "case_4346c7b704e5e24e5ea46104b938618d",
+    "id": "case_c1b568ab5eebdbbd105713ff0b4190f5",
     "run": {
-      "id": "run_f210972f4164002321ffee619bcc47a5",
+      "id": "run_e203242468bce6c938dc65ff002f5594",
       "status": "passed",
       "stats": {
         "expected": 1,
         "unexpected": 0,
         "flaky": 0,
         "skipped": 0,
-        "durationMs": 2089
+        "durationMs": 1496
       }
     }
   },
   "dataset": {
-    "id": "ds_f3fffd56b9864f66a00a71f9cf0c378f",
+    "id": "ds_296305bf58f7609f3c3f637e66c28972",
     "rows": 2
   },
   "baseline": {
-    "id": "base_f2aa6ce736722157e63a43cbeaa3f6b3",
-    "run": "run_0b280a602bccc5736156f182222e21a1",
+    "id": "base_942a8a7f1d410b4dc1bb11a83ffd15d1",
+    "run": "run_824be1aaf327292ca4abe3966c90a2c0",
     "expected": 2
   },
   "comparison": {

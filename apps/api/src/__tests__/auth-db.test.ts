@@ -66,7 +66,7 @@ function profileInput(name: string, overrides: Record<string, unknown> = {}) {
 }
 
 describe('DB v3 迁移（auth-systems）', () => {
-  it('版本 1..5 全部记录，重复 migrate 幂等（ALTER 不会重复执行）', () => {
+  it('版本 1..6 全部记录，重复 migrate 幂等（ALTER 不会重复执行）', () => {
     const dataDir = makeTempDir();
     dirs.push(dataDir);
     const db = openDatabase(dataDir);
@@ -74,12 +74,12 @@ describe('DB v3 迁移（auth-systems）', () => {
 
     const versions = () =>
       all<{ version: number }>(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version));
-    // v4（semantics）/ v5（nl_generations 目标泛化为 case|semantic）增量后版本为 1..5
-    expect(versions()).toEqual([1, 2, 3, 4, 5]);
+    // v4（semantics）/ v5（nl_generations 目标泛化）/ v6（cases.config_json）增量后版本为 1..6
+    expect(versions()).toEqual([1, 2, 3, 4, 5, 6]);
 
     // 已应用过的迁移再次执行必须直接跳过（否则 ALTER TABLE 会抛 duplicate column name）
     expect(() => migrate(db)).not.toThrow();
-    expect(versions()).toEqual([1, 2, 3, 4, 5]);
+    expect(versions()).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it('关闭后重开（真实重启路径）不重复迁移，表/列/唯一索引齐全', () => {
@@ -94,7 +94,7 @@ describe('DB v3 迁移（auth-systems）', () => {
     const versions = all<{ version: number }>(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) =>
       Number(row.version),
     );
-    expect(versions).toEqual([1, 2, 3, 4, 5]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6]);
 
     const tables = all<{ name: string }>(db, "SELECT name FROM sqlite_master WHERE type = 'table'").map((row) => row.name);
     expect(tables).toEqual(expect.arrayContaining(['systems', 'auth_profiles', 'auth_settings']));

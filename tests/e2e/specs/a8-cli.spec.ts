@@ -4,13 +4,15 @@
  * 对应 docs/acceptance-plan.md §3 A8：
  *  - 独立：cli list / open / snapshot --json / close / kill-all，记录版本、输出与退出码；
  *  - 框架：open→snapshot→close 全链路 exitCode=0；
- *  - 白名单：install-browser / attach 永久拒绝；run-code 需 confirm 且 unsafe 未开仍拒绝；
+ *  - 白名单：install / install-browser 拒绝；run-code 需 confirm 且 unsafe 未开仍拒绝；
+ *    attach 由本机浏览器总开关（PW_AUTH_ALLOW_LOCAL_BROWSER）把守，exec 另与 contracts 取更严者（needsConfirm）；
  *  - 工程纪律：URL 作为 argv 元素传递（含 `&` 不被 shell 拆分），不拼命令行。
  */
 
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
+import { discoverCliCommands } from '../../../packages/automation/src/index.ts';
 import { cliExec, errorCodeOf, http, unwrap } from '../support/api.ts';
 import { saveJson, saveText } from '../support/evidence.ts';
 import { DATA_DIR, FIXTURE_BASE, PLAYWRIGHT_VERSION, WORK_DIR } from '../support/env.ts';
@@ -72,12 +74,18 @@ test.describe('A8 官方 CLI', () => {
     const commands = await http('GET', '/api/v1/cli/commands');
     expect(commands.status).toBe(200);
     const allowList = unwrap<{ allow: string[]; needsConfirm: string[]; deny: string[] }>(commands);
-    expect(allowList.allow.length).toBe(72);
+    // F3：不再按契约快照断言 72/3/3 —— 与**进程内动态目录**（automation 的 discoverCliCommands）逐项比较，
+    // 数量从目录派生（官方 CLI 增删命令时这里自动跟随）。
+    const directory = await discoverCliCommands();
+    expect(allowList.allow).toEqual(directory.allow);
+    expect(allowList.needsConfirm).toEqual(directory.needsConfirm);
+    expect(allowList.deny).toEqual(directory.deny);
+    // t16 口径裁定：attach/detach 是特权操作 → needsConfirm；config-print 恒 deny
+    expect(allowList.needsConfirm).toEqual(expect.arrayContaining(['attach', 'detach']));
+    expect(allowList.deny).toContain('config-print');
+    expect(allowList.allow).not.toContain('attach');
     expect(allowList.allow).toContain('open');
     expect(allowList.allow).toContain('snapshot');
-    // v4（接手 B）：attach 由 deny 移入 needsConfirm——本机浏览器接管通道；实际执行还需 PW_AUTH_ALLOW_LOCAL_BROWSER=1
-    expect(allowList.needsConfirm).toEqual(['run-code', 'eval', 'attach']);
-    expect(allowList.deny).toEqual(['install', 'install-browser', 'config-print']);
 
     // open（URL 含 & 查询串，作为 argv 元素传递）
     const open = await cliExec({ argv: ['open', `${FIXTURE_BASE}/?a=1&b=2`], session });
@@ -109,6 +117,10 @@ test.describe('A8 官方 CLI', () => {
     // v4：默认 PW_AUTH_ALLOW_LOCAL_BROWSER=0 → 403 且提示需显式开启本机浏览器接管
     expect(errorCodeOf(attach)).toBe('CAPABILITY_DISABLED');
     expect(JSON.stringify(attach.body)).toContain('本机浏览器接管');
+    // config-print：不在官方实测目录（automation 目录 unknown），contracts 显式 deny → exec 取更严者一律拒绝
+    const configPrint = await cliExec({ argv: ['config-print'] });
+    expect(configPrint.status).toBe(403);
+    expect(errorCodeOf(configPrint)).toBe('CAPABILITY_DISABLED');
     const unknown = await cliExec({ argv: ['rm-rf', '/'] });
     expect(unknown.status).toBe(403);
     const runCode = await cliExec({ argv: ['run-code', '1+1'] });

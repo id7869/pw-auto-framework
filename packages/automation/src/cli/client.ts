@@ -19,10 +19,16 @@ import {
   CLI_CONFIRM_COMMANDS,
   CLI_DENIED_COMMANDS,
   describeCliCommands,
+  discoverCliCommands,
+  getCliCommandCatalogue,
   isAllowedCliCommand,
   isDeniedCliCommand,
   needsConfirmCliCommand,
+  type CliCommandCatalogue,
 } from './whitelist.ts';
+
+/** 只读探测命令：官方 `--help` / `--version`（不走业务白名单，但仍禁 NUL/绝对路径/..） */
+const CLI_DISCOVERY_ARGV = new Set(['--help', '-h', '--version']);
 
 export interface CliAdapterOptions {
   playwrightCliPath?: string;
@@ -32,6 +38,8 @@ export interface CliAdapterOptions {
   allowedWorkDirRoots?: string[];
   /** 默认读取 PW_ENABLE_UNSAFE_TOOLS=1。 */
   unsafeToolsEnabled?: boolean;
+  /** v2：是否在启动期探测官方命令目录（缺省读 PW_CLI_DISCOVERY，=0 用内置快照兜底）。 */
+  cliDiscovery?: boolean;
   defaultTimeoutMs?: number;
 }
 
@@ -227,6 +235,8 @@ export class CliAdapter {
   private readonly options: CliAdapterOptions;
   private readonly registry: ProcessRegistry;
   private readonly unsafeToolsEnabled: boolean;
+  /** 启动期命令发现（幂等；并发调用共享同一 promise） */
+  private discoveryPromise: Promise<CliCommandCatalogue> | null = null;
 
   constructor(options: CliAdapterOptions = {}) {
     this.options = options;
@@ -236,6 +246,27 @@ export class CliAdapter {
 
   isUnsafeToolsEnabled(): boolean {
     return this.unsafeToolsEnabled;
+  }
+
+  /**
+   * 动态发现官方命令目录（`node <cli.js> cli --help` → 解析 → 缓存一次）。
+   * PW_CLI_DISCOVERY=0 或探测失败 → 内置快照兜底（source=snapshot，绝不「未知即放行」）。
+   */
+  ensureCommandCatalogue(): Promise<CliCommandCatalogue> {
+    if (this.discoveryPromise === null) {
+      this.discoveryPromise = discoverCliCommands({
+        enabled: this.options.cliDiscovery ?? process.env['PW_CLI_DISCOVERY'] !== '0',
+        ...(this.options.playwrightCliPath === undefined
+          ? {}
+          : { cliPath: resolvePlaywrightCli(this.options.playwrightCliPath) }),
+      });
+    }
+    return this.discoveryPromise;
+  }
+
+  /** 当前命令目录（同步；未 ensure 时返回内置快照） */
+  commandCatalogue(): CliCommandCatalogue {
+    return getCliCommandCatalogue();
   }
 
   listCommands(): { allow: string[]; needsConfirm: string[]; deny: string[] } {
@@ -250,8 +281,9 @@ export class CliAdapter {
     const cliPath = resolvePlaywrightCli(this.options.playwrightCliPath);
     const argv = this.validateArgv(request.argv);
     const command = argv[0] as string;
+    const isDiscovery = CLI_DISCOVERY_ARGV.has(command);
 
-    if (needsConfirmCliCommand(command)) {
+    if (!isDiscovery && needsConfirmCliCommand(command)) {
       if (!this.unsafeToolsEnabled) {
         throw new AutomationError(
           'CAPABILITY_DISABLED',
@@ -278,7 +310,8 @@ export class CliAdapter {
     const argvHasJson = argv.some((arg) => arg === '--json' || arg.startsWith('--json='));
     const argvHasRaw = argv.some((arg) => arg === '--raw' || arg.startsWith('--raw='));
     const cliArgv = [cliPath, 'cli', ...(session === null ? [] : [`-s=${session}`]), ...argv];
-    if (!argvHasJson && !argvHasRaw) cliArgv.push('--json');
+    // 帮助/版本输出是纯文本：追加 --json 会让官方 CLI 报未知参数
+    if (!argvHasJson && !argvHasRaw && !isDiscovery) cliArgv.push('--json');
     const echo = [process.execPath, ...cliArgv];
 
     const before = await snapshotFiles(workDir);
@@ -389,13 +422,19 @@ export class CliAdapter {
       argv.push(argument);
     }
     const command = argv[0] as string;
+    if (CLI_DISCOVERY_ARGV.has(command)) {
+      // 只读探测：--help / -h / --version 不经过业务白名单（仍禁 NUL/绝对路径/..）
+      for (const argument of argv) assertSafeArgument(argument);
+      return argv;
+    }
     if (isDeniedCliCommand(command)) {
       throw new AutomationError(
         'CAPABILITY_DISABLED',
         `CLI 命令「${command}」被禁止（安装类副作用 / 连接本机真实浏览器 / 未证实）`,
       );
     }
-    if (!isAllowedCliCommand(command)) {
+    // 需二次确认的命令放行到 exec 的 confirm 闸门（否则 confirm 路径永远不可达）
+    if (!isAllowedCliCommand(command) && !needsConfirmCliCommand(command)) {
       throw new AutomationError(
         'CAPABILITY_DISABLED',
         `CLI 命令「${command}」不在白名单内；允许命令见 GET /api/v1/cli/commands`,

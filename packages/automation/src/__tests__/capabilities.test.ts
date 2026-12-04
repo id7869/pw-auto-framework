@@ -21,8 +21,22 @@ describe('capabilities · 官方入口探测', () => {
     expect(capabilities.cli.available).toBe(true);
     expect(capabilities.cli.allowedCommands).toContain('open');
     expect(capabilities.cli.allowedCommands).toContain('snapshot');
-    expect(capabilities.cli.denied).toEqual(expect.arrayContaining(['install', 'install-browser', 'attach']));
+    // t16 口径裁定：deny = 安装类 + config-print；attach/detach 归入 needsConfirm
+    expect(capabilities.cli.denied).toEqual(['install', 'install-browser', 'install-deps', 'uninstall', 'config-print']);
+    expect(capabilities.cli.needsConfirm).toEqual(['run-code', 'eval', 'attach', 'detach']);
+    expect(capabilities.cli.allowedCommands).not.toContain('attach');
+    // v2：命令目录来源可诊断（本机官方 CLI 可用 → 实测）
+    expect(capabilities.cli.source).toBe('discovered');
+    expect(Object.keys(capabilities.cli.groups).length).toBeGreaterThan(0);
     expect(capabilities.cli.unsafeEnabled).toBe(false);
+    // v2：MCP 工具面 = 入库实测快照
+    expect(capabilities.mcp.toolsSource).toBe('catalogue');
+    expect(capabilities.mcp.toolCount).toBeGreaterThanOrEqual(25);
+    expect(capabilities.mcp.catalogueFingerprint).toMatch(/^sha256:[a-f0-9]{64}$/);
+    // v2：官方对齐摘要
+    expect(capabilities.parity.officialVersion).toBe('1.65.0');
+    expect(capabilities.parity.coverage).toBe(100);
+    expect(capabilities.parity.unclassified).toBe(0);
     expect(capabilities.agents.available).toBe(true);
     expect(capabilities.agents.loops).toHaveLength(6);
     expect(capabilities.unsafeToolsEnabled).toBe(false);

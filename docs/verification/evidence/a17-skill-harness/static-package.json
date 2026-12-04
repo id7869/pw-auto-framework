@@ -1,11 +1,13 @@
 {
   "files": [
     "pw-auto-test\\SKILL.md",
+    "pw-auto-test\\references\\action-catalog.md",
     "pw-auto-test\\references\\agent-handoff.md",
     "pw-auto-test\\references\\api-cheatsheet.md",
     "pw-auto-test\\references\\auth-profiles.md",
     "pw-auto-test\\references\\data-driven.md",
     "pw-auto-test\\references\\harness-matrix.md",
+    "pw-auto-test\\references\\locator-capability.md",
     "pw-auto-test\\references\\nl-to-case.md",
     "pw-auto-test\\references\\troubleshooting.md",
     "pw-auto-test\\references\\workspace-layout.md",
@@ -73,9 +75,9 @@
     }
   ],
   "cli": {
-    "allow": 72,
-    "confirm": 3,
-    "deny": 3
+    "allow": 94,
+    "confirm": 4,
+    "deny": 5
   },
   "harnesses": [
     {

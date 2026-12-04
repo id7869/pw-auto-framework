@@ -18,6 +18,16 @@ export const PLAYWRIGHT_PROJECT_NAME = 'pw-auto';
 /** v4：独立 setup 跑批的项目名（与业务 config 分离，不用 dependencies） */
 export const AUTH_SETUP_PROJECT_NAME = 'setup';
 
+/**
+ * v2：非受信任配置（webServer / globalSetup / globalTeardown）。
+ * 这三个字段能拉起任意进程，因此只有显式设置 PW_ENABLE_UNTRUSTED_CONFIG=1 时才透传。
+ */
+export interface UntrustedPlaywrightConfig {
+  webServer?: unknown;
+  globalSetup?: string;
+  globalTeardown?: string;
+}
+
 export interface PlaywrightConfigInput {
   workspaceDir: string;
   specsDir: string;
@@ -27,6 +37,26 @@ export interface PlaywrightConfigInput {
   options: ResolvedEngineRunOptions;
   /** v4：登录态（只写业务项目 use，绝不进全局 use） */
   auth?: EngineAuthStateOption;
+  /** v2：非受信任配置（默认丢弃，见 UntrustedPlaywrightConfig 注释） */
+  untrusted?: UntrustedPlaywrightConfig;
+}
+
+/** 项目级 use 覆盖 → 官方 config 文本片段（键排序保证确定性） */
+function projectUseEntries(project: NonNullable<ResolvedEngineRunOptions['projects']>[number]): string[] {
+  const use = project.use as Record<string, string | number | boolean | string[]> | undefined;
+  if (use === undefined) return [];
+  return Object.keys(use)
+    .sort((a, b) => a.localeCompare(b))
+    .map((key) => key + ': ' + jsonLiteral(use[key]));
+}
+
+/** 合并项目 use：基准项（browserName/channel/storageState）在前，覆盖项在后 */
+function mergeProjectUse(base: readonly string[], overrides: readonly string[]): string[] {
+  const merged = new Map<string, string>();
+  const keyOf = (entry: string): string => entry.slice(0, entry.indexOf(':'));
+  for (const entry of base) merged.set(keyOf(entry), entry);
+  for (const entry of overrides) merged.set(keyOf(entry), entry);
+  return [...merged.values()];
 }
 
 export interface GeneratedPlaywrightConfig {
@@ -70,6 +100,13 @@ export function buildPlaywrightConfig(input: PlaywrightConfigInput): GeneratedPl
   assertAbsolute('outputDir', input.outputDir);
   assertAbsolute('reportPath', input.reportPath);
   const browser = mapBrowserSelection(input.options.browser);
+  const options = input.options;
+  // v2：运行级 use 覆盖（已按官方 test.use 白名单校验；空对象时输出与 v1 逐字节一致）
+  const runUseEntries = Object.keys(options.use)
+    .sort((a, b) => a.localeCompare(b))
+    .map((key) => key + ': ' + jsonLiteral((options.use as Record<string, unknown>)[key]));
+  // v2：官方 config.expect.timeout（缺省仍是 v1 的 min(5000, caseTimeoutMs)）
+  const expectTimeout = options.expect.timeoutMs ?? Math.min(5000, options.caseTimeoutMs);
 
   const commonUse: string[] = [];
   commonUse.push(`headless: ${input.options.headed ? 'false' : 'true'}`);
@@ -81,6 +118,7 @@ export function buildPlaywrightConfig(input: PlaywrightConfigInput): GeneratedPl
     if (input.options.proxy.bypass !== undefined) proxyParts.push(`bypass: ${jsonLiteral(input.options.proxy.bypass)}`);
     commonUse.push(`proxy: { ${proxyParts.join(', ')} }`);
   }
+  commonUse.push(...runUseEntries);
 
   const projectUse: string[] = [`browserName: ${jsonLiteral(browser.browserName)}`];
   if (browser.channel !== undefined) projectUse.push(`channel: ${jsonLiteral(browser.channel)}`);
@@ -104,16 +142,41 @@ export function buildPlaywrightConfig(input: PlaywrightConfigInput): GeneratedPl
   lines.push(`  testDir: ${jsonLiteral(input.specsDir)},`);
   lines.push(`  outputDir: ${jsonLiteral(input.outputDir)},`);
   lines.push(`  timeout: ${input.options.caseTimeoutMs},`);
-  lines.push(`  expect: { timeout: ${Math.min(5000, input.options.caseTimeoutMs)} },`);
+  lines.push(`  expect: { timeout: ${expectTimeout} },`);
   lines.push(`  retries: ${input.options.retries},`);
   lines.push(`  workers: ${input.options.workers},`);
   lines.push(`  fullyParallel: ${input.options.workers > 1 ? 'true' : 'false'},`);
+  // v2：分片 / 重复 / 失败上限 / forbid-only / 全局超时（缺省值不输出任何行 → 零回归）
+  if (options.shard !== null) {
+    lines.push(`  shard: { current: ${options.shard.current}, total: ${options.shard.total} },`);
+  }
+  if (options.repeatEach !== 1) lines.push(`  repeatEach: ${options.repeatEach},`);
+  if (options.maxFailures !== 0) lines.push(`  maxFailures: ${options.maxFailures},`);
+  if (options.forbidOnly) lines.push('  forbidOnly: true,');
+  if (options.globalTimeout !== 0) lines.push(`  globalTimeout: ${options.globalTimeout},`);
   lines.push(`  failOnFlakyTests: ${input.options.failOnFlaky ? 'true' : 'false'},`);
   lines.push(`  reporter: [${reporterParts.join(', ')}],`);
   lines.push(`  use: { ${commonUse.join(', ')} },`);
   lines.push('  projects: [');
-  lines.push(`    { name: ${jsonLiteral(PLAYWRIGHT_PROJECT_NAME)}, use: { ${projectUse.join(', ')} } },`);
+  if (options.projects.length === 0) {
+    lines.push(`    { name: ${jsonLiteral(PLAYWRIGHT_PROJECT_NAME)}, use: { ${projectUse.join(', ')} } },`);
+  } else {
+    // v2：项目矩阵（每项都是业务项目；登录态仍只挂业务项目 use）
+    for (const project of options.projects) {
+      const merged = mergeProjectUse(projectUse, projectUseEntries(project));
+      lines.push(`    { name: ${jsonLiteral(project.name)}, use: { ${merged.join(', ')} } },`);
+    }
+  }
   lines.push('  ],');
+  // v2：非受信任配置默认丢弃（webServer/globalSetup/globalTeardown 可执行任意进程）
+  const untrusted = input.untrusted;
+  if (untrusted !== undefined && process.env['PW_ENABLE_UNTRUSTED_CONFIG'] === '1') {
+    if (untrusted.globalSetup !== undefined) lines.push(`  globalSetup: ${jsonLiteral(untrusted.globalSetup)},`);
+    if (untrusted.globalTeardown !== undefined) {
+      lines.push(`  globalTeardown: ${jsonLiteral(untrusted.globalTeardown)},`);
+    }
+    if (untrusted.webServer !== undefined) lines.push(`  webServer: ${JSON.stringify(untrusted.webServer)},`);
+  }
   lines.push('});');
   lines.push('');
 

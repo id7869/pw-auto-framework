@@ -1,5 +1,5 @@
 {
-  "cwd": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\work\\init-agents-1795761891171",
+  "cwd": "C:\\Users\\chengyx\\AppData\\Local\\Temp\\pw-e2e-acceptance\\work\\init-agents-1796361602779",
   "command": [
     "C:\\Program Files\\nodejs\\node.exe",
     "C:\\dsh-workspace\\branch1\\pw-auto-framework\\node_modules\\.pnpm\\@playwright+test@1.65.0\\node_modules\\@playwright\\test\\cli.js",

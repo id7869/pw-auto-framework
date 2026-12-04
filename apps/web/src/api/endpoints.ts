@@ -40,7 +40,9 @@ import type {
   NlGenerationStatus,
   NlSource,
   NlSpecPreview,
+  McpToolCatalogue,
   PageResult,
+  ParityReport,
   Run,
   RunCreateRequest,
   RunItem,
@@ -596,6 +598,17 @@ export class Api {
 
   closeMcpSession(sessionId: string): Promise<ApiResult<void>> {
     return this.client.delete<void>(`/api/v1/mcp/sessions/${seg(sessionId)}`);
+  }
+
+  // ── v2 官方对齐度量（只读；契约见 api-contract §1.x） ──────────────
+  /** 官方对齐度量：覆盖率 / 未归类 / 明确不做 / 计数 / 指纹 */
+  parity(): Promise<ApiResult<ParityReport>> {
+    return this.client.get<ParityReport>('/api/v1/parity');
+  }
+
+  /** 官方 MCP 工具目录快照（catalogue | discovered） */
+  mcpTools(): Promise<ApiResult<McpToolCatalogue>> {
+    return this.client.get<McpToolCatalogue>('/api/v1/mcp/tools');
   }
 
   // ── §9 CLI 执行 ────────────────────────────────────────────────────

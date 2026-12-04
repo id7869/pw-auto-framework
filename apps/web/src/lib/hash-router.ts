@@ -16,6 +16,7 @@ export type RouteName =
   | 'regression'
   | 'systems'
   | 'agents'
+  | 'capabilities'
   | 'health'
   | 'not-found';
 
@@ -35,6 +36,7 @@ export type Route =
   | { name: 'regression'; comparisonId?: string; baselineId?: string; query: RouteQuery }
   | { name: 'systems'; systemId?: string; query: RouteQuery }
   | { name: 'agents'; query: RouteQuery }
+  | { name: 'capabilities'; query: RouteQuery }
   | { name: 'health'; query: RouteQuery }
   | { name: 'not-found'; path: string; query: RouteQuery };
 
@@ -54,6 +56,7 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/runs', label: '运行记录', description: '实时状态、结果与产物', routeNames: ['runs', 'run-detail'] },
   { path: '/regression', label: '回归对比', description: '基线与差异分析', routeNames: ['regression'] },
   { path: '/agents', label: 'Agent 交接', description: 'MCP / CLI / 官方 Agent', routeNames: ['agents'] },
+  { path: '/capabilities', label: '能力对齐', description: '官方能力清单、MCP 工具与 CLI 命令', routeNames: ['capabilities'] },
   { path: '/health', label: '设置与健康', description: '连接状态与执行环境', routeNames: ['health'] },
 ];
 
@@ -134,6 +137,7 @@ export function parseRoute(hash: string): Route {
     return { name: 'systems', ...(systemId ? { systemId } : {}), query };
   }
   if (segments.length === 1 && segments[0] === 'agents') return { name: 'agents', query };
+  if (segments.length === 1 && segments[0] === 'capabilities') return { name: 'capabilities', query };
   if (segments.length === 1 && segments[0] === 'health') return { name: 'health', query };
   return { name: 'not-found', path: `/${segments.join('/')}`, query };
 }
@@ -205,6 +209,8 @@ export function routeTitle(route: Route): string {
       return '被测系统';
     case 'agents':
       return 'Agent 交接';
+    case 'capabilities':
+      return '能力对齐';
     case 'health':
       return '设置与健康';
     default:

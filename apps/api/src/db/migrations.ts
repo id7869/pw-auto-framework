@@ -417,4 +417,14 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_nl_generations_status ON nl_generations(status, created_at DESC)`,
     ],
   },
+  {
+    version: 6,
+    name: 'case-config',
+    statements: [
+      // v2 用例级原生配置（官方 test.use / configure 的可选声明）：整段 JSON 存一列。
+      // NOT NULL DEFAULT '{}' 让老库升级后既有行天然得到「未配置」语义（GET 回显 config={}），
+      // 且不触碰 steps/code 等任何既有列 —— 老用例行为逐字节不变。
+      `ALTER TABLE cases ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}'`,
+    ],
+  },
 ];

@@ -77,7 +77,13 @@ function createFakeSurfaces(): SurfaceBundle {
         return {
           serverInfo: { name: 'Playwright', version: '1.65.0' },
           protocolVersion: '2025-06-18',
-          tools: [{ name: 'browser_navigate' }, { name: 'browser_snapshot' }],
+          // t12：放行以会话 tools/list 为准，故把用例会用到的官方工具都暴露出来（unsafe 仍需开关+confirm）
+          tools: [
+            { name: 'browser_navigate' },
+            { name: 'browser_snapshot' },
+            { name: 'browser_mouse_move_xy' },
+            { name: 'browser_run_code_unsafe' },
+          ],
           pid: 4242,
         };
       },
@@ -308,7 +314,7 @@ describe('MCP 会话（官方 playwright mcp 适配面）', () => {
     expect(session.serverInfo.name).toBe('Playwright');
     expect(session.protocolVersion).toBe('2025-06-18');
     expect(session.caps).toEqual(['testing', 'storage', 'network']);
-    expect(session.tools).toHaveLength(2);
+    expect(session.tools).toHaveLength(4);
     expect(session.pid).toBe(4242);
     expect(session.workDir).toContain('mcp');
 
@@ -478,8 +484,8 @@ describe('CLI 执行（官方 playwright cli 适配面）', () => {
     );
     expect(commands.status).toBe(200);
     expect(commands.body.data.allow.length).toBeGreaterThanOrEqual(60);
-    // v4（接手 A）：attach 由 deny 移入 needsConfirm（本机浏览器接管通道；实际执行还需 PW_AUTH_ALLOW_LOCAL_BROWSER=1）
-    expect(commands.body.data.needsConfirm).toEqual(['run-code', 'eval', 'attach']);
+    // 瘦适配面（无 discoverCommands）→ 回退 contracts 离线快照：attach/detach 走 needsConfirm
+    expect(commands.body.data.needsConfirm).toEqual(['run-code', 'eval', 'attach', 'detach']);
     expect(commands.body.data.deny).toEqual(['install', 'install-browser', 'config-print']);
 
     const ok = await call<{ data: { exitCode: number; stdout: string } }>(api.baseUrl, 'POST', '/api/v1/cli/exec', {

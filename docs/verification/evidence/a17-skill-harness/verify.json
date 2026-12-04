@@ -2,7 +2,7 @@
   "ok": true,
   "skillDir": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test",
   "apiBase": "http://127.0.0.1:8787",
-  "checkedAt": "2026-11-27T06:40:59.612Z",
+  "checkedAt": "2026-12-04T05:16:52.258Z",
   "checks": [
     {
       "name": "skill-file:SKILL.md",
@@ -43,6 +43,16 @@
       "name": "skill-file:references/workspace-layout.md",
       "ok": true,
       "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\workspace-layout.md"
+    },
+    {
+      "name": "skill-file:references/locator-capability.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\locator-capability.md"
+    },
+    {
+      "name": "skill-file:references/action-catalog.md",
+      "ok": true,
+      "detail": "C:\\dsh-workspace\\branch1\\pw-auto-framework\\skills\\pw-auto-test\\references\\action-catalog.md"
     },
     {
       "name": "skill-file:scripts/api.mjs",
@@ -117,7 +127,7 @@
     {
       "name": "SKILL.md:<=400-lines",
       "ok": true,
-      "detail": "实际 215 行"
+      "detail": "实际 239 行"
     },
     {
       "name": "SKILL.md:frontmatter",
@@ -152,7 +162,7 @@
     {
       "name": "framework:health",
       "ok": true,
-      "detail": "{\"status\":\"ok\",\"uptimeMs\":93860,\"db\":\"ok\",\"version\":\"0.1.0\"}"
+      "detail": "{\"status\":\"ok\",\"uptimeMs\":88625,\"db\":\"ok\",\"version\":\"0.1.0\"}"
     },
     {
       "name": "framework:meta",

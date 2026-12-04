@@ -119,9 +119,18 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     logger('warn', `官方能力 ${name} 不可用：${reason}`);
   }
 
+  if (config.enableUntrustedConfig) {
+    logger(
+      'warn',
+      'PW_ENABLE_UNTRUSTED_CONFIG=1：run 级 webServer/globalSetup/globalTeardown 将透传进生成的 playwright.config（case.config 不受影响）',
+    );
+  }
+
   const nl = new NlService({ db, config, engine });
   // v5：语义服务只依赖 db/engine/nl（生成任务由 NlGenerationService 的 *ForTarget 承担，避免构造环）
   const semantics = new SemanticService({ db, engine, nl });
+  // v2：case.config 的 use/projects 属普通官方测试配置（键由 contracts 白名单约束），默认即可用；
+  // PW_ENABLE_UNTRUSTED_CONFIG 只作用于 run 级 webServer/globalSetup/globalTeardown。
   const cases = new CaseService({ db, engine, nl });
   const datasets = new DatasetService(db);
   const suites = new SuiteService(db);
@@ -136,6 +145,7 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     dataDir: config.dataDir,
     enableUnsafeTools: config.enableUnsafeTools,
     authAllowLocalBrowser: config.authAllowLocalBrowser,
+    cliDiscovery: config.cliDiscovery,
     log: (message) => logger('info', message),
   });
   const auth = new AuthService({
@@ -179,6 +189,7 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     dataDir: config.dataDir,
     enableUnsafeTools: config.enableUnsafeTools,
     maxSessions: config.mcpMaxSessions,
+    defaultCaps: config.mcpDefaultCaps,
     log: (message) => logger('info', message),
   });
   runs.recover();

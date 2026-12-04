@@ -63,7 +63,7 @@ NL 是**生成输入**，不是第三种 `mode`：`POST /cases` 仍创建 `steps
    同用例已有活跃任务会 `409 NL_GENERATION_CONFLICT`；确需重来用 `force:true`（取消旧任务）。
 5. **领取**：`GET /api/v1/nl/generations?status=queued` → `POST /api/v1/nl/generations/{id}/claim {leaseSeconds}` → 使用返回的 `leaseId`。
    租约默认 120s，超时可重新 claim（同一任务最多 3 次）。
-6. **探索（可选但推荐）**：创建框架 MCP 会话 `POST /api/v1/mcp/sessions`（默认 caps `testing,storage,network`，headless）→ 只用
+6. **探索（默认必做，D10）**：创建框架 MCP 会话 `POST /api/v1/mcp/sessions`（默认 caps `testing,storage,network`，headless）→ 只用
    **28 个官方白名单工具**（`browser_navigate`/`browser_snapshot`/`browser_find`/`browser_click`/`browser_verify_*` 等）→ 关闭会话。
    **禁止** `browser_run_code_unsafe`、`browser_evaluate`、任何 `*_xy`/mouse unsafe 工具（需 `PW_ENABLE_UNSAFE_TOOLS=1` + `confirm`，本 skill 一律不用）。
 7. **生成 steps（模型由 harness 提供）**：按 `references/agent-handoff.md` 使用官方模板：
@@ -94,6 +94,28 @@ NL 是**生成输入**，不是第三种 `mode`：`POST /cases` 仍创建 `steps
 3. 破坏性改参数 → `409 NL_STALE`（消息含「影响 N 个用例」），先修调用点再 `force`；删除仍被引用 → `409 SEMANTIC_IN_USE`；
 4. 失败归因：报告里父步骤 `业务语义 <name>` 下的失败 = 语义问题 → 改语义 NL 重新生成/accept，再重跑
    （`--heal` 可自动归因并重排生成任务）。完整口径见仓库 `docs/SEMANTICS.md`。
+
+**默认执行链路（D10：MCP 探路 → steps 优先 → code 只兜底）**：
+
+1. **探索必做**：生成 steps 之前，先用框架 MCP 会话拿页面事实（`browser_navigate`/`browser_snapshot`/`browser_find`/真实 locator），
+   把「页面结构 + 可用的 role/name/testId/label」写进 plan。**没有 MCP 事实的 steps 一律视为猜测，不得直接 submit。**
+2. **默认 steps**：一律 `mode:"steps"`，按 planner → generator → healer 走 nlg 契约（claim → submit → accept → validate → run）。
+3. **降级 code 仅限「不可声明化」能力**（共 7 类，完整判定见 `references/locator-capability.md`）：
+   - 任意 JS 执行：`evaluate` / `waitForFunction` / `addInitScript`（官方安全边界，steps 永不暴露 JS）；
+   - 运行时数据驱动的**动态循环/分支**（次数或分支取决于运行期读到的页面数据）；
+   - **自定义 fixture** 及其依赖注入；
+   - `expect.poll` 之类的轮询断言；
+   - **HAR 精细编辑**（`routeFromHAR` 的按请求改写）；
+   - `webServer` / `globalSetup` / `globalTeardown` 级别的编排（框架不代管被测服务与全局钩子）；
+   - 上述之外的**其余能力已全部结构化**：右击、文件上传、拖拽、派发事件、键盘鼠标原语、iframe、多标签页、
+     网络拦截（route/unroute）、`.first()/.nth()/.last()/.filter()/.and()/.or()` 与子定位、22 条断言（含 soft）、
+     等待/存储/仿真/取证/API 请求 —— **一律写 steps（73 个动作见 `references/action-catalog.md`），不得降级**。
+4. **定位失败不得降级**：找不到元素、超时、等待不足、同名元素重复，都是**勘探不足**，一律回到 MCP 重新取事实并
+   **修正 steps 定位**（换 role/testId/label、加 `exact`、用 pipeline 的 `filter/nth` 收窄）；不得用 code 掩盖。
+5. **混合优于整条降级**：同一业务用例拆成「steps 段（保留 stepOrigin 与 accept 门禁）+ code 段（承担能力缺口）」，
+   共享登录态与数据集；报告里分别给出两段的通过率与耗时。
+6. **降级必须留痕**：在 plan 的「降级」小节与被跳过的 NL 行上产出 `NL_UNSUPPORTED_ACTION`/`NL_TARGET_AMBIGUOUS`/`NL_LINE_UNMAPPED` 告警，
+   并在报告里写明「X 行走 steps、Y 行降级 code」，不得只报总数。
 
 ## 3. API 速查（完整样例见 references/api-cheatsheet.md）
 
@@ -205,6 +227,8 @@ node scripts/workspace.mjs apply --root="..." --on-conflict=skip --generate=sema
 ## 9. 参考文件
 
 - `references/nl-to-case.md`：NL 书写规则/动词映射/告警码
+- `references/locator-capability.md`：**官方定位 API ↔ steps 映射（12 族 + 8 个管道算子）+ 组合范式 + 已知陷阱 + 降级判定**
+- `references/action-catalog.md`：**73 个动作的字段/官方 API/示例（由 contracts 生成，`gen-parity-report.mjs --check` 门禁）**
 - `references/api-cheatsheet.md`：端点、请求体、错误码
 - `references/data-driven.md`：数据集、逐行报告
 - `references/agent-handoff.md`：planner/generator/healer 与官方模板来源

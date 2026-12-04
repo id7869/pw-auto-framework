@@ -1,42 +1,39 @@
 /**
- * 步骤模型与步骤级校验（编译期强制规则）。
- * 权威来源：docs/api-contract.md §2.2「步骤级约束」与附录 A.3。
+ * 步骤模型与步骤级校验（v2：**元数据驱动**）。
  *
- * 本文件只做**纯函数校验**，不触碰 Playwright、不执行任何代码；
- * 编译（生成 .spec.ts）由 packages/automation 负责，apps/api 只做入库前拦截。
+ * 权威来源：docs/api-contract.md §2.2「步骤级约束」与附录 A.3；动作真相在 actions.ts。
+ * 本文件只做**纯函数校验**，不触碰 Playwright、不执行任何代码；编译（生成 .spec.ts）由
+ * packages/automation 负责，apps/api 只做入库前拦截。
+ *
+ * v2 变更（纯增量）：
+ * - 校验不再写 18 个 case 的 switch，统一由 ACTION_META 的字段规则驱动（新增动作只改 actions.ts）；
+ * - 新增 strictMode（strict/first/last）；
+ * - collectStepVariables 改为递归深扫描整步 JSON（pipeline / files / headers 里的 {{列}} 都能收集到）；
+ * - 新增 XPATH_SELECTOR 警告（与既有 CSS_SELECTOR 同级，只警告不阻断）。
  */
 
 import { z } from 'zod';
-import { describeTarget, targetSchema } from './target.ts';
+import {
+  ACTION_META,
+  GENERIC_FIELD_RULES,
+  STEP_ACTIONS,
+  stepActionSchema,
+  STRICT_MODES,
+  type ActionFieldRule,
+  type ActionMeta,
+  type StepAction,
+} from './actions.ts';
+import { describeTarget, targetSchema, validateTarget, type Target } from './target.ts';
 
-export const STEP_ACTIONS = [
-  'goto',
-  'click',
-  'dblclick',
-  'fill',
-  'press',
-  'select',
-  'check',
-  'uncheck',
-  'hover',
-  'waitFor',
-  'expectVisible',
-  'expectText',
-  'expectValue',
-  'expectURL',
-  'expectTitle',
-  'screenshot',
-  'setViewport',
-  // v5 增量：业务语义（多步骤组合复用）；引用在编译期内联展开，不新增 Playwright API
-  'semantic',
-] as const;
-
-export type StepAction = (typeof STEP_ACTIONS)[number];
-
-export const stepActionSchema = z.enum(STEP_ACTIONS);
+export { STEP_ACTIONS, stepActionSchema };
+export type { StepAction };
 
 export const WAIT_FOR_STATES = ['visible', 'hidden', 'attached', 'detached'] as const;
 export type WaitForState = (typeof WAIT_FOR_STATES)[number];
+
+/** 官方 page.waitForLoadState 的取值 */
+export const LOAD_STATES = ['load', 'domcontentloaded', 'networkidle'] as const;
+export type LoadState = (typeof LOAD_STATES)[number];
 
 /**
  * 业务语义参数名 / 引用 args 键的合法格式（v5 增量）。
@@ -50,6 +47,8 @@ export const stepSchema = z
     action: stepActionSchema,
     label: z.string().max(200).optional(),
     target: targetSchema.optional(),
+    /** v2：第二个目标（dragTo 的拖拽终点） */
+    targetTo: targetSchema.optional(),
     value: z.string().max(8192).optional(),
     url: z.string().max(4096).optional(),
     key: z.string().max(64).optional(),
@@ -63,13 +62,49 @@ export const stepSchema = z
     semanticId: z.string().min(1).max(160).optional(),
     /** v5 增量（业务语义）：实参映射（键 = 语义 params.name；值可含 {{列}} 变量） */
     args: z.record(z.string().min(1).max(64), z.string().max(8192)).optional(),
+    // ---------------------------------------------------------------- v2 增量
+    /** strict mode 处理：strict（默认，冲突即失败）/ first / last */
+    strictMode: z.enum(STRICT_MODES).optional(),
+    /** 软断言：失败只记录，不中断用例 */
+    soft: z.boolean().optional(),
+    button: z.enum(['left', 'right', 'middle']).optional(),
+    clickCount: z.number().int().min(1).max(3).optional(),
+    delayMs: z.number().int().min(0).max(5000).optional(),
+    /** 文件上传路径（1..10 个，支持 {{列}} 变量） */
+    files: z.array(z.string().min(1).max(1024)).min(1).max(10).optional(),
+    method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']).optional(),
+    headers: z.record(z.string().min(1).max(128), z.string().max(4096)).optional(),
+    body: z.string().max(65536).optional(),
+    expectedStatus: z.number().int().min(100).max(599).optional(),
+    count: z.number().int().min(0).max(10000).optional(),
+    routeAction: z.enum(['fulfill', 'abort', 'continue', 'fallback']).optional(),
+    routeStatus: z.number().int().min(100).max(599).optional(),
+    routeBody: z.string().max(65536).optional(),
+    routeContentType: z.string().max(128).optional(),
+    eventType: z.string().min(1).max(64).optional(),
+    eventInit: z.string().max(8192).optional(),
+    loadState: z.enum(LOAD_STATES).optional(),
+    colorScheme: z.enum(['light', 'dark', 'no-preference']).optional(),
+    reducedMotion: z.enum(['reduce', 'no-preference']).optional(),
+    forcedColors: z.enum(['active', 'none']).optional(),
+    media: z.enum(['screen', 'print']).optional(),
+    offline: z.boolean().optional(),
+    dialogAction: z.enum(['accept', 'dismiss']).optional(),
+    tabIndex: z.number().int().min(0).max(20).optional(),
+    savePath: z.string().min(1).max(1024).optional(),
+    path: z.string().min(1).max(1024).optional(),
+    attachName: z.string().min(1).max(200).optional(),
+    contentType: z.string().min(1).max(128).optional(),
+    name: z.string().min(1).max(128).optional(),
+    x: z.number().int().min(-10000).max(10000).optional(),
+    y: z.number().int().min(-10000).max(10000).optional(),
   })
   .strict();
 
 export type Step = z.infer<typeof stepSchema>;
 
-/** 校验问题：code 只允许这三个（与 api-contract §2.2/§2.8 的错误码一致） */
-export const STEP_ISSUE_CODES = ['INVALID_STEP', 'UNKNOWN_COLUMN', 'CSS_SELECTOR'] as const;
+/** 校验问题 code（v2 新增 XPATH_SELECTOR，与 CSS_SELECTOR 同级） */
+export const STEP_ISSUE_CODES = ['INVALID_STEP', 'UNKNOWN_COLUMN', 'CSS_SELECTOR', 'XPATH_SELECTOR'] as const;
 export type StepIssueCode = (typeof STEP_ISSUE_CODES)[number];
 
 export interface StepIssue {
@@ -92,73 +127,73 @@ export function extractVariables(text: string | undefined | null): string[] {
   return found;
 }
 
-/** 收集一个步骤引用的全部变量（覆盖所有可含变量的字符串字段） */
+/**
+ * 收集一个步骤引用的全部变量（v2：**递归深扫描整步 JSON**）。
+ * 覆盖 value/url/key/label、target 内所有文本、pipeline 的 hasText、files 数组、headers 值、args 值——
+ * 新增字段无需再改这里。
+ */
 export function collectStepVariables(step: Step): string[] {
-  const texts: (string | undefined)[] = [step.value, step.url, step.label, step.key];
-  if (step.target) {
-    switch (step.target.by) {
-      case 'role':
-        texts.push(step.target.role, step.target.name);
-        break;
-      case 'testId':
-        texts.push(step.target.testId);
-        break;
-      case 'css':
-        texts.push(step.target.selector);
-        break;
-      default:
-        texts.push(step.target.text);
-    }
-  }
-  // v5：semantic 步骤的实参值同样可引用数据集列（{{列名}}）
-  if (step.args) texts.push(...Object.values(step.args));
   const variables: string[] = [];
-  for (const text of texts) {
-    for (const name of extractVariables(text)) {
-      if (!variables.includes(name)) variables.push(name);
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string') {
+      for (const name of extractVariables(value)) if (!variables.includes(name)) variables.push(name);
+      return;
     }
-  }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      for (const key of Object.keys(value)) visit((value as Record<string, unknown>)[key]);
+    }
+  };
+  visit(step);
   return variables;
 }
 
-/** 步骤的默认 test.step 标题（缺省 label 时由 action + target 自动生成） */
+/** 步骤的可读标题（元数据驱动：动作中文名 + 目标 + 关键字段） */
 export function describeStep(step: Step): string {
-  switch (step.action) {
-    case 'goto':
-      return `打开 ${step.url ?? ''}`.trim();
-    case 'screenshot':
-      return '截图';
-    case 'setViewport':
-      return `设置视口 ${step.width ?? '?'}×${step.height ?? '?'}`;
-    case 'expectURL':
-      return `期望 URL ${step.url ?? step.value ?? ''}`.trim();
-    case 'expectTitle':
-      return `期望标题 ${step.value ?? ''}`.trim();
-    case 'press':
-      return step.target ? `在 ${describeTarget(step.target)} 按键 ${step.key ?? ''}`.trim() : `页面按键 ${step.key ?? ''}`.trim();
-    case 'waitFor':
-      return `等待 ${step.target ? describeTarget(step.target) : '页面'} 状态 ${step.state ?? 'visible'}`;
-    case 'semantic':
-      return `业务语义 ${step.semanticId ?? ''}`.trim();
-    default:
-      return `${step.action} ${describeTarget(step.target)}`.trim();
-  }
+  const meta = ACTION_META[step.action];
+  if (!meta) return `${step.action} ${step.target ? describeTarget(step.target) : ''}`.trim();
+  const head = meta.target === 'none' ? meta.label : `${meta.label} ${describeTarget(step.target)}`.trim();
+  const detail = describeStepDetail(step, meta);
+  return detail ? `${head} ${detail}`.trim() : head;
 }
+
+function describeStepDetail(step: Step, meta: ActionMeta): string {
+  const required = meta.fields.filter((rule) => rule.required === true);
+  const parts: string[] = [];
+  for (const rule of required) {
+    const value = (step as Record<string, unknown>)[rule.name];
+    if (value === undefined || value === null) continue;
+    if (rule.name === 'targetTo') continue;
+    const rendered = Array.isArray(value) ? value.join(',') : String(value);
+    parts.push(required.length === 1 ? rendered : `${rule.name}=${rendered}`);
+  }
+  return parts.join(' ');
+}
+
+// ---------------------------------------------------------------------------
+// 校验（元数据驱动）
+// ---------------------------------------------------------------------------
 
 function isVariableUrl(url: string): boolean {
   return url.includes('{{');
 }
 
-/** goto/expectURL 的 URL 协议校验：含变量时延到运行时（由引擎按行值校验） */
-function checkUrlScheme(url: string, path: string, stepId: string, issues: StepIssue[]): void {
-  if (isVariableUrl(url)) return;
-  let parsed: URL;
+/** URL 协议校验：含变量时延到运行时（由引擎按行值校验） */
+function checkUrlScheme(value: string, path: string, stepId: string, issues: StepIssue[], stepIndex: number, action: string): void {
+  if (isVariableUrl(value)) return;
+  let parsed: URL | null = null;
   try {
-    parsed = new URL(url);
+    parsed = new URL(value);
   } catch {
+    parsed = null;
+  }
+  if (parsed === null) {
     issues.push({
       code: 'INVALID_STEP',
-      message: `第 ${path} 的 URL 不是合法绝对地址：${url}`,
+      message: `第 ${stepIndex + 1} 步（${action}）的 URL 不是合法绝对地址：${value}`,
       path,
       stepId,
     });
@@ -167,16 +202,218 @@ function checkUrlScheme(url: string, path: string, stepId: string, issues: StepI
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     issues.push({
       code: 'INVALID_STEP',
-      message: `第 ${path} 的 URL 只允许 http/https（官方浏览器不支持 file:// 等协议）：${url}`,
+      message: `第 ${stepIndex + 1} 步（${action}）的 URL 只允许 http/https（官方浏览器不支持 file:// 等协议）：${value}`,
       path,
       stepId,
     });
   }
 }
 
+interface FieldIssueContext {
+  readonly step: Step;
+  readonly rule: ActionFieldRule;
+  readonly path: string;
+  readonly stepId: string;
+  readonly stepIndex: number;
+  readonly action: string;
+  readonly issues: StepIssue[];
+}
+
+function pushFieldIssue(context: FieldIssueContext, message: string): void {
+  context.issues.push({ code: 'INVALID_STEP', message, path: context.path, stepId: context.stepId });
+}
+
+/** 单字段校验（必填 / 枚举 / 长度 / 数值范围 / 数组 / 键名模式 / URL 格式） */
+function validateFieldRule(context: FieldIssueContext): void {
+  const { step, rule } = context;
+  const raw = (step as Record<string, unknown>)[rule.name];
+  const label = `第 ${context.stepIndex + 1} 步（${context.action}）`;
+
+  if (raw === undefined || raw === null) {
+    if (rule.required === true) {
+      pushFieldIssue(context, `${label}缺少 ${rule.name}${rule.note ? `（${rule.note}）` : ''}`);
+    }
+    return;
+  }
+
+  if (rule.enumValues !== undefined) {
+    if (typeof raw !== 'string' || !rule.enumValues.includes(raw)) {
+      pushFieldIssue(context, `${label}的 ${rule.name} 非法：${String(raw)}（只允许 ${rule.enumValues.join(' / ')}）`);
+    }
+    return;
+  }
+  if (typeof raw === 'number') {
+    if (rule.min !== undefined && raw < rule.min) pushFieldIssue(context, `${label}的 ${rule.name} 不能小于 ${rule.min}：${raw}`);
+    if (rule.max !== undefined && raw > rule.max) pushFieldIssue(context, `${label}的 ${rule.name} 不能大于 ${rule.max}：${raw}`);
+    return;
+  }
+  if (typeof raw === 'boolean') return;
+  if (typeof raw === 'string') {
+    if (rule.maxLength !== undefined && raw.length > rule.maxLength) {
+      pushFieldIssue(context, `${label}的 ${rule.name} 超过长度上限 ${rule.maxLength}：${raw.length}`);
+      return;
+    }
+    if (rule.minLength !== undefined && raw.length < rule.minLength) {
+      pushFieldIssue(context, `${label}的 ${rule.name} 长度不足 ${rule.minLength}`);
+      return;
+    }
+    if (rule.format === 'absoluteUrl') {
+      checkUrlScheme(raw, context.path, context.stepId, context.issues, context.stepIndex, context.action);
+    }
+    return;
+  }
+  if (Array.isArray(raw)) {
+    if (rule.minLength !== undefined && raw.length < rule.minLength) {
+      pushFieldIssue(context, `${label}的 ${rule.name} 至少需要 ${rule.minLength} 项`);
+    }
+    if (rule.maxLength !== undefined && raw.length > rule.maxLength) {
+      pushFieldIssue(context, `${label}的 ${rule.name} 最多允许 ${rule.maxLength} 项`);
+    }
+    return;
+  }
+  if (typeof raw === 'object' && rule.keyPattern !== undefined) {
+    for (const key of Object.keys(raw as Record<string, unknown>)) {
+      if (!rule.keyPattern.test(key)) {
+        // 键级错误要精确到 `args.<key>`，便于前端定位到具体输入框
+        context.issues.push({
+          code: 'INVALID_STEP',
+          message: `${label}的 ${rule.name} 键不合法：${key}（只允许字母/数字/下划线，且不能以数字开头）`,
+          path: `${context.path}.${key}`,
+          stepId: context.stepId,
+        });
+      }
+    }
+  }
+}
+
+/** 动作字段校验（动作专属字段优先于通用字段） */
+function validateStepFields(step: Step, meta: ActionMeta, stepIndex: number, path: string, issues: StepIssue[]): void {
+  const rules: ActionFieldRule[] = [];
+  const seen = new Set<string>();
+  for (const rule of [...meta.fields, ...GENERIC_FIELD_RULES]) {
+    if (seen.has(rule.name)) continue;
+    seen.add(rule.name);
+    rules.push(rule);
+  }
+  for (const rule of rules) {
+    validateFieldRule({ step, rule, path: `${path}.${rule.name}`, stepId: step.id, stepIndex, action: meta.action, issues });
+  }
+  for (const group of meta.requireAny ?? []) {
+    const provided = group.some((name) => (step as Record<string, unknown>)[name] !== undefined);
+    if (!provided) {
+      issues.push({
+        code: 'INVALID_STEP',
+        message: `第 ${stepIndex + 1} 步（${meta.action}）缺少 ${group.join(' 或 ')}`,
+        path: `${path}.${group[0]}`,
+        stepId: step.id,
+      });
+    }
+  }
+}
+
+/** 目标存在性 / 目标类别校验 */
+function validateStepTarget(step: Step, meta: ActionMeta, stepIndex: number, path: string, issues: StepIssue[]): void {
+  const target = step.target;
+  if (meta.target === 'required' && target === undefined) {
+    issues.push({
+      code: 'INVALID_STEP',
+      message: `第 ${stepIndex + 1} 步（${meta.action}）缺少 target（目标定位器）`,
+      path: `${path}.target`,
+      stepId: step.id,
+    });
+    return;
+  }
+  if (target === undefined) return;
+  if (meta.targetKind === 'locator' && target.by === 'page') {
+    issues.push({
+      code: 'INVALID_STEP',
+      message: `第 ${stepIndex + 1} 步（${meta.action}）的 target 必须是元素定位器，不接受 by:'page'`,
+      path: `${path}.target`,
+      stepId: step.id,
+    });
+    return;
+  }
+  if (meta.targetKind === 'page' && target.by === 'pipeline') {
+    issues.push({
+      code: 'INVALID_STEP',
+      message: `第 ${stepIndex + 1} 步（${meta.action}）是页面级动作，target 必须是 by:'page'（或省略），不接受 pipeline`,
+      path: `${path}.target`,
+      stepId: step.id,
+    });
+  }
+}
+
+/** 目标结构校验（pipeline 的算子数量 / 嵌套 / frame 顺序） */
+function validateStepTargetShape(step: Step, stepIndex: number, path: string, issues: StepIssue[]): void {
+  const pairs: Array<[Target | undefined, string]> = [
+    [step.target, `${path}.target`],
+    [step.targetTo, `${path}.targetTo`],
+  ];
+  for (const [target, targetPath] of pairs) {
+    for (const issue of validateTarget(target)) {
+      issues.push({
+        code: 'INVALID_STEP',
+        message: `第 ${stepIndex + 1} 步（${step.action}）的 ${issue.message}`,
+        path: targetPath,
+        stepId: step.id,
+      });
+    }
+  }
+}
+
+/** 选择器降级告警：css → CSS_SELECTOR，xpath → XPATH_SELECTOR（都只告警，不阻断保存） */
+function emitSelectorWarnings(step: Step, stepIndex: number, path: string, issues: StepIssue[]): void {
+  for (const leaf of collectSelectorLeaves(step)) {
+    if (leaf.by === 'css') {
+      issues.push({
+        code: 'CSS_SELECTOR',
+        message: `第 ${stepIndex + 1} 步使用 css 兜底定位（官方推荐 role/testId 等语义定位器）：${leaf.selector}`,
+        path,
+        stepId: step.id,
+      });
+    } else {
+      issues.push({
+        code: 'XPATH_SELECTOR',
+        message: `第 ${stepIndex + 1} 步使用 xpath 定位（官方不推荐，优先 role/testId 等语义定位器）：${leaf.selector}`,
+        path,
+        stepId: step.id,
+      });
+    }
+  }
+}
+
+/** 收集 target（含 pipeline 嵌套）里的 css/xpath 叶子 */
+function collectSelectorLeaves(step: Step): Array<{ by: 'css' | 'xpath'; selector: string }> {
+  const leaves: Array<{ by: 'css' | 'xpath'; selector: string }> = [];
+  const visit = (target: Target | undefined): void => {
+    if (!target) return;
+    if (target.by === 'css' || target.by === 'xpath') {
+      leaves.push({ by: target.by, selector: target.selector });
+      return;
+    }
+    if (target.by === 'frame') {
+      visit(target.target);
+      return;
+    }
+    if (target.by !== 'pipeline') return;
+    visit(target.root);
+    for (const op of target.ops) {
+      if (op.op === 'filter') {
+        visit(op.has);
+        visit(op.hasNot);
+      } else if (op.op === 'and' || op.op === 'or' || op.op === 'child' || op.op === 'frame') {
+        visit(op.target);
+      }
+    }
+  };
+  visit(step.target);
+  visit(step.targetTo);
+  return leaves;
+}
+
 /**
- * 步骤语义校验（api-contract §2.2 逐行实现）。
- * 返回全部问题（不短路），便于 UI 一次展示多条。
+ * 步骤语义校验（api-contract §2.2）：返回全部问题（不短路），便于 UI 一次展示多条。
+ * v2 起完全由 ACTION_META 驱动，新增动作不需要改这里。
  */
 export function validateSteps(steps: readonly Step[]): StepIssue[] {
   const issues: StepIssue[] = [];
@@ -184,110 +421,35 @@ export function validateSteps(steps: readonly Step[]): StepIssue[] {
 
   steps.forEach((step, index) => {
     const path = `steps[${index}]`;
-    const stepId = step.id;
     const before = issues.length;
 
     if (seenIds.has(step.id)) {
-      issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步的 id 与前面的步骤重复：${step.id}`, path: `${path}.id`, stepId });
+      issues.push({
+        code: 'INVALID_STEP',
+        message: `第 ${index + 1} 步的 id 与前面的步骤重复：${step.id}`,
+        path: `${path}.id`,
+        stepId: step.id,
+      });
     }
     seenIds.add(step.id);
 
-    const needTarget = (): void => {
-      if (!step.target) {
-        issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（${step.action}）缺少 target（目标定位器）`, path: `${path}.target`, stepId });
-      }
-    };
-    const needValue = (label: string): void => {
-      if (step.value === undefined) {
-        issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（${label}）缺少 value`, path: `${path}.value`, stepId });
-      }
-    };
-
-    switch (step.action) {
-      case 'goto':
-        if (step.url === undefined) {
-          issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（goto）缺少 url`, path: `${path}.url`, stepId });
-        } else {
-          checkUrlScheme(step.url, `${path}.url`, stepId, issues);
-        }
-        break;
-      case 'click':
-      case 'dblclick':
-      case 'hover':
-      case 'check':
-      case 'uncheck':
-        needTarget();
-        break;
-      case 'fill':
-        needTarget();
-        needValue('fill');
-        break;
-      case 'press':
-        if (step.key === undefined) {
-          issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（press）缺少 key（官方键名，如 Enter、Control+A）`, path: `${path}.key`, stepId });
-        }
-        break;
-      case 'select':
-        needTarget();
-        needValue('select');
-        break;
-      case 'waitFor':
-        if (step.state !== undefined && !(WAIT_FOR_STATES as readonly string[]).includes(step.state)) {
-          issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（waitFor）state 非法：${step.state}`, path: `${path}.state`, stepId });
-        }
-        break;
-      case 'expectVisible':
-        needTarget();
-        break;
-      case 'expectText':
-      case 'expectValue':
-        needTarget();
-        needValue(step.action);
-        break;
-      case 'expectURL': {
-        const url = step.url ?? step.value;
-        if (url === undefined) {
-          issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（expectURL）缺少 url 或 value`, path: `${path}.url`, stepId });
-        } else {
-          checkUrlScheme(url, `${path}.url`, stepId, issues);
-        }
-        break;
-      }
-      case 'expectTitle':
-        if (step.value === undefined) {
-          issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（expectTitle）缺少 value`, path: `${path}.value`, stepId });
-        }
-        break;
-      case 'setViewport':
-        if (step.width === undefined || step.height === undefined) {
-          issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（setViewport）缺少 width/height`, path: `${path}.width`, stepId });
-        }
-        break;
-      case 'semantic': {
-        // v5：semanticId 必填；args 键必须是安全标识符（编译期内联为对象键/参数名）
-        if (step.semanticId === undefined) {
-          issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（semantic）缺少 semanticId（被引用的业务语义 id）`, path: `${path}.semanticId`, stepId });
-        }
-        for (const key of Object.keys(step.args ?? {})) {
-          if (!SEMANTIC_ARG_KEY_PATTERN.test(key)) {
-            issues.push({ code: 'INVALID_STEP', message: `第 ${index + 1} 步（semantic）的 args 键不合法：${key}（只允许字母/数字/下划线，且不能以数字开头）`, path: `${path}.args.${key}`, stepId });
-          }
-        }
-        break;
-      }
-      case 'screenshot':
-        break;
-    }
-
-    // CSS 兜底定位：不阻断保存，但必须给 warning（api-contract §2.8 的 CSS_SELECTOR 警告）
-    if (step.target?.by === 'css' && issues.length === before) {
+    const meta = ACTION_META[step.action];
+    if (!meta) {
       issues.push({
-        code: 'CSS_SELECTOR',
-        message: `第 ${index + 1} 步使用 css 兜底定位（官方推荐 role/testId 等语义定位器）：${step.target.selector}`,
-        path: `${path}.target`,
-        stepId,
+        code: 'INVALID_STEP',
+        message: `第 ${index + 1} 步的动作不在白名单：${String(step.action)}`,
+        path: `${path}.action`,
+        stepId: step.id,
       });
+    } else {
+      // 先校验 target（与 v1 的问题顺序一致：先 target 再 value）
+      validateStepTarget(step, meta, index, path, issues);
+      validateStepFields(step, meta, index, path, issues);
     }
+    validateStepTargetShape(step, index, path, issues);
+
+    // 选择器告警只在没有其它错误时给出（与 v1 行为一致，避免噪声）
+    if (issues.length === before) emitSelectorWarnings(step, index, path, issues);
   });
 
   return issues;
@@ -312,11 +474,11 @@ export function validateStepColumns(steps: readonly Step[], columns: readonly st
   return issues;
 }
 
-/** 分离阻断性问题与警告（css 兜底只算警告） */
+/** 分离阻断性问题与警告（css 兜底 / xpath 只算警告） */
 export function splitStepIssues(issues: readonly StepIssue[]): { errors: StepIssue[]; warnings: StepIssue[] } {
   return {
-    errors: issues.filter((issue) => issue.code !== 'CSS_SELECTOR'),
-    warnings: issues.filter((issue) => issue.code === 'CSS_SELECTOR'),
+    errors: issues.filter((issue) => issue.code !== 'CSS_SELECTOR' && issue.code !== 'XPATH_SELECTOR'),
+    warnings: issues.filter((issue) => issue.code === 'CSS_SELECTOR' || issue.code === 'XPATH_SELECTOR'),
   };
 }
 

@@ -1,8 +1,8 @@
 {
-  "semanticId": "semantic_6894bbd1f7dfb6d90752099c0e3bda0e",
-  "caseId": "case_ea95191487d0e6cdbad0d2601f7a3a22",
+  "semanticId": "semantic_fccc31125df9224152cb6c270e6ca381",
+  "caseId": "case_7d9a159ad47cb5efe8f27d179e6f1d22",
   "firstRun": {
-    "id": "run_8aef53428046d957ddad6520df43dff0",
+    "id": "run_0403c6de61e995c5b1984c53e3db8686",
     "status": "passed",
     "parent": [
       "打开行列表",
@@ -10,7 +10,7 @@
     ]
   },
   "secondRun": {
-    "id": "run_9759c777fe8152771c4b2be2d2e0adb5",
+    "id": "run_436e1644cf74d6b2821d2861282dd084",
     "status": "passed",
     "parent": [
       "打开行列表",

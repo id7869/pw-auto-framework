@@ -9,6 +9,8 @@ import {
   APP_NAME,
   APP_VERSION,
   SEMANTIC_LIMITS,
+  STEP_ACTIONS,
+  TARGET_OPS,
   type HealthResponse,
   type MetaResponse,
 } from '@pw-auto/contracts';
@@ -17,6 +19,7 @@ import { sendData } from '../http/respond.ts';
 import type { Router } from '../http/router.ts';
 import { metaVersionFields } from '../official.ts';
 import type { AppServices } from '../services/container.ts';
+import { paritySummary } from '../services/parity.ts';
 
 const startedAt = Date.now();
 
@@ -85,6 +88,11 @@ export function registerMetaRoutes(router: Router, services: AppServices): void 
             localBrowser: config.authAllowLocalBrowser,
           },
         },
+        // v2 增量：结构化动作/目标算子计数 + 官方对齐摘要（与 /api/v1/parity 同源）。
+        // contracts 的 metaResponseSchema 已收录这两个键（capabilities.steps / capabilities.parity），
+        // 因此这里不再需要 as 断言，整包由 MetaResponse 类型 + 单测的 strict 契约双重校验。
+        steps: { actions: STEP_ACTIONS.length, targetOps: TARGET_OPS.length },
+        parity: paritySummary(),
       },
     };
     sendData(ctx.res, 200, payload, ctx.requestId);

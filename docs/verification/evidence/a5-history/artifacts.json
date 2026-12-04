@@ -1,90 +1,90 @@
 [
   {
-    "id": "art_23a848b4bd0b0ac02ba86f41fa055c16",
-    "runId": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
+    "id": "art_b775b227a70574d8882c53c8ab9c7189",
+    "runId": "run_389190a0ec8b38302c85815dfaf61e0b",
     "itemKey": null,
     "kind": "spec",
-    "fileName": "case_90ec472f15f3b7828dd17c98732db4e2.spec.ts",
+    "fileName": "case_0f8f34fb80fb2f63608b01099414bf44.spec.ts",
     "sizeBytes": 710,
-    "sha256": "6e54617750d8393daf60bd9ec913971b3ca91d5e0f0f49a3d1c1f4b612474995",
+    "sha256": "dfc5b26f3d2ca66b1b5951ed352d1517aad954784443469fc00c0cded4606284",
     "contentType": "text/plain",
-    "createdAt": "2026-11-27T06:43:27.388Z"
+    "createdAt": "2026-12-04T05:18:50.742Z"
   },
   {
-    "id": "art_2ecd646c78f612ca6f8bf90679f3e8e4",
-    "runId": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
-    "itemKey": "case_90ec472f15f3b7828dd17c98732db4e2",
+    "id": "art_2dadae4b8ad7b74cd45205a4fc5b1604",
+    "runId": "run_389190a0ec8b38302c85815dfaf61e0b",
+    "itemKey": "case_0f8f34fb80fb2f63608b01099414bf44",
     "kind": "screenshot",
     "fileName": "test-failed-1.png",
     "sizeBytes": 10772,
     "sha256": "1447a62821ae4c8778c48f7f8aab0d64a81d4419acc031c643d8ba51deeda28c",
     "contentType": "image/png",
-    "createdAt": "2026-11-27T06:43:34.728Z"
+    "createdAt": "2026-12-04T05:18:57.369Z"
   },
   {
-    "id": "art_62ab696b3001517cbe17b1942bc5ec2d",
-    "runId": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
-    "itemKey": "case_90ec472f15f3b7828dd17c98732db4e2",
+    "id": "art_c1e39b8ec42a9442be506d944c680ad9",
+    "runId": "run_389190a0ec8b38302c85815dfaf61e0b",
+    "itemKey": "case_0f8f34fb80fb2f63608b01099414bf44",
     "kind": "other",
     "fileName": "error-context.md",
     "sizeBytes": 1855,
-    "sha256": "55b0e180ed5e4ac4a60efc8c0ab8d046e54a4a1cab7c612fee28b78ac312e97e",
+    "sha256": "9d29faacafefe7d70b3ff364ec6a404f50fc004a48d17726a893a0f835531ce1",
     "contentType": "text/markdown",
-    "createdAt": "2026-11-27T06:43:34.903Z"
+    "createdAt": "2026-12-04T05:18:57.416Z"
   },
   {
-    "id": "art_bfc17c6c93b7fc922e32ba29d8ab54b0",
-    "runId": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
-    "itemKey": "case_90ec472f15f3b7828dd17c98732db4e2",
+    "id": "art_3c37bc64e94d6fb0b941f50f0696f6eb",
+    "runId": "run_389190a0ec8b38302c85815dfaf61e0b",
+    "itemKey": "case_0f8f34fb80fb2f63608b01099414bf44",
     "kind": "trace",
     "fileName": "trace.zip",
-    "sizeBytes": 28617,
-    "sha256": "72355e71fb568d32598de4f87ad9e5e5edb99f6fbe00c02344368de7e87f54c3",
+    "sizeBytes": 28613,
+    "sha256": "8f0f1ec7a3c6e201f351b842620b81677b7a6b77a3e34efacd530094985f96fa",
     "contentType": "application/zip",
-    "createdAt": "2026-11-27T06:43:35.773Z"
+    "createdAt": "2026-12-04T05:18:57.941Z"
   },
   {
-    "id": "art_9965387114aa6869cf714075a9a99fc1",
-    "runId": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
+    "id": "art_8f14f57ba3d23c2cc61d94153f6e7a65",
+    "runId": "run_389190a0ec8b38302c85815dfaf61e0b",
     "itemKey": null,
     "kind": "json-report",
     "fileName": "report.json",
-    "sizeBytes": 15289,
-    "sha256": "4ab0938db4cd161ec579a187e980532314073f6a8dea4231814984104f718970",
+    "sizeBytes": 15279,
+    "sha256": "ca80807b9abf2f1af4d355adacfc6c39e46262d14b7650d17106dc5a6d2a5fd9",
     "contentType": "application/json",
-    "createdAt": "2026-11-27T06:43:35.872Z"
+    "createdAt": "2026-12-04T05:18:57.970Z"
   },
   {
-    "id": "art_9e930fd12d3f07939f5f21ba9b7c953f",
-    "runId": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
+    "id": "art_972673efab60a2108934e046b2b2e3c5",
+    "runId": "run_389190a0ec8b38302c85815dfaf61e0b",
     "itemKey": null,
     "kind": "other",
     "fileName": ".last-run.json",
     "sizeBytes": 96,
-    "sha256": "99c2a0436375fd14fd268fc4760360bc7ec2aae4e95c29eda5f0cf3394a6c412",
+    "sha256": "874b29df0e826e9c0256c38ca4950e82444e211a7028eb86774fb88d1694d39b",
     "contentType": "application/json",
-    "createdAt": "2026-11-27T06:43:35.878Z"
+    "createdAt": "2026-12-04T05:18:57.971Z"
   },
   {
-    "id": "art_84a26d4aaa89273c06eca07f5b884d6d",
-    "runId": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
+    "id": "art_d9a0d79c7b11faf679250a9ed6e1d4fb",
+    "runId": "run_389190a0ec8b38302c85815dfaf61e0b",
     "itemKey": null,
     "kind": "stdout",
     "fileName": "stdout.log",
-    "sizeBytes": 3124,
-    "sha256": "497c60df4e43bfa521f1aa661924ee066f9b7e065cc84eb676b2f14ff46c250c",
+    "sizeBytes": 3130,
+    "sha256": "16b1df8149fdff35ae7da023fb0c4bbd2bed6412043b2ab8dd8564d4a96bc0bf",
     "contentType": "text/plain",
-    "createdAt": "2026-11-27T06:43:35.943Z"
+    "createdAt": "2026-12-04T05:18:57.988Z"
   },
   {
-    "id": "art_8d24906af2031fc1f7be04fb1b0a12ca",
-    "runId": "run_8bb4c1eb8a7c29eb1f51be3d45377815",
+    "id": "art_832b98bcf294bed4207ba7d46da62447",
+    "runId": "run_389190a0ec8b38302c85815dfaf61e0b",
     "itemKey": null,
     "kind": "stderr",
     "fileName": "stderr.log",
     "sizeBytes": 328,
-    "sha256": "7daefabc45037b1b7881f6460082eed7e15084df9c7e1196e4486a3d449a6998",
+    "sha256": "0ae73a6d78bf1710758b7b8275932e1af641d1fcb0047c6368232c3cf8476251",
     "contentType": "text/plain",
-    "createdAt": "2026-11-27T06:43:35.945Z"
+    "createdAt": "2026-12-04T05:18:57.989Z"
   }
 ]

@@ -7,6 +7,18 @@
  *   因合同包当前只导出了少量公共类型，在前端按合同文档镜像声明。
  */
 import type { ComparisonChange, ItemOutcome, RunStatus } from '@pw-auto/contracts';
+import {
+  ACTION_GROUPS as GENERATED_ACTION_GROUPS,
+  PIPELINE_MAX_DEPTH as GENERATED_PIPELINE_MAX_DEPTH,
+  PIPELINE_MAX_OPS as GENERATED_PIPELINE_MAX_OPS,
+  ROLE_STATE_FLAGS as GENERATED_ROLE_STATE_FLAGS,
+  STEP_ACTIONS as GENERATED_STEP_ACTIONS,
+  STEP_ACTIONS_V1 as GENERATED_STEP_ACTIONS_V1,
+  STRICT_MODES as GENERATED_STRICT_MODES,
+  TARGET_BY as GENERATED_TARGET_BY,
+  TARGET_BY_V1 as GENERATED_TARGET_BY_V1,
+  TARGET_OPS as GENERATED_TARGET_OPS,
+} from './step-meta.generated.ts';
 
 export type { ComparisonChange, ItemOutcome, RunStatus };
 
@@ -64,43 +76,139 @@ export interface Meta {
   };
 }
 
-export type TargetBy = 'role' | 'testId' | 'label' | 'placeholder' | 'text' | 'alt' | 'title' | 'css';
+// ── 定位器 v2（v1 八族逐字段兼容 + xpath/page/frame/pipeline 增量）───────
+// 元数据单一来源：api/step-meta.generated.ts（由 packages/contracts 生成，勿手改）
 
-/** 定位器目标，见 §2.2 */
-export interface Target {
-  by: TargetBy;
-  role?: string;
+/** 全量定位族（v1 八族在前，保证旧值不变） */
+export const TARGET_BY = GENERATED_TARGET_BY;
+export type TargetBy = (typeof TARGET_BY)[number];
+/** v1 的 8 个定位族 */
+export const TARGET_BY_V1 = GENERATED_TARGET_BY_V1;
+export type TargetByV1 = (typeof TARGET_BY_V1)[number];
+/** pipeline 算子（与官方 Locator / FrameLocator 方法一一对应） */
+export const TARGET_OPS = GENERATED_TARGET_OPS;
+export type TargetOp = (typeof TARGET_OPS)[number];
+/** role 的布尔状态筛选 */
+export const ROLE_STATE_FLAGS = GENERATED_ROLE_STATE_FLAGS;
+export type RoleStateFlag = (typeof ROLE_STATE_FLAGS)[number];
+/** 单个 pipeline 最多算子数 */
+export const PIPELINE_MAX_OPS = GENERATED_PIPELINE_MAX_OPS;
+/** pipeline 最大嵌套层数 */
+export const PIPELINE_MAX_DEPTH = GENERATED_PIPELINE_MAX_DEPTH;
+
+/** v1：role 定位（字段冻结） */
+export interface RoleTargetV1 {
+  by: 'role';
+  role: string;
   name?: string;
   exact?: boolean;
   level?: number;
-  testId?: string;
-  text?: string;
-  selector?: string;
 }
 
-export const STEP_ACTIONS = [
-  'goto',
-  'click',
-  'dblclick',
-  'fill',
-  'press',
-  'select',
-  'check',
-  'uncheck',
-  'hover',
-  'waitFor',
-  'expectVisible',
-  'expectText',
-  'expectValue',
-  'expectURL',
-  'expectTitle',
-  'screenshot',
-  'setViewport',
-  // v5 增量：业务语义（多步骤组合复用）。编译期把语义内联为嵌套 test.step，不新增官方 API
-  'semantic',
-] as const;
+/** v2：role 定位（v1 字段 + 状态筛选） */
+export interface RoleTarget extends RoleTargetV1 {
+  checked?: boolean;
+  disabled?: boolean;
+  expanded?: boolean;
+  includeHidden?: boolean;
+  pressed?: boolean;
+  selected?: boolean;
+}
 
+export interface TestIdTarget {
+  by: 'testId';
+  testId: string;
+}
+
+/** label / placeholder / text / alt / title 五族共用 text + exact */
+export interface TextLikeTarget {
+  by: 'label' | 'placeholder' | 'text' | 'alt' | 'title';
+  text: string;
+  exact?: boolean;
+}
+
+export interface CssTarget {
+  by: 'css';
+  selector: string;
+}
+
+export interface XpathTarget {
+  by: 'xpath';
+  selector: string;
+}
+
+/** 页面级动作的显式目标（page.goto / page.reload / expect(page) …） */
+export interface PageTarget {
+  by: 'page';
+}
+
+/** iframe 目标（page.frameLocator / frameLocator.frameLocator） */
+export interface FrameTarget {
+  by: 'frame';
+  name?: string;
+  url?: string;
+  index?: number;
+  /** 或用定位器描述 iframe 元素本身（优先于 name/url/index） */
+  target?: Target;
+}
+
+/** filter 算子：官方 locator.filter({ hasText, hasNotText, has, hasNot, visible }) */
+export interface FilterOp {
+  op: 'filter';
+  hasText?: string;
+  hasNotText?: string;
+  visible?: boolean;
+  has?: Target;
+  hasNot?: Target;
+}
+
+export interface NthOp {
+  op: 'nth';
+  index: number;
+}
+
+export interface FirstOp {
+  op: 'first';
+}
+
+export interface LastOp {
+  op: 'last';
+}
+
+/** and / or / child / frame：都需要一个相对目标 */
+export interface TargetOpWithTarget {
+  op: 'and' | 'or' | 'child' | 'frame';
+  target: Target;
+}
+
+export type PipelineOp = NthOp | FirstOp | LastOp | FilterOp | TargetOpWithTarget;
+
+/** 管道：root 是基准定位器，ops 依次追加（等于官方链式调用顺序） */
+export interface PipelineTarget {
+  by: 'pipeline';
+  root: Target;
+  ops: PipelineOp[];
+}
+
+/** 元素级定位器（可执行 click/fill 等动作） */
+export type LocatorTarget = RoleTarget | TestIdTarget | TextLikeTarget | CssTarget | XpathTarget | PipelineTarget;
+
+/** 定位器目标，见 §2.2（v2 形状；v1 八族保持兼容） */
+export type Target = LocatorTarget | PageTarget | FrameTarget;
+
+// ── 动作 v2（与定位器同源生成，不手写）────────────────────────────────────
+
+/** 全量动作（v1 18 个在前 + v2 增量） */
+export const STEP_ACTIONS = GENERATED_STEP_ACTIONS;
 export type StepAction = (typeof STEP_ACTIONS)[number];
+/** v1 的 18 个动作（顺序冻结） */
+export const STEP_ACTIONS_V1 = GENERATED_STEP_ACTIONS_V1;
+/** 动作分组 */
+export const ACTION_GROUPS = GENERATED_ACTION_GROUPS;
+export type ActionGroup = (typeof ACTION_GROUPS)[number];
+/** strictMode 取值 */
+export const STRICT_MODES = GENERATED_STRICT_MODES;
+export type StrictMode = (typeof STRICT_MODES)[number];
 
 export const WAIT_STATES = ['visible', 'hidden', 'attached', 'detached'] as const;
 export type WaitState = (typeof WAIT_STATES)[number];
@@ -210,7 +318,10 @@ export interface Step {
   id: string;
   action: StepAction;
   label?: string;
+  /** 目标定位器（v2 全量形状，含 pipeline） */
   target?: Target;
+  /** v2：第二个目标（dragTo 的拖拽终点） */
+  targetTo?: Target;
   value?: string;
   url?: string;
   key?: string;
@@ -224,6 +335,101 @@ export interface Step {
   semanticId?: string;
   /** v5：实参映射（键 = 语义 params.name；值可含 {{列}} 变量） */
   args?: Record<string, string>;
+  // ── v2 增量：与 contracts stepSchema 一一对应（未使用即不写入，避免 422）──
+  /** strict mode 处理：strict（默认）/ first / last */
+  strictMode?: StrictMode;
+  /** 软断言：失败只记录，不中断用例（仅断言动作） */
+  soft?: boolean;
+  button?: 'left' | 'right' | 'middle';
+  clickCount?: number;
+  delayMs?: number;
+  /** 文件上传路径（1..10 个，支持 {{列}} 变量） */
+  files?: string[];
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
+  headers?: Record<string, string>;
+  body?: string;
+  expectedStatus?: number;
+  count?: number;
+  routeAction?: 'fulfill' | 'abort' | 'continue' | 'fallback';
+  routeStatus?: number;
+  routeBody?: string;
+  routeContentType?: string;
+  eventType?: string;
+  eventInit?: string;
+  loadState?: 'load' | 'domcontentloaded' | 'networkidle';
+  colorScheme?: 'light' | 'dark' | 'no-preference';
+  reducedMotion?: 'reduce' | 'no-preference';
+  forcedColors?: 'active' | 'none';
+  media?: 'screen' | 'print';
+  offline?: boolean;
+  dialogAction?: 'accept' | 'dismiss';
+  tabIndex?: number;
+  savePath?: string;
+  path?: string;
+  attachName?: string;
+  contentType?: string;
+  name?: string;
+  x?: number;
+  y?: number;
+}
+
+// ── v2：用例级原生配置（官方 test.use / configure 的白名单投影）─────────
+
+/** use 允许清单（官方 test.use 白名单键；与 contracts 一致） */
+export const CASE_CONFIG_USE_KEYS = [
+  'trace',
+  'video',
+  'screenshot',
+  'headless',
+  'browser',
+  'viewport',
+  'baseURL',
+  'locale',
+  'timezoneId',
+  'colorScheme',
+  'permissions',
+  'extraHTTPHeaders',
+  'storageState',
+  'javaScriptEnabled',
+  'ignoreHTTPSErrors',
+  'acceptDownloads',
+  'deviceScaleFactor',
+  'hasTouch',
+  'isMobile',
+] as const;
+export type CaseConfigUseKey = (typeof CASE_CONFIG_USE_KEYS)[number];
+
+/** use 的取值：标量或字符串数组（官方 test.use 的常用形态） */
+export type CaseConfigUseValue = string | number | boolean | string[];
+
+/** 用例级 test 状态（官方 test.skip / fixme / fail / slow） */
+export const CASE_TEST_STATUSES = ['skip', 'fixme', 'fail', 'slow'] as const;
+export type CaseTestStatus = (typeof CASE_TEST_STATUSES)[number];
+
+/** 截图断言阈值（官方 toHaveScreenshot 的子集） */
+export interface CaseExpectScreenshotConfig {
+  maxDiffPixelRatio?: number;
+  maxDiffPixels?: number;
+  threshold?: number;
+}
+
+/** 断言配置（官方 expect 的子集） */
+export interface CaseExpectConfig {
+  timeoutMs?: number;
+  toHaveScreenshot?: CaseExpectScreenshotConfig;
+}
+
+/** 用例级原生配置（v2 增量，纯可选；缺省 = 行为与 v1 逐字节一致） */
+export interface CaseConfig {
+  use?: Partial<Record<CaseConfigUseKey, CaseConfigUseValue>>;
+  expect?: CaseExpectConfig;
+  projects?: string[];
+  timeoutMs?: number;
+  retries?: number;
+  annotations?: { type: string; description?: string }[];
+  tags?: string[];
+  testStatus?: CaseTestStatus;
+  serial?: boolean;
 }
 
 export type CaseMode = 'steps' | 'code';
@@ -251,6 +457,8 @@ export interface Case {
   systemId?: string | null;
   authMode?: 'inherit' | 'none';
   authProfileId?: string | null;
+  /** v2：用例级原生配置（null/缺省 = 不覆盖任何配置，行为与 v1 一致） */
+  config?: CaseConfig | null;
 }
 
 /** 列表项：省略 steps/code，仅给 stepsCount（见 §2.3） */
@@ -271,6 +479,8 @@ export interface CaseInput {
   systemId?: string | null;
   authMode?: 'inherit' | 'none';
   authProfileId?: string | null;
+  /** v2：用例级原生配置（null 表示清空；缺省 = 不改变） */
+  config?: CaseConfig | null;
 }
 
 /** POST /cases/{id}/validate 响应（§2.8） */
@@ -896,11 +1106,99 @@ export interface McpCallResult {
   durationMs: number;
 }
 
-/** CLI 命令目录，见 §9.1 */
+/**
+ * CLI 命令目录，见 §9.1。
+ * v2 追加 source/discovered/drift（探测未开启或失败时 source=catalogue，绝不用契约目录冒充官方输出）。
+ */
 export interface CliCommands {
   allow: string[];
   needsConfirm: string[];
   deny: string[];
+  /** discovered = 来自官方帮助实测；catalogue = 契约目录 */
+  source?: 'catalogue' | 'discovered';
+  discovered?: {
+    ok: boolean;
+    enabled: boolean;
+    attempted: boolean;
+    commands: string[] | null;
+    error: { code: string; message: string } | null;
+  };
+  drift?: {
+    comparable: boolean;
+    missingFromOfficial: string[];
+    unknownInOfficial: string[];
+    counts: { catalogue: number; discovered: number | null };
+    note: string;
+  };
+}
+
+/** 官方对齐种类（GET /api/v1/parity 的 byKind 键） */
+export type ParityKind =
+  | 'step'
+  | 'target'
+  | 'runOption'
+  | 'caseConfig'
+  | 'mcp'
+  | 'cli'
+  | 'code-only'
+  | 'policy-excluded';
+
+/** 一条官方成员引用（class + member） */
+export interface ParityMemberRef {
+  class: string;
+  member: string;
+}
+
+/** policy-excluded 明细（含中文原因） */
+export interface ParityExclusion extends ParityMemberRef {
+  reason: string;
+}
+
+/** 对齐计数（四面 + 按承载种类） */
+export interface ParityCounts {
+  officialMembers: number;
+  libraryMembers: number;
+  testMembers: number;
+  mcpMembers: number;
+  cliMembers: number;
+  byKind: Record<ParityKind, number>;
+  actions: number;
+  targetOps: number;
+  configKeys: number;
+}
+
+/** GET /api/v1/parity（v2）：官方对齐度量只读视图 */
+export interface ParityReport {
+  officialVersion: string;
+  expectedVersion: string;
+  versionMatches: boolean;
+  coverage: number;
+  unclassified: ParityMemberRef[];
+  staleEntries: ParityMemberRef[];
+  exclusions: ParityExclusion[];
+  counts: ParityCounts;
+  fingerprint: string;
+  typesEntry: string;
+  runtime: { detectedVersion: string; source: 'cli' | 'fallback' };
+}
+
+/** GET /api/v1/mcp/tools（v2）：官方 MCP 工具目录快照 */
+export interface McpToolCatalogue {
+  source: 'discovered' | 'catalogue';
+  officialVersion: string;
+  catalogue: { whitelist: string[]; unsafe: string[] };
+  discovered: {
+    tools: string[];
+    sessions: { id: string; caps: string[]; tools: string[] }[];
+  } | null;
+  caps: {
+    available: string[];
+    defaults: string[];
+    maxSessions: number;
+    visionRequiresUnsafe: boolean;
+  };
+  unsafe: { enabled: boolean; names: string[]; note: string };
+  activeSessions: number;
 }
 
 export interface CliArtifactRef {

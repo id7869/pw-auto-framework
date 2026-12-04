@@ -12,6 +12,10 @@ description: Fix tests
 > 改 `PUT /semantics/{id}/nl` → 重新生成 → `accept`（参数契约可能变化，注意 `409 NL_STALE`）；
 > 不要逐个用例改断言。归因可先用 `node scripts/agent-loop.mjs --scenario=… --heal=plan` 看结论。
 
+> **硬规则 3（heal 不降级）**：heal 只修 steps（定位器收窄/断言口径/等待）或业务语义，**不得把 steps 用例改成 code**；
+> 若失败确因「不可声明化」能力（JS 执行 / 动态循环 / 自定义 fixture / expect.poll / HAR 精细编辑 / webServer 编排），
+> 按 D10 走混合策略：保留 steps 段，只在 code 段承接缺口，并在计划里留痕。定位不到元素属于勘探问题，回 MCP 重新取事实。
+
 Run all my tests and fix the failing ones.
 
 <!-- source: @playwright/test@1.65.0 lib/agents/playwright-test-heal.prompt.md（官方 init-agents --prompts 产物同构）；本文件不调用模型。 -->

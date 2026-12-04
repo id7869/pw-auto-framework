@@ -67,6 +67,11 @@ export function registerSurfaceRoutes(router: Router, services: AppServices): vo
     sendData(ctx.res, 200, { items: services.mcp.list() }, ctx.requestId);
   });
 
+  /** v2：官方工具目录快照（catalogue | discovered）+ 当前 caps + unsafe 说明 */
+  router.get('/api/v1/mcp/tools', (ctx) => {
+    sendData(ctx.res, 200, services.mcp.toolCatalogue(), ctx.requestId);
+  });
+
   router.post('/api/v1/mcp/sessions', async (ctx) => {
     const body = await ctx.json<CreateMcpSessionRequest>(createMcpSessionRequestSchema);
     const session = await services.mcp.create(body, ctx.actor);
@@ -89,8 +94,9 @@ export function registerSurfaceRoutes(router: Router, services: AppServices): vo
   });
 
   // ── §9 CLI 执行（官方 playwright cli 子进程） ──────────────────────────
-  router.get('/api/v1/cli/commands', (ctx) => {
-    sendData(ctx.res, 200, services.cli.commands(), ctx.requestId);
+  // v2：allow/needsConfirm/deny 形状不变，另加 source/discovered/drift（PW_CLI_DISCOVERY=1 才探测）
+  router.get('/api/v1/cli/commands', async (ctx) => {
+    sendData(ctx.res, 200, await services.cli.commands(), ctx.requestId);
   });
 
   router.post('/api/v1/cli/exec', async (ctx) => {

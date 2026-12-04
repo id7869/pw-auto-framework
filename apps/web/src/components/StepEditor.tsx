@@ -1,25 +1,28 @@
 /**
- * 结构化步骤编辑器：动作 + 目标定位器 + 值/按键/等待状态/视口/超时，
- * 支持上移、下移、删除与服务端/前端校验错误就地展示。
- * 规则来源：docs/api-contract.md §2.2。
+ * 结构化步骤编辑器（v2）：分组动作下拉 + 元数据渲染字段 + 定位器构建器。
+ *
+ * 纪律：
+ * - 动作/字段清单来自 api/step-meta.generated.ts（contracts 生成），不在组件里手写动作表；
+ * - 只编辑结构化 Step（合同 §2.2），编译与执行由官方 runner 承担；
+ * - 保持可访问性：每个控件都有 label，移动/删除按钮带 aria-label。
  */
 import { useState } from 'react';
-import type { SemanticListItem, SemanticParam, Step, StepAction, Target, TargetBy } from '../api/types.ts';
+import type { SemanticListItem, SemanticParam, Step, StepAction, Target } from '../api/types.ts';
+import type { WebStepFieldName } from '../api/step-meta.generated.ts';
 import {
   COMMON_ROLES,
   SEMANTIC_ARG_HINT,
+  STEP_ACTION_GROUPS_VIEW,
   STEP_ACTION_META,
   STEP_ACTION_OPTIONS,
-  TARGET_BY_OPTIONS,
   WAIT_STATE_OPTIONS,
   changeStepAction,
   createStep,
   defaultTarget,
-  emptyTargetFor,
+  fieldLabel,
   missingRequiredSemanticArgs,
   moveStep,
   removeStep,
-  summarizeTarget,
   syncSemanticArgs,
   undeclaredSemanticArgs,
   updateStepAt,
@@ -28,9 +31,79 @@ import { semanticOptions, summarizeSemanticParams } from '../lib/semantics.ts';
 import { buildHref } from '../lib/hash-router.ts';
 import type { FieldError } from '../lib/validation.ts';
 import { CheckboxField, Field, NumberField, PlainText, SelectField, TextField } from './ui.tsx';
+import { LocatorBuilder } from './LocatorBuilder.tsx';
 
-const GROUPS = ['导航', '交互', '断言', '等待', '取证', '视口', '复用'] as const;
 const COMMON_KEYS = ['Enter', 'Tab', 'Escape', 'Space', 'Backspace', 'ArrowUp', 'ArrowDown', 'Control+A', 'Control+C', 'Shift+Tab'];
+
+const STRICT_MODE_OPTIONS: { value: string; label: string }[] = [
+  { value: 'strict', label: '严格（strict：多个匹配即失败，默认）' },
+  { value: 'first', label: '取第一个（first）' },
+  { value: 'last', label: '取最后一个（last）' },
+];
+
+const CHOICE_OPTIONS: Readonly<Record<string, { value: string; label: string }[]>> = {
+  button: [
+    { value: 'left', label: '左键（left）' },
+    { value: 'right', label: '右键（right）' },
+    { value: 'middle', label: '中键（middle）' },
+  ],
+  method: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].map((value) => ({ value, label: value })),
+  routeAction: [
+    { value: 'fulfill', label: '返回自定义响应（fulfill）' },
+    { value: 'abort', label: '中断请求（abort）' },
+    { value: 'continue', label: '继续放行（continue）' },
+    { value: 'fallback', label: '交给后续拦截器（fallback）' },
+  ],
+  loadState: [
+    { value: 'load', label: 'load（页面加载完成）' },
+    { value: 'domcontentloaded', label: 'domcontentloaded' },
+    { value: 'networkidle', label: 'networkidle（网络空闲）' },
+  ],
+  colorScheme: [
+    { value: 'light', label: '浅色（light）' },
+    { value: 'dark', label: '深色（dark）' },
+    { value: 'no-preference', label: '不指定（no-preference）' },
+  ],
+  reducedMotion: [
+    { value: 'reduce', label: '减弱（reduce）' },
+    { value: 'no-preference', label: '不指定（no-preference）' },
+  ],
+  forcedColors: [
+    { value: 'active', label: '启用（active）' },
+    { value: 'none', label: '关闭（none）' },
+  ],
+  media: [
+    { value: 'screen', label: '屏幕（screen）' },
+    { value: 'print', label: '打印（print）' },
+  ],
+  dialogAction: [
+    { value: 'accept', label: '确认（accept）' },
+    { value: 'dismiss', label: '取消（dismiss）' },
+  ],
+  state: WAIT_STATE_OPTIONS.map((item) => ({ value: item.value, label: item.label })),
+};
+
+/** 字段级 UI 文案（未列出的字段用 fieldLabel + 通用编辑控件） */
+const FIELD_HINTS: Readonly<Partial<Record<WebStepFieldName, string>>> = {
+  value: '支持 {{列名}} 变量；服务端会按数据行替换',
+  url: '官方要求 http/https 绝对地址；可插入 {{列名}} 变量',
+  key: '官方键名，例如 Enter、Tab、Control+A',
+  strictMode: '多个元素匹配时的处理方式：严格（默认）/ 取首个 / 取最后一个',
+  soft: '软断言失败只记录，不中断用例（官方 test.soft）',
+  button: '官方 locator.click({ button })',
+  clickCount: '官方 locator.click({ clickCount })：1~3',
+  delayMs: '官方 pressSequentially({ delay })：0~5000 毫秒',
+  files: '每行一个文件路径；支持 {{列名}} 变量（1~10 个）',
+  headers: '每行一个 key: value；值支持 {{列名}} 变量',
+  body: '请求体原文（≤65536 字符）',
+  expectedStatus: '可选：断言响应状态码（100~599）',
+  routeBody: '返回给页面的响应体（≤65536 字符）',
+  eventInit: 'JSON 字符串形式的事件初始化参数（可选）',
+  attachName: '产物名称（testInfo.attach 的第一个参数）',
+  path: '受控工作目录内的相对路径',
+  savePath: '下载文件保存路径（缺省保存到运行产物目录）',
+  targetTo: '拖拽终点（第二个定位器）',
+};
 
 export interface StepEditorProps {
   steps: Step[];
@@ -45,10 +118,6 @@ export interface StepEditorProps {
 
 export function StepEditor({ steps, onChange, errors, disabled, semantics = [], semanticsLoading }: StepEditorProps) {
   const [newAction, setNewAction] = useState<StepAction>('click');
-  const grouped = GROUPS.map((group) => ({
-    group,
-    items: STEP_ACTION_OPTIONS.filter((option) => option.group === group),
-  }));
 
   const addStep = (): void => {
     onChange([...steps, createStep(newAction, steps)]);
@@ -97,7 +166,7 @@ export function StepEditor({ steps, onChange, errors, disabled, semantics = [], 
               disabled={disabled}
               onChange={(event) => setNewAction(event.target.value as StepAction)}
             >
-              {grouped.map((group) => (
+              {STEP_ACTION_GROUPS_VIEW.map((group) => (
                 <optgroup key={group.group} label={group.group}>
                   {group.items.map((option) => (
                     <option key={option.action} value={option.action}>
@@ -142,19 +211,41 @@ function StepCard({
   onRemove: () => void;
 }) {
   const meta = STEP_ACTION_META[step.action];
-  const stepErrors = errors.filter((error) => error.path === `steps[${String(index)}]` || error.path.startsWith(`steps[${String(index)}].`));
+  const stepErrors = errors.filter(
+    (error) => error.path === 'steps[' + String(index) + ']' || error.path.startsWith('steps[' + String(index) + '].'),
+  );
   const errorAt = (field: string): string | undefined =>
-    stepErrors.find((error) => error.path === `steps[${String(index)}].${field}` || error.path.startsWith(`steps[${String(index)}].${field}.`))
-      ?.message;
+    stepErrors.find(
+      (error) =>
+        error.path === 'steps[' + String(index) + '].' + field ||
+        error.path.startsWith('steps[' + String(index) + '].' + field + '.'),
+    )?.message;
+
+  const idPrefix = 'step-' + String(index);
+  // expectURL 的 url / value 合并成一个「期望 URL」输入，避免同一语义出现两个框
+  const fields = meta.fields.filter(
+    (rule) =>
+      rule.name !== 'label' &&
+      rule.name !== 'timeoutMs' &&
+      rule.name !== 'args' &&
+      !(step.action === 'expectURL' && rule.name === 'value'),
+  );
 
   return (
-    <article className="step-card" aria-labelledby={`step-${String(index)}-title`}>
+    <article className="step-card" aria-labelledby={idPrefix + '-title'}>
       <header className="step-card-head">
-        <h3 id={`step-${String(index)}-title`}>
+        <h3 id={idPrefix + '-title'}>
           第 {index + 1} 步 · {meta.label}
+          <span className="badge badge-neutral step-group-badge">{meta.group}</span>
         </h3>
         <div className="step-actions">
-          <button type="button" className="button button-small" disabled={disabled || index === 0} onClick={() => onMove(-1)} aria-label={`上移第 ${String(index + 1)} 步`}>
+          <button
+            type="button"
+            className="button button-small"
+            disabled={disabled || index === 0}
+            onClick={() => onMove(-1)}
+            aria-label={'上移第 ' + String(index + 1) + ' 步'}
+          >
             上移
           </button>
           <button
@@ -162,11 +253,17 @@ function StepCard({
             className="button button-small"
             disabled={disabled || index === total - 1}
             onClick={() => onMove(1)}
-            aria-label={`下移第 ${String(index + 1)} 步`}
+            aria-label={'下移第 ' + String(index + 1) + ' 步'}
           >
             下移
           </button>
-          <button type="button" className="button button-small button-danger" disabled={disabled} onClick={onRemove} aria-label={`删除第 ${String(index + 1)} 步`}>
+          <button
+            type="button"
+            className="button button-small button-danger"
+            disabled={disabled}
+            onClick={onRemove}
+            aria-label={'删除第 ' + String(index + 1) + ' 步'}
+          >
             删除
           </button>
         </div>
@@ -174,20 +271,20 @@ function StepCard({
 
       <div className="step-grid">
         <SelectField
-          id={`step-${String(index)}-action`}
+          id={idPrefix + '-action'}
           label="动作"
           value={step.action}
-          options={STEP_ACTION_OPTIONS.map((option) => ({ value: option.action, label: `${option.group} · ${option.label}` }))}
+          options={STEP_ACTION_OPTIONS.map((option) => ({ value: option.action, label: option.group + ' · ' + option.label }))}
           onChange={(value) => onChange(changeStepAction(step, value as StepAction))}
           disabled={disabled}
           required
         />
         <TextField
-          id={`step-${String(index)}-label`}
+          id={idPrefix + '-label'}
           label="步骤标题（可选）"
           value={step.label ?? ''}
           onChange={(value) => onChange({ label: value })}
-          placeholder={`缺省：${meta.label}`}
+          placeholder={'缺省：' + meta.label}
           hint="写入官方 test.step 的标题，便于失败定位"
           disabled={disabled}
           maxLength={200}
@@ -208,30 +305,17 @@ function StepCard({
         />
       ) : null}
 
-      {step.action === 'goto' ? (
-        <TextField
-          id={`step-${String(index)}-url`}
-          label="页面地址"
-          value={step.url ?? ''}
-          onChange={(value) => onChange({ url: value })}
-          placeholder="https://example.com 或 http://127.0.0.1:4174/?name={{名字}}"
-          hint="必须是 http/https；可插入 {{列名}} 变量"
-          error={errorAt('url')}
-          required
-          disabled={disabled}
-        />
-      ) : null}
-
       {meta.target === 'required' || meta.target === 'optional' ? (
         step.target ? (
           <div className="target-editor">
-            <TargetEditor
-              step={step}
-              index={index}
-              required={meta.target === 'required'}
+            <LocatorBuilder
+              target={step.target}
+              onChange={(target) => onChange({ target })}
+              idPrefix={idPrefix + '-target'}
               errorAt={errorAt}
+              path={'steps[' + String(index) + '].target'}
               disabled={disabled}
-              onChange={onChange}
+              allowPage={meta.targetKind !== 'locator'}
             />
             {meta.target === 'optional' ? (
               <button
@@ -249,117 +333,68 @@ function StepCard({
             type="button"
             className="button button-plain button-small"
             disabled={disabled}
-            onClick={() => onChange({ target: defaultTarget() })}
+            onClick={() => onChange({ target: meta.targetKind === 'page' ? { by: 'page' } : defaultTarget() })}
           >
             添加目标定位器（{meta.target === 'required' ? '必填' : '可选'}）
           </button>
         )
       ) : null}
 
-      {meta.value !== 'none' && step.action !== 'expectURL' ? (
-        <TextField
-          id={`step-${String(index)}-value`}
-          label="值"
-          value={step.value ?? ''}
-          onChange={(value) => onChange({ value })}
-          placeholder="支持 {{列名}} 变量"
-          hint={`对应${meta.label}的期望值/填写值`}
-          error={errorAt('value')}
-          required={meta.value === 'required'}
+      {step.action === 'expectURL' ? (
+        <CheckboxField
+          id={idPrefix + '-exact'}
+          label="精确匹配（exact）"
+          checked={step.exact === true}
+          onChange={(value) => onChange({ exact: value })}
+          hint="glob 匹配时通常应关闭精确匹配"
           disabled={disabled}
         />
       ) : null}
 
       {step.action === 'expectURL' ? (
         <TextField
-          id={`step-${String(index)}-url`}
+          id={idPrefix + '-url'}
           label="期望 URL 或 glob 模式"
           value={step.url ?? step.value ?? ''}
           onChange={(value) => onChange({ url: value, value: undefined })}
           placeholder="http://127.0.0.1:4174/ 或 **/login**"
-          hint="官方 expect(page).toHaveURL；glob 匹配时请取消精确匹配" 
+          hint="官方 expect(page).toHaveURL；glob 匹配时请取消精确匹配"
           error={errorAt('url')}
           required
           disabled={disabled}
         />
       ) : null}
 
-      {meta.key ? (
-        <TextField
-          id={`step-${String(index)}-key`}
-          label="键名"
-          value={step.key ?? ''}
-          onChange={(value) => onChange({ key: value })}
-          placeholder="Enter"
-          hint="官方键名，例如 Enter、Tab、Control+A"
-          error={errorAt('key')}
-          required
+      {fields.map((rule) => (
+        <StepFieldEditor
+          key={rule.name}
+          step={step}
+          action={step.action}
+          name={rule.name}
+          idPrefix={idPrefix}
+          errorAt={errorAt}
           disabled={disabled}
-          listId="pw-step-keys"
+          onChange={onChange}
         />
-      ) : null}
+      ))}
 
-      {meta.state ? (
+      {step.strictMode !== undefined || step.target !== undefined ? (
         <SelectField
-          id={`step-${String(index)}-state`}
-          label="等待状态"
-          value={step.state ?? 'visible'}
-          options={WAIT_STATE_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
-          onChange={(value) => onChange({ state: value as Step['state'] })}
-          disabled={disabled}
-        />
-      ) : null}
-
-      {meta.size ? (
-        <div className="step-grid">
-          <NumberField
-            id={`step-${String(index)}-width`}
-            label="视口宽度"
-            value={step.width ?? ''}
-            onChange={(value) => onChange({ width: value === '' ? undefined : value })}
-            min={100}
-            max={4096}
-            error={errorAt('width')}
-            required
-            disabled={disabled}
-          />
-          <NumberField
-            id={`step-${String(index)}-height`}
-            label="视口高度"
-            value={step.height ?? ''}
-            onChange={(value) => onChange({ height: value === '' ? undefined : value })}
-            min={100}
-            max={4096}
-            error={errorAt('height')}
-            required
-            disabled={disabled}
-          />
-        </div>
-      ) : null}
-
-      {meta.fullPage ? (
-        <CheckboxField
-          id={`step-${String(index)}-fullpage`}
-          label="整页截图（fullPage）"
-          checked={step.fullPage === true}
-          onChange={(checked) => onChange({ fullPage: checked })}
-          disabled={disabled}
-        />
-      ) : null}
-
-      {step.action === 'expectText' || step.action === 'expectURL' ? (
-        <CheckboxField
-          id={`step-${String(index)}-exact`}
-          label="精确匹配（exact）"
-          checked={step.exact === true}
-          onChange={(checked) => onChange({ exact: checked })}
-          hint={step.action === 'expectURL' ? 'glob 匹配时通常应关闭精确匹配' : '默认包含匹配；勾选后要求完全相等'}
+          id={idPrefix + '-strict-mode'}
+          label="多个匹配时（strictMode，可选）"
+          value={step.strictMode ?? 'strict'}
+          options={STRICT_MODE_OPTIONS}
+          onChange={(value) =>
+            onChange(value === 'strict' ? { strictMode: undefined } : { strictMode: value as Step['strictMode'] })
+          }
+          hint={FIELD_HINTS.strictMode}
+          error={errorAt('strictMode')}
           disabled={disabled}
         />
       ) : null}
 
       <NumberField
-        id={`step-${String(index)}-timeout`}
+        id={idPrefix + '-timeout'}
         label="步骤超时（毫秒，可选）"
         value={step.timeoutMs ?? ''}
         onChange={(value) => onChange({ timeoutMs: value === '' ? undefined : value })}
@@ -375,7 +410,7 @@ function StepCard({
           <p className="form-errors-title">该步骤需要修正</p>
           <ul>
             {stepErrors.map((error) => (
-              <li key={`${error.path}:${error.message}`}>
+              <li key={error.path + ':' + error.message}>
                 <PlainText text={error.message} />
               </li>
             ))}
@@ -383,6 +418,263 @@ function StepCard({
         </div>
       ) : null}
     </article>
+  );
+}
+
+/** 单字段渲染：由字段名决定控件类型（动作清单与必填性全部来自元数据） */
+function StepFieldEditor({
+  step,
+  action,
+  name,
+  idPrefix,
+  errorAt,
+  disabled,
+  onChange,
+}: {
+  step: Step;
+  action: StepAction;
+  name: WebStepFieldName;
+  idPrefix: string;
+  errorAt: (field: string) => string | undefined;
+  disabled?: boolean;
+  onChange: (patch: Partial<Step>) => void;
+}) {
+  const id = idPrefix + '-' + name;
+  const hint = FIELD_HINTS[name];
+  const patch = (value: unknown): void => onChange({ [name]: value } as Partial<Step>);
+
+  if (name === 'value' && action !== 'expectURL') {
+    const multiline = action === 'attach';
+    return (
+      <TextField
+        id={id}
+        label={multiline ? '内联文本内容' : '值'}
+        value={step.value ?? ''}
+        onChange={(value) => patch(value)}
+        placeholder="支持 {{列名}} 变量"
+        hint={hint}
+        error={errorAt('value')}
+        required={STEP_ACTION_META[action].value === 'required'}
+        multiline={multiline}
+        monospace={multiline}
+        disabled={disabled}
+      />
+    );
+  }
+
+  if (name === 'url') {
+    return (
+      <TextField
+        id={id}
+        label={action === 'goto' ? '页面地址' : 'URL'}
+        value={step.url ?? ''}
+        onChange={(value) => patch(value)}
+        placeholder="https://example.com 或 http://127.0.0.1:4174/?name={{名字}}"
+        hint={hint}
+        error={errorAt('url')}
+        required={action === 'goto' || action === 'apiRequest' || action === 'route' || action === 'waitForURL'}
+        disabled={disabled}
+      />
+    );
+  }
+
+  if (name === 'key') {
+    return (
+      <TextField
+        id={id}
+        label="键名"
+        value={step.key ?? ''}
+        onChange={(value) => patch(value)}
+        placeholder="Enter"
+        hint={hint}
+        error={errorAt('key')}
+        required
+        disabled={disabled}
+        listId="pw-step-keys"
+      />
+    );
+  }
+
+  if (name === 'files') {
+    return (
+      <TextField
+        id={id}
+        label="上传文件路径"
+        value={(step.files ?? []).join('\n')}
+        onChange={(value) => patch(value.split(/\r?\n/u).map((line) => line.trim()).filter((line) => line !== ''))}
+        placeholder={'fixtures/a.pdf\nfixtures/{{文件名}}'}
+        hint={hint}
+        error={errorAt('files')}
+        required
+        multiline
+        monospace
+        disabled={disabled}
+      />
+    );
+  }
+
+  if (name === 'headers') {
+    return (
+      <TextField
+        id={id}
+        label="请求头"
+        value={Object.entries(step.headers ?? {})
+          .map(([key, value]) => key + ': ' + value)
+          .join('\n')}
+        onChange={(text) => {
+          const headers: Record<string, string> = {};
+          for (const line of text.split(/\r?\n/u)) {
+            const index = line.indexOf(':');
+            if (index <= 0) continue;
+            const key = line.slice(0, index).trim();
+            if (key === '') continue;
+            headers[key] = line.slice(index + 1).trim();
+          }
+          patch(headers);
+        }}
+        placeholder="Authorization: Bearer {{token}}"
+        hint={hint}
+        multiline
+        monospace
+        disabled={disabled}
+      />
+    );
+  }
+
+  if (name === 'targetTo') {
+    return (
+      <div className="nested-target">
+        <p className="field-label">拖拽终点定位器</p>
+        {step.targetTo === undefined ? (
+          <button type="button" className="button button-plain button-small" disabled={disabled} onClick={() => patch(defaultTarget())}>
+            添加拖拽终点
+          </button>
+        ) : (
+          <>
+            <LocatorBuilder
+              target={step.targetTo}
+              onChange={(target) => patch(target)}
+              idPrefix={idPrefix + '-target-to'}
+              errorAt={errorAt}
+              path={'targetTo'}
+              disabled={disabled}
+              compact
+              allowPage={false}
+            />
+            <button type="button" className="button button-plain button-small" disabled={disabled} onClick={() => patch(undefined)}>
+              移除拖拽终点
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (name === 'fullPage' || name === 'soft' || name === 'offline') {
+    const checked = name === 'offline' ? step.offline === true : name === 'soft' ? step.soft === true : step.fullPage === true;
+    const label = name === 'fullPage' ? '整页（fullPage）' : name === 'soft' ? '软断言（soft）' : '离线（offline）';
+    return (
+      <CheckboxField
+        id={id}
+        label={label}
+        checked={checked}
+        onChange={(value) => patch(value)}
+        hint={hint}
+        disabled={disabled}
+      />
+    );
+  }
+
+  if (name === 'exact') {
+    return (
+      <CheckboxField
+        id={id}
+        label="精确匹配（exact）"
+        checked={step.exact === true}
+        onChange={(value) => patch(value)}
+        hint={action === 'expectURL' ? 'glob 匹配时通常应关闭精确匹配' : '默认包含匹配；勾选后要求完全相等'}
+        disabled={disabled}
+      />
+    );
+  }
+
+  if (name === 'width' || name === 'height' || name === 'clickCount' || name === 'delayMs' || name === 'expectedStatus' || name === 'count' || name === 'routeStatus' || name === 'tabIndex' || name === 'x' || name === 'y') {
+    const bounds: Record<string, { min: number; max: number }> = {
+      width: { min: 100, max: 4096 },
+      height: { min: 100, max: 4096 },
+      clickCount: { min: 1, max: 3 },
+      delayMs: { min: 0, max: 5000 },
+      expectedStatus: { min: 100, max: 599 },
+      count: { min: 0, max: 10000 },
+      routeStatus: { min: 100, max: 599 },
+      tabIndex: { min: 0, max: 20 },
+      x: { min: -10000, max: 10000 },
+      y: { min: -10000, max: 10000 },
+    };
+    const bound = bounds[name] ?? { min: 0, max: 10000 };
+    const current = (step as unknown as Record<string, unknown>)[name];
+    return (
+      <NumberField
+        id={id}
+        label={name === 'width' ? '视口宽度' : name === 'height' ? '视口高度' : fieldLabel(name)}
+        value={typeof current === 'number' ? current : ''}
+        onChange={(value) => patch(value === '' ? undefined : value)}
+        min={bound.min}
+        max={bound.max}
+        hint={hint}
+        error={errorAt(name)}
+        disabled={disabled}
+      />
+    );
+  }
+
+  if (CHOICE_OPTIONS[name] !== undefined) {
+    const current = (step as unknown as Record<string, unknown>)[name];
+    return (
+      <SelectField
+        id={id}
+        label={name === 'state' ? '等待状态' : fieldLabel(name)}
+        value={typeof current === 'string' ? current : ''}
+        options={CHOICE_OPTIONS[name] ?? []}
+        onChange={(value) => patch(value === '' ? undefined : value)}
+        emptyLabel={name === 'button' ? '缺省（左键）' : '不设置'}
+        hint={hint}
+        error={errorAt(name)}
+        disabled={disabled}
+      />
+    );
+  }
+
+  if (name === 'body' || name === 'routeBody' || name === 'eventInit') {
+    const current = (step as unknown as Record<string, unknown>)[name];
+    return (
+      <TextField
+        id={id}
+        label={fieldLabel(name)}
+        value={typeof current === 'string' ? current : ''}
+        onChange={(value) => patch(value === '' ? undefined : value)}
+        hint={hint}
+        error={errorAt(name)}
+        multiline
+        monospace
+        disabled={disabled}
+      />
+    );
+  }
+
+  // 其余字符串字段（routeContentType / eventType / savePath / path / attachName / contentType / name / sems…）
+  const raw = (step as unknown as Record<string, unknown>)[name];
+  const label = name === 'name' ? (action === 'expectAttribute' ? '属性名' : action === 'expectCSS' ? 'CSS 属性名' : '名称') : fieldLabel(name);
+  return (
+    <TextField
+      id={id}
+      label={label}
+      value={typeof raw === 'string' ? raw : ''}
+      onChange={(value) => patch(value === '' ? undefined : value)}
+      hint={hint}
+      error={errorAt(name)}
+      disabled={disabled}
+    />
   );
 }
 
@@ -404,7 +696,7 @@ function SemanticStepEditor({
   disabled?: boolean;
   onChange: (patch: Partial<Step>) => void;
 }) {
-  const prefix = `step-${String(index)}-`;
+  const prefix = 'step-' + String(index) + '-';
   const selected = semantics.find((item) => item.id === step.semanticId) ?? null;
   const params: readonly SemanticParam[] = selected?.params ?? [];
   const args = step.args ?? {};
@@ -433,7 +725,7 @@ function SemanticStepEditor({
       </div>
       <div className="step-grid">
         <SelectField
-          id={`${prefix}semantic-id`}
+          id={prefix + 'semantic-id'}
           label="引用的业务语义"
           value={step.semanticId ?? ''}
           options={semanticOptions(semantics)}
@@ -469,15 +761,15 @@ function SemanticStepEditor({
               {params.map((param) => (
                 <TextField
                   key={param.name}
-                  id={`${prefix}semantic-arg-${param.name}`}
-                  label={`参数 ${param.name}${param.required === true ? '（必填）' : ''}`}
+                  id={prefix + 'semantic-arg-' + param.name}
+                  label={'参数 ' + param.name + (param.required === true ? '（必填）' : '')}
                   value={args[param.name] ?? ''}
                   onChange={(value) => updateArg(param.name, value)}
                   placeholder={param.defaultValue ?? '支持 {{列名}} 变量或固定文本'}
-                  hint={[param.description, SEMANTIC_ARG_HINT, param.defaultValue ? `默认值：${param.defaultValue}` : '']
+                  hint={[param.description, SEMANTIC_ARG_HINT, param.defaultValue ? '默认值：' + param.defaultValue : '']
                     .filter((part) => part !== undefined && part !== '')
                     .join(' · ')}
-                  error={errorAt(`args.${param.name}`)}
+                  error={errorAt('args.' + param.name)}
                   required={param.required === true}
                   disabled={disabled}
                 />
@@ -490,153 +782,10 @@ function SemanticStepEditor({
             <p className="field-warning">缺少必填实参：{missingRequired.join('、')}（保存会被后端以 INVALID_STEP 拒绝）</p>
           ) : null}
           {undeclared.length > 0 ? (
-            <p className="field-warning">
-              存在未声明的实参：{undeclared.join('、')}（编译期会产生告警，建议删除）
-            </p>
+            <p className="field-warning">存在未声明的实参：{undeclared.join('、')}（编译期会产生告警，建议删除）</p>
           ) : null}
         </>
       ) : null}
     </div>
   );
 }
-
-function TargetEditor({
-  step,
-  index,
-  required,
-  errorAt,
-  disabled,
-  onChange,
-}: {
-  step: Step;
-  index: number;
-  required: boolean;
-  errorAt: (field: string) => string | undefined;
-  disabled?: boolean;
-  onChange: (patch: Partial<Step>) => void;
-}) {
-  const target = step.target ?? defaultTarget();
-  const prefix = `step-${String(index)}-`;
-  const update = (patch: Partial<Target>): void => {
-    onChange({ target: { ...target, ...patch } as Target });
-  };
-  const changeBy = (by: TargetBy): void => {
-    onChange({ target: emptyTargetFor(by) });
-  };
-
-  return (
-    <div className="target-box">
-      <div className="target-head">
-        <span className="target-title">目标定位器</span>
-        {required ? <span className="badge badge-info">必填</span> : <span className="badge badge-neutral">可选</span>}
-      </div>
-      <div className="step-grid">
-        <SelectField
-          id={`${prefix}target-by`}
-          label="定位方式"
-          value={target.by}
-          options={TARGET_BY_OPTIONS.map((option) => ({ value: option.by, label: option.label }))}
-          onChange={(value) => changeBy(value as TargetBy)}
-          hint={TARGET_BY_OPTIONS.find((option) => option.by === target.by)?.hint}
-          disabled={disabled}
-        />
-        {target.by === 'role' ? (
-          <TextField
-            id={`${prefix}target-role`}
-            label="角色"
-            value={target.role ?? ''}
-            onChange={(value) => update({ role: value })}
-            placeholder="button / heading / textbox"
-            hint="官方 getByRole 的角色名，可用下方建议值"
-            error={errorAt('target.role')}
-            required
-            disabled={disabled}
-            listId="pw-step-roles"
-          />
-        ) : null}
-        {target.by === 'testId' ? (
-          <TextField
-            id={`${prefix}target-testid`}
-            label="测试 ID（data-testid）"
-            value={target.testId ?? ''}
-            onChange={(value) => update({ testId: value })}
-            placeholder="hello"
-            hint="官方 getByTestId；需要页面提供 data-testid"
-            error={errorAt('target.testId')}
-            required
-            disabled={disabled}
-          />
-        ) : null}
-        {target.by !== 'role' && target.by !== 'testId' && target.by !== 'css' ? (
-          <TextField
-            id={`${prefix}target-text`}
-            label={target.by === 'label' ? '表单标签文本' : target.by === 'placeholder' ? '占位提示文本' : target.by === 'alt' ? '图片替代文本' : target.by === 'title' ? 'title 文本' : '可见文本'}
-            value={target.text ?? ''}
-            onChange={(value) => update({ text: value })}
-            hint="按官方定位器语义精确匹配页面文本"
-            error={errorAt('target.text')}
-            required
-            disabled={disabled}
-          />
-        ) : null}
-        {target.by === 'css' ? (
-          <>
-            <TextField
-              id={`${prefix}target-selector`}
-              label="CSS 选择器"
-              value={target.selector ?? ''}
-              onChange={(value) => update({ selector: value })}
-              placeholder="#submit, .btn-primary"
-              error={errorAt('target.selector')}
-              required
-              disabled={disabled}
-            />
-            <p className="field-warning">不推荐：CSS 选择器在页面改版后容易失效，优先使用角色 / 标签 / 测试 ID。</p>
-          </>
-        ) : null}
-        {target.by === 'role' ? (
-          <>
-            <TextField
-              id={`${prefix}target-name`}
-              label="可访问名称（可选）"
-              value={target.name ?? ''}
-              onChange={(value) => update({ name: value })}
-              placeholder="演示站"
-              hint="对应官方 getByRole(role, { name })"
-              disabled={disabled}
-            />
-            <div className="step-grid">
-              <CheckboxField
-                id={`${prefix}target-exact`}
-                label="名称精确匹配（exact）"
-                checked={target.exact === true}
-                onChange={(checked) => update({ exact: checked })}
-                disabled={disabled}
-              />
-              <NumberField
-                id={`${prefix}target-level`}
-                label="标题级别（可选，1~6）"
-                value={target.level ?? ''}
-                onChange={(value) => update({ level: value === '' ? undefined : value })}
-                min={1}
-                max={6}
-                hint="仅 heading 角色常用"
-                disabled={disabled}
-              />
-            </div>
-          </>
-        ) : null}
-        {target.by !== 'role' && target.by !== 'css' ? (
-          <CheckboxField
-            id={`${prefix}target-exact`}
-            label="文本精确匹配（exact）"
-            checked={target.exact === true}
-            onChange={(checked) => update({ exact: checked })}
-            disabled={disabled}
-          />
-        ) : null}
-      </div>
-      <p className="muted target-summary">当前目标：{summarizeTarget(target)}</p>
-    </div>
-  );
-} 

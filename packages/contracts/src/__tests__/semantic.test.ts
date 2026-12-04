@@ -6,6 +6,7 @@ import {
   NL_TARGET_KINDS,
   SEMANTIC_LIMITS,
   STEP_ACTIONS,
+  STEP_ACTIONS_V1,
   collectStepVariables,
   createSemanticRequestSchema,
   describeStep,
@@ -235,10 +236,11 @@ describe('contracts/semantic 资源 schema', () => {
 });
 
 describe('contracts/step semantic 扩展', () => {
-  it('STEP_ACTIONS 恰好追加一个 semantic（末位，总数 18）', () => {
-    expect(STEP_ACTIONS).toHaveLength(18);
+  it('STEP_ACTIONS 保留 v1 前缀且恰好一个 semantic（v2 只允许在尾部追加）', () => {
+    // 硬断言 18 已过时（v2 动作表扩到 72）：改为引用实际长度 + 锁 v1 前缀不变
+    expect(STEP_ACTIONS.length).toBeGreaterThanOrEqual(STEP_ACTIONS_V1.length);
+    expect(STEP_ACTIONS.slice(0, STEP_ACTIONS_V1.length)).toEqual([...STEP_ACTIONS_V1]);
     expect(STEP_ACTIONS.filter((action) => action === 'semantic')).toHaveLength(1);
-    expect(STEP_ACTIONS[STEP_ACTIONS.length - 1]).toBe('semantic');
   });
 
   it('旧 steps JSON（无 semanticId/args）仍可解析（回归）', () => {

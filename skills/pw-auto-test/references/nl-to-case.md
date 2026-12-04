@@ -16,7 +16,10 @@
 - **不要**在 NL 或 steps 里把 `{{列}}` 替换成某一行字面值；逐行执行由官方 `forEach` 完成。
 - 无数据集时步骤里不能出现 `{{列}}`（`UNKNOWN_COLUMN`）；数据驱动用例请先建数据集或用带 `datasetId` 的 validate。
 
-## 3. 动作映射（17 个官方动作）
+## 3. 动作映射（v2：72 个官方动作，完整字段见 `action-catalog.md`）
+
+> 下表只列**最常用的 v1 18 个**；v2 增量（右击/上传/拖拽/派发事件/键盘鼠标/22 条断言/等待/网络/对话框/页面/存储/仿真/取证/API）
+> 的字段与示例**一律以 `references/action-catalog.md` 为准**（该文件由 contracts 生成，改契约不改文档会被 `--check` 判红）。
 
 | NL 意图（示例） | 官方 action | 必填 |
 |---|---|---|
@@ -35,25 +38,46 @@
 | 截图 | `screenshot` | 无 |
 | 设置视口 `WxH` | `setViewport` | `width` + `height`（100..4096） |
 
-**不支持**（不要生成）：拖拽 `drag`/`drop`、上传、iframe、多 tab、网络 mock、视觉坐标/鼠标 unsafe、任意 JS 执行。
-这些能力不在 17 动作白名单内，出现应返回 `NL_UNSUPPORTED_ACTION`；确需时让用户改用 `mode:"code"`（官方 Test 代码，人工审阅）。
+**v2 已全部结构化**（不要再以「不支持」为由跳过）：右击 `rightclick`、上传 `setInputFiles`、拖拽 `dragTo`、
+派发事件 `dispatchEvent`、键盘鼠标原语、iframe（`by:'frame'` + pipeline 的 `frame` 算子）、多标签页
+（`newPage/switchPage/closePage`）、网络拦截（`route/unroute`）、索引与过滤（`nth/first/last/filter/and/or/child`）、
+22 条断言（含 `soft`）、等待/存储/仿真/取证/API 请求。
+
+> **降级规则（D10）**：默认 steps，只有 **7 类「不可声明化」能力**才降级 code ——
+> 任意 JS 执行（`evaluate`/`waitForFunction`/`addInitScript`）、运行时数据驱动的动态循环/分支、自定义 fixture、
+> `expect.poll` 轮询断言、HAR 精细编辑、`webServer`/`globalSetup` 级编排。
+> **定位找不到、超时、元素重复，属于勘探不足**，应回 MCP 重新取事实并修 steps（换语义定位器 / `exact` / `filter` / `nth`），**不得降级**。
+> 被跳过的 NL 行必须产出 `NL_UNSUPPORTED_ACTION`/`NL_LINE_UNMAPPED` 告警并在计划里记录。
+> 完整映射与判定见 `references/locator-capability.md`。
 
 ## 4. Target 书写
 
-harness 通过框架 MCP 快照/查找获得页面事实后，把 target 写成官方 locator 声明：
+harness 通过框架 MCP 快照/查找获得页面事实后，把 target 写成官方 locator 声明（v1 八族 + v2 四族）：
 
 ```jsonc
-{ "by": "role", "role": "button", "name": "登录", "exact": true }
+// v1 八族（形状不变）
+{ "by": "role", "role": "button", "name": "登录", "exact": true, "checked": false, "disabled": false }
 { "by": "testId", "testId": "hello" }
 { "by": "label", "text": "用户名" }
 { "by": "placeholder", "text": "请输入" }
 { "by": "text", "text": "提交", "exact": true }
 { "by": "alt", "text": "图片说明" }
 { "by": "title", "text": "提示" }
-{ "by": "css", "selector": "#submit" }   // 兜底；UI 标注“不推荐”
+{ "by": "css", "selector": "#submit" }          // 兜底；UI 标注“不推荐”，必出 CSS_SELECTOR 告警
+// v2 四族
+{ "by": "xpath", "selector": "//button[@id='go']" }  // 必出 XPATH_SELECTOR 告警
+{ "by": "page" }                                     // 页面级动作的显式目标
+{ "by": "frame", "name": "pay-frame" }               // 或 {"url":"…"} / {"index":0} / {"target":{…}}
+// pipeline：root + 算子链（nth/first/last/filter/and/or/child/frame，≤8 个算子里；嵌套 ≤4）
+{ "by": "pipeline",
+  "root": { "by": "css", "selector": "tr.vxe-body--row" },
+  "ops": [ { "op": "filter", "hasText": "缺省账户" },
+           { "op": "child", "target": { "by": "role", "role": "button", "name": "编辑" } },
+           { "op": "nth", "index": 0 } ] }
 ```
 
-优先级：role → testId → label/placeholder/text/alt/title → css。避免动态 class、nth-child、XPath。
+优先级：role → testId → label/placeholder/text/alt/title → css/xpath（兜底，必告警）→ pipeline（多元素/作用域/iframe）。
+避免动态 class 与 `nth-child`；需要"第几个/范围内"时用 pipeline 算子而不是拼字符串。
 断言必须是官方 Web-First 断言（`expect(locator).toBeVisible()/toHaveText()/toHaveValue()`）；不要 sleep，不要自造断言。
 
 ## 5. 生成产物的最小 shape
@@ -77,7 +101,7 @@ harness 通过框架 MCP 快照/查找获得页面事实后，把 target 写成�
 |---|---|---|
 | `NL_LINE_UNMAPPED` | 某行未映射到步骤 | 补生成/标记为注释；不可忽略 |
 | `NL_TARGET_AMBIGUOUS` | 定位器可能匹配多个元素 | 用框架 MCP snapshot 收紧 name/exact |
-| `NL_UNSUPPORTED_ACTION` | 动作不在 17 白名单 | 改用支持动作或 `mode:code` 人工审阅 |
+| `NL_UNSUPPORTED_ACTION` | 动作不在 73 动作白名单 | 先用 `action-catalog.md` 找等价动作；确属 7 类不可声明化能力才走 `mode:code` |
 | `NL_NO_ASSERTION` | 只有操作、没有断言 | 至少补一条官方 expect |
 
 ## 7. 示例：数据驱动

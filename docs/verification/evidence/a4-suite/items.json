@@ -1,29 +1,29 @@
 [
   {
-    "itemKey": "case_39ba0596e84e8555df6a92d25a03d5c1",
-    "caseId": "case_39ba0596e84e8555df6a92d25a03d5c1",
+    "itemKey": "case_8752b026aeef4f0969867161d40bb68e",
+    "caseId": "case_8752b026aeef4f0969867161d40bb68e",
     "rowIndex": null,
-    "title": "A4-用例一-1795761794018",
+    "title": "A4-用例二-1796361519970",
     "projectName": "pw-auto",
     "outcome": "expected",
-    "durationMs": 791,
+    "durationMs": 723,
     "attempts": [
       {
         "attempt": 0,
         "status": "passed",
-        "durationMs": 791,
-        "startTime": "2026-11-27T06:43:15.829Z",
+        "durationMs": 723,
+        "startTime": "2026-12-04T05:18:43.635Z",
         "error": null,
         "errorHash": "",
         "steps": [
           {
             "title": "步骤 1/2：打开页面",
-            "durationMs": 94,
+            "durationMs": 65,
             "error": null
           },
           {
             "title": "步骤 2/2：断言可见",
-            "durationMs": 57,
+            "durationMs": 46,
             "error": null
           }
         ],
@@ -35,30 +35,30 @@
     ]
   },
   {
-    "itemKey": "case_64dd30367ebeb3554efb2e6e9991652d",
-    "caseId": "case_64dd30367ebeb3554efb2e6e9991652d",
+    "itemKey": "case_b951165339d7bbcac54b46f55cc33077",
+    "caseId": "case_b951165339d7bbcac54b46f55cc33077",
     "rowIndex": null,
-    "title": "A4-用例二-1795761794018",
+    "title": "A4-用例一-1796361519970",
     "projectName": "pw-auto",
     "outcome": "expected",
-    "durationMs": 789,
+    "durationMs": 712,
     "attempts": [
       {
         "attempt": 0,
         "status": "passed",
-        "durationMs": 789,
-        "startTime": "2026-11-27T06:43:18.981Z",
+        "durationMs": 712,
+        "startTime": "2026-12-04T05:18:41.302Z",
         "error": null,
         "errorHash": "",
         "steps": [
           {
             "title": "步骤 1/2：打开页面",
-            "durationMs": 91,
+            "durationMs": 70,
             "error": null
           },
           {
             "title": "步骤 2/2：断言可见",
-            "durationMs": 58,
+            "durationMs": 45,
             "error": null
           }
         ],

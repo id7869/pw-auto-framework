@@ -1,20 +1,20 @@
 {
-  "caseId": "case_d45e71790df0a307beecaef1f442d323",
+  "caseId": "case_cd638831263e77131d66bee1a07628d0",
   "generation": {
-    "id": "nlg_5f134b71cb469d0314f934f7b2d18801",
+    "id": "nlg_efb227eea24f06aa205c6eacac02aa81",
     "targetKind": "case",
-    "targetId": "case_d45e71790df0a307beecaef1f442d323",
-    "caseId": "case_d45e71790df0a307beecaef1f442d323",
+    "targetId": "case_cd638831263e77131d66bee1a07628d0",
+    "caseId": "case_cd638831263e77131d66bee1a07628d0",
     "generator": "agent",
     "status": "ready",
     "sourceHash": "e884585249eed24d",
     "origin": "agent",
     "generatorVersion": "pw-e2e-agent/1.0.0",
-    "leaseId": "lease_66abc4a3ff789f7a66dc6b8c37c73c91",
+    "leaseId": "lease_b58dc4da99bbc56c99a70bf03aee94ed",
     "leaseExpiresAt": null,
     "leaseAttempts": 1,
     "fallback": false,
-    "caseName": "A14-NL-1795761618667-422",
+    "caseName": "A14-NL-1796361371642-31",
     "nlText": "打开 http://127.0.0.1:4174/\n页面上应该看到标题「演示站」\n页面上应该出现文本「你好，自动化」",
     "datasetColumns": [],
     "stepOrigin": {
@@ -59,18 +59,19 @@
     "code": null,
     "warnings": [],
     "error": null,
-    "submittedAt": "2026-11-27T06:40:18.733Z",
+    "submittedAt": "2026-12-04T05:16:11.740Z",
     "acceptedAt": null,
     "rejectedAt": null,
     "failedAt": null,
-    "createdAt": "2026-11-27T06:40:18.708Z",
-    "updatedAt": "2026-11-27T06:40:18.733Z"
+    "createdAt": "2026-12-04T05:16:11.705Z",
+    "updatedAt": "2026-12-04T05:16:11.740Z"
   },
   "acceptedCase": {
-    "id": "case_d45e71790df0a307beecaef1f442d323",
-    "name": "A14-NL-1795761618667-422",
+    "id": "case_cd638831263e77131d66bee1a07628d0",
+    "name": "A14-NL-1796361371642-31",
     "description": "",
     "mode": "steps",
+    "config": {},
     "steps": [
       {
         "id": "s1",
@@ -108,8 +109,8 @@
       "origin": "agent",
       "generatorVersion": "pw-e2e-agent/1.0.0",
       "warnings": [],
-      "updatedAt": "2026-11-27T06:40:18.701Z",
-      "generatedAt": "2026-11-27T06:40:18.740Z",
+      "updatedAt": "2026-12-04T05:16:11.695Z",
+      "generatedAt": "2026-12-04T05:16:11.746Z",
       "status": "generated",
       "lines": [
         {
@@ -144,54 +145,54 @@
       }
     },
     "version": 5,
-    "createdAt": "2026-11-27T06:40:18.670Z",
-    "updatedAt": "2026-11-27T06:40:18.741Z",
+    "createdAt": "2026-12-04T05:16:11.645Z",
+    "updatedAt": "2026-12-04T05:16:11.746Z",
     "deletedAt": null,
     "systemId": null,
     "authProfileId": null
   },
   "run": {
-    "id": "run_999cb713d6b96b0af9b25858bf27c90d",
+    "id": "run_fa7565f87d8dabe10929ce7596b96f1e",
     "status": "passed",
     "stats": {
       "expected": 1,
       "unexpected": 0,
       "flaky": 0,
       "skipped": 0,
-      "durationMs": 2013
+      "durationMs": 2113
     }
   },
   "items": [
     {
-      "itemKey": "case_d45e71790df0a307beecaef1f442d323",
-      "caseId": "case_d45e71790df0a307beecaef1f442d323",
+      "itemKey": "case_cd638831263e77131d66bee1a07628d0",
+      "caseId": "case_cd638831263e77131d66bee1a07628d0",
       "rowIndex": null,
-      "title": "A14-NL-1795761618667-422",
+      "title": "A14-NL-1796361371642-31",
       "projectName": "pw-auto",
       "outcome": "expected",
-      "durationMs": 867,
+      "durationMs": 851,
       "attempts": [
         {
           "attempt": 0,
           "status": "passed",
-          "durationMs": 867,
-          "startTime": "2026-11-27T06:40:20.641Z",
+          "durationMs": 851,
+          "startTime": "2026-12-04T05:16:13.678Z",
           "error": null,
           "errorHash": "",
           "steps": [
             {
               "title": "打开演示站",
-              "durationMs": 93,
+              "durationMs": 87,
               "error": null
             },
             {
               "title": "标题可见",
-              "durationMs": 62,
+              "durationMs": 55,
               "error": null
             },
             {
               "title": "问候语",
-              "durationMs": 16,
+              "durationMs": 12,
               "error": null
             }
           ],
@@ -205,59 +206,59 @@
   ],
   "artifacts": [
     {
-      "id": "art_9b58e1f89eb44bae459d86c6af9f264a",
-      "runId": "run_999cb713d6b96b0af9b25858bf27c90d",
+      "id": "art_03871da93feacb5e6df4fa7c95fd54fb",
+      "runId": "run_fa7565f87d8dabe10929ce7596b96f1e",
       "itemKey": null,
       "kind": "spec",
-      "fileName": "case_d45e71790df0a307beecaef1f442d323.spec.ts",
-      "sizeBytes": 807,
-      "sha256": "f813ac35457aff995aec8b4364912f34aa4131796c2a1858ef50cc986cf4a486",
+      "fileName": "case_cd638831263e77131d66bee1a07628d0.spec.ts",
+      "sizeBytes": 805,
+      "sha256": "2a4252a62c74206a3d5b8d59e0382e8fc97d8484411346bebcde46b39f50624c",
       "contentType": "text/plain",
-      "createdAt": "2026-11-27T06:40:18.776Z"
+      "createdAt": "2026-12-04T05:16:11.785Z"
     },
     {
-      "id": "art_e7f2e3903a5160e52027c5123713d1c0",
-      "runId": "run_999cb713d6b96b0af9b25858bf27c90d",
+      "id": "art_3d35691de5551e0f386fa3b574e8ba08",
+      "runId": "run_fa7565f87d8dabe10929ce7596b96f1e",
       "itemKey": null,
       "kind": "json-report",
       "fileName": "report.json",
-      "sizeBytes": 5528,
-      "sha256": "f39a7ca5831d50ceaf70d12270adedcd9c574ab1698e781a9c9f494e7f9e1fa0",
+      "sizeBytes": 5526,
+      "sha256": "2957082097291e6067d5a1c208b0e9bea1acd414e1003470ca23c46f1c54c626",
       "contentType": "application/json",
-      "createdAt": "2026-11-27T06:40:21.898Z"
+      "createdAt": "2026-12-04T05:16:14.992Z"
     },
     {
-      "id": "art_9875563b8bf3fa575f7fa9755d1cbd2e",
-      "runId": "run_999cb713d6b96b0af9b25858bf27c90d",
+      "id": "art_26f9ca00aee6d93f377b6669626e9b49",
+      "runId": "run_fa7565f87d8dabe10929ce7596b96f1e",
       "itemKey": null,
       "kind": "other",
       "fileName": ".last-run.json",
       "sizeBytes": 45,
       "sha256": "91d1c43004802cd49950d78eb11c8fa7d05da8ffffe219a8b13b2f561bc00903",
       "contentType": "application/json",
-      "createdAt": "2026-11-27T06:40:21.900Z"
+      "createdAt": "2026-12-04T05:16:14.995Z"
     },
     {
-      "id": "art_c851dd0f113d718bcf339dde321adccb",
-      "runId": "run_999cb713d6b96b0af9b25858bf27c90d",
+      "id": "art_d5cab931407852ae5a08e63b38423a96",
+      "runId": "run_fa7565f87d8dabe10929ce7596b96f1e",
       "itemKey": null,
       "kind": "stdout",
       "fileName": "stdout.log",
-      "sizeBytes": 186,
-      "sha256": "b3dd5bfe21d6bc7bace32ec1dce8e4abc1d7c34a5b7379f8aaa030a8bff3bf16",
+      "sizeBytes": 184,
+      "sha256": "484b9196150849d4ca84ac925a9e06eb1fdd011da79971882331c4f5d9a26c0a",
       "contentType": "text/plain",
-      "createdAt": "2026-11-27T06:40:21.939Z"
+      "createdAt": "2026-12-04T05:16:15.029Z"
     },
     {
-      "id": "art_8009d80835183550703cffd621e1c255",
-      "runId": "run_999cb713d6b96b0af9b25858bf27c90d",
+      "id": "art_1c00ccbd62cb6c6018433a6414107793",
+      "runId": "run_fa7565f87d8dabe10929ce7596b96f1e",
       "itemKey": null,
       "kind": "stderr",
       "fileName": "stderr.log",
-      "sizeBytes": 328,
-      "sha256": "fb1e9df57fedd9ba2b85e97edc967bfac1cf80a32dde09afb77613641cba7ac7",
+      "sizeBytes": 327,
+      "sha256": "6e4b078a1d06fd3f6b4a75c83f3124cd4c6ef30a9aefd4dfb9e72f38263ce609",
       "contentType": "text/plain",
-      "createdAt": "2026-11-27T06:40:21.940Z"
+      "createdAt": "2026-12-04T05:16:15.031Z"
     }
   ],
   "stale": {
@@ -271,7 +272,7 @@
       "error": {
         "code": "NL_STALE",
         "message": "NL 文本已修改但未重新生成；如确认要用旧步骤运行，请传 options.allowStaleNl=true",
-        "requestId": "req_13ca554b-b691-4479-a24b-7651b547621b",
+        "requestId": "req_774942ba-42d8-429f-9efd-17bf5b46a5b1",
         "details": [
           {
             "path": "options.allowStaleNl",
@@ -286,7 +287,7 @@
     "error": {
       "code": "NL_RULE_FALLBACK_DISABLED",
       "message": "规则兜底生成默认关闭（PW_ENABLE_NL_RULE_FALLBACK=0）；请使用 generator=\"agent\" 由外部 harness 生成",
-      "requestId": "req_152cdf93-c5ad-436c-9559-f5647c753fed"
+      "requestId": "req_d5190523-ec7d-4876-a7f7-b9574141cba2"
     }
   },
   "draft": {
@@ -294,14 +295,14 @@
       "error": {
         "code": "NL_NOT_GENERATED",
         "message": "NL 文本尚未生成步骤，不能校验/运行；请先创建生成任务并 accept",
-        "requestId": "req_5ea57e54-31e2-46c4-ad11-17608a30cbb2"
+        "requestId": "req_a0cd946d-573f-478a-a6e7-6343fceff188"
       }
     },
     "run": {
       "error": {
         "code": "NL_NOT_GENERATED",
         "message": "NL 文本尚未生成步骤，不能校验/运行；请先创建生成任务并 accept",
-        "requestId": "req_ca2a535a-4b6a-4bba-8576-707645e45efd"
+        "requestId": "req_2b4cdb1f-4005-42df-aeca-47a7a4cccd3b"
       }
     }
   },
@@ -309,7 +310,7 @@
     "error": {
       "code": "NL_SUBMIT_INVALID",
       "message": "steps 与 code 至少提供一个（不能提交空结果）",
-      "requestId": "req_92ac0c9a-38f8-4ab0-8250-b7272d1ad6c5",
+      "requestId": "req_3f247b24-33fa-4992-8c8b-f0ade1b28331",
       "details": [
         {
           "path": "steps",

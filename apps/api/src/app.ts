@@ -17,6 +17,7 @@ import { tryServeStatic } from './http/static.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerCaseRoutes } from './routes/cases.ts';
 import { registerMetaRoutes } from './routes/meta.ts';
+import { registerParityRoutes } from './routes/parity.ts';
 import { registerNlRoutes } from './routes/nl.ts';
 import { registerRegressionRoutes } from './routes/regression.ts';
 import { registerRunRoutes } from './routes/runs.ts';
@@ -81,6 +82,8 @@ export function createApplication(options: AppOptions = {}): Application {
 
   const router = new Router();
   registerMetaRoutes(router, handle.services);
+  // v2：官方对齐度量（只读；供前端/CI 判定 unclassified = 0）
+  registerParityRoutes(router, handle.services);
   registerCaseRoutes(router, handle.services);
   registerNlRoutes(router, handle.services);
   // v5：业务语义（多步骤组合复用）资源与 NL 镜像

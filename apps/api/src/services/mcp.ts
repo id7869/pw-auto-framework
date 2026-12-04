@@ -2,17 +2,22 @@
  * MCP 会话服务（官方 `playwright mcp` 子进程由 automation 适配面托管）。
  * 契约：docs/api-contract.md §8。
  *
- * 安全纪律：工具白名单逐条来自官方 tools/list 实测清单；unsafe 段默认关闭，
+ * 安全纪律（t12 起）：运行时放行 = 「会话 tools/list ∩ 非拒绝集」，判定委托 automation 的
+ * classifyMcpToolAccess —— HTTP 层不再持有第二份静态白名单；unsafe 段默认关闭，
  * 开启需 PW_ENABLE_UNSAFE_TOOLS=1 且请求体 confirm:true。
  */
 
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import {
-  DEFAULT_MCP_CAPS,
+  MCP_CATALOGUE_FINGERPRINT,
+  MCP_CATALOGUE_TOOL_NAMES,
+  classifyMcpToolAccess,
+} from '@pw-auto/automation';
+import {
+  MCP_CAPS,
   MCP_UNSAFE_TOOL_NAMES,
-  isUnsafeMcpTool,
-  isWhitelistedMcpTool,
+  OFFICIAL_PACKAGE_VERSION,
   type CreateMcpSessionRequest,
   type McpCap,
   type McpSession,
@@ -35,7 +40,45 @@ export interface McpServiceDeps {
   dataDir: string;
   enableUnsafeTools: boolean;
   maxSessions: number;
+  /** v2：默认能力组（PW_MCP_DEFAULT_CAPS；缺省 = testing/storage/network） */
+  defaultCaps?: readonly McpCap[];
   log: (message: string) => void;
+}
+
+/** GET /api/v1/mcp/tools 的响应：官方工具目录快照 + 当前 caps + unsafe 说明 + 来源标记 */
+export interface McpToolCatalogue {
+  /** discovered = 至少有一个活动会话回传了官方 tools/list；catalogue = 契约工具目录 */
+  source: 'discovered' | 'catalogue';
+  /** 生成官方清单时的官方版本（与 /api/v1/parity 同源） */
+  officialVersion: string;
+  catalogue: {
+    /** 官方 tools/list 实测目录（离线快照；运行时不据此裁剪，以会话 tools/list 为准） */
+    whitelist: string[];
+    /** unsafe 段工具（默认关闭，需 PW_ENABLE_UNSAFE_TOOLS=1 + confirm） */
+    unsafe: string[];
+  };
+  /** 实测目录指纹（scripts/probe-mcp-tools.mjs 生成，漂移可诊断） */
+  catalogueFingerprint: string;
+  /** 活动会话实测到的工具目录（无活动会话时为 null，不伪造） */
+  discovered: {
+    tools: string[];
+    sessions: { id: string; caps: McpCap[]; tools: string[] }[];
+  } | null;
+  caps: {
+    /** 官方 --caps 全部取值 */
+    available: string[];
+    /** 当前默认能力组（PW_MCP_DEFAULT_CAPS） */
+    defaults: McpCap[];
+    maxSessions: number;
+    /** vision 组会拉进视觉坐标工具，故默认关闭 */
+    visionRequiresUnsafe: boolean;
+  };
+  unsafe: {
+    enabled: boolean;
+    names: string[];
+    note: string;
+  };
+  activeSessions: number;
 }
 
 export class McpService {
@@ -44,6 +87,7 @@ export class McpService {
   private readonly dataDir: string;
   private readonly enableUnsafeTools: boolean;
   private readonly maxSessions: number;
+  private readonly defaultCaps: readonly McpCap[];
   private readonly log: (message: string) => void;
 
   constructor(deps: McpServiceDeps) {
@@ -52,6 +96,7 @@ export class McpService {
     this.dataDir = deps.dataDir;
     this.enableUnsafeTools = deps.enableUnsafeTools;
     this.maxSessions = deps.maxSessions;
+    this.defaultCaps = deps.defaultCaps === undefined || deps.defaultCaps.length === 0 ? ['testing', 'storage', 'network'] : deps.defaultCaps;
     this.log = deps.log;
   }
 
@@ -62,6 +107,47 @@ export class McpService {
   /** 活动会话数（starting/ready/closing），用于 /api/meta 与上限判定 */
   activeSessionCount(): number {
     return mcpRepo.countActiveMcpSessions(this.db);
+  }
+
+  /**
+   * 官方工具目录快照（GET /api/v1/mcp/tools）。
+   *
+   * 来源标记纪律：只有**活动会话真的回传了 tools/list** 才标 discovered；
+   * 否则一律 catalogue（契约目录），两者不混用。
+   */
+  toolCatalogue(): McpToolCatalogue {
+    const ready = mcpRepo
+      .listMcpSessions(this.db)
+      .filter((session) => session.status === 'ready' && session.tools.length > 0);
+    const discoveredTools: string[] = [];
+    const sessions = ready.map((session) => {
+      for (const tool of session.tools) if (!discoveredTools.includes(tool.name)) discoveredTools.push(tool.name);
+      return { id: session.id, caps: [...session.caps], tools: session.tools.map((tool) => tool.name) };
+    });
+
+    return {
+      source: discoveredTools.length > 0 ? 'discovered' : 'catalogue',
+      officialVersion: OFFICIAL_PACKAGE_VERSION,
+      catalogue: {
+        // 官方 tools/list 实测快照（scripts/probe-mcp-tools.mjs 生成物）；运行时仍以会话 tools/list 为准
+        whitelist: [...MCP_CATALOGUE_TOOL_NAMES],
+        unsafe: [...MCP_UNSAFE_TOOL_NAMES],
+      },
+      catalogueFingerprint: MCP_CATALOGUE_FINGERPRINT,
+      discovered: discoveredTools.length === 0 ? null : { tools: discoveredTools, sessions },
+      caps: {
+        available: [...MCP_CAPS],
+        defaults: [...this.defaultCaps],
+        maxSessions: this.maxSessions,
+        visionRequiresUnsafe: true,
+      },
+      unsafe: {
+        enabled: this.enableUnsafeTools,
+        names: [...MCP_UNSAFE_TOOL_NAMES],
+        note: 'unsafe 段（run-code / evaluate / 视觉坐标）默认关闭：需 PW_ENABLE_UNSAFE_TOOLS=1，且每次调用带 confirm:true',
+      },
+      activeSessions: mcpRepo.countActiveMcpSessions(this.db),
+    };
   }
 
   get(id: string): McpSession {
@@ -75,7 +161,7 @@ export class McpService {
     if (!surface) {
       throw new AppError('NOT_IMPLEMENTED', this.surfaces.reasons['mcp'] ?? '官方 playwright mcp 适配不可用');
     }
-    const caps: McpCap[] = input.caps ?? [...DEFAULT_MCP_CAPS];
+    const caps: McpCap[] = input.caps ?? [...this.defaultCaps];
     if (caps.includes('vision') && !this.enableUnsafeTools) {
       throw new AppError('CAPABILITY_DISABLED', 'vision（视觉坐标）能力默认关闭：需 PW_ENABLE_UNSAFE_TOOLS=1 并在请求体 confirm:true');
     }
@@ -144,21 +230,15 @@ export class McpService {
       throw new AppError('SESSION_NOT_READY', `MCP 会话未就绪（当前状态：${session.status}）`);
     }
     const tool = input.tool;
-    if (isUnsafeMcpTool(tool)) {
-      if (!this.enableUnsafeTools || input.confirm !== true) {
-        throw new AppError(
-          'CAPABILITY_DISABLED',
-          `不安全工具 ${tool} 默认关闭：需 PW_ENABLE_UNSAFE_TOOLS=1 且请求体 confirm:true（官方描述为 RCE-equivalent）`,
-        );
-      }
-    } else if (looksLikeUnsafeToolName(tool)) {
-      // 形似 unsafe（run_code/evaluate/mouse_*）但不在官方文档化名单内：明确拒绝，绝不按前缀放行
-      throw new AppError(
-        'CAPABILITY_DISABLED',
-        `工具名形似 unsafe 但不在官方文档化名单内：${tool}（仅允许 ${MCP_UNSAFE_TOOL_NAMES.join(' / ')}）`,
-      );
-    } else if (!isWhitelistedMcpTool(tool)) {
-      throw new AppError('CAPABILITY_DISABLED', `工具不在白名单内：${tool}（仅允许官方 tools/list 实测清单内的工具）`);
+    // 放行判定唯一来源：automation 的 classifyMcpToolAccess（会话暴露 → 拒绝集 → unsafe → 收窄）
+    const access = classifyMcpToolAccess({
+      toolName: tool,
+      exposed: session.tools.some((item) => item.name === tool),
+      unsafeEnabled: this.enableUnsafeTools,
+      ...(input.confirm === undefined ? {} : { confirm: input.confirm }),
+    });
+    if (!access.allowed) {
+      throw new AppError(access.code, access.message);
     }
 
     const surface = this.surfaces.mcp;
@@ -200,10 +280,3 @@ export class McpService {
   }
 }
 
-/**
- * 形似 unsafe 的工具名（run_code / evaluate / mouse_*）。
- * 用途：这类名字若不在官方文档化名单内，必须显式 403，不能因为"看起来危险"就按 unsafe 段放行。
- */
-function looksLikeUnsafeToolName(tool: string): boolean {
-  return /^browser_(run_code|evaluate|mouse_)/.test(tool);
-}

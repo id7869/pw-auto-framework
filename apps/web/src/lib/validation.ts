@@ -11,12 +11,15 @@ import type {
   CaseStatus,
   DatasetCreateInput,
   DatasetSource,
+  CaseConfig,
+  CaseConfigUseValue,
   RunOptions,
   ScreenshotMode,
   Step,
   TraceMode,
   VideoMode,
 } from '../api/types.ts';
+import { CASE_CONFIG_USE_KEYS } from '../api/types.ts';
 import { isValidColumnName } from '../api/endpoints.ts';
 import { normalizeSteps, validateSteps } from './steps.ts';
 
@@ -37,7 +40,230 @@ export interface CaseFormValues {
   systemId?: string;
   /** v4：登录态模式（none = 明确不使用登录态；缺省 = inherit） */
   authMode?: 'inherit' | 'none';
+  /** v2：用例级运行配置（缺省 = 不覆盖官方配置） */
+  config?: CaseConfigFormValues;
 }
+
+// ── v2：用例级运行配置（官方 test.use / configure 的表单投影）─────────────
+
+/**
+ * 运行配置的表单形态：全部以「文本 + 数字」编辑，提交前归一成 CaseConfig。
+ * 空文本 / 空数字 = 不设置该键（对应合同的可选字段）。
+ */
+export interface CaseConfigFormValues {
+  /** use 白名单键的 JSON 对象文本，例如 {"locale":"zh-CN"} */
+  useText: string;
+  /** 参与的项目名（逗号分隔，≤8） */
+  projectsText: string;
+  /** 用例级超时（官方 timeout，100~3600000） */
+  timeoutMs: number | '';
+  /** 用例级重试（0~5） */
+  retries: number | '';
+  /** 官方 tags（逗号分隔，≤10，每个 ≤30 字符） */
+  tagsText: string;
+  /** 官方 test.skip / fixme / fail / slow */
+  testStatus: '' | 'skip' | 'fixme' | 'fail' | 'slow';
+  /** test.describe.configure({ mode: 'serial' }) */
+  serial: boolean;
+  /** annotations：每行一个 type 或 type: description（≤10） */
+  annotationsText: string;
+  /** expect.timeoutMs（100~120000） */
+  expectTimeoutMs: number | '';
+  /** expect.toHaveScreenshot.threshold（0~1） */
+  threshold: number | '';
+  /** expect.toHaveScreenshot.maxDiffPixels（0~100000） */
+  maxDiffPixels: number | '';
+  /** expect.toHaveScreenshot.maxDiffPixelRatio（0~1） */
+  maxDiffPixelRatio: number | '';
+}
+
+export function emptyCaseConfigForm(): CaseConfigFormValues {
+  return {
+    useText: '',
+    projectsText: '',
+    timeoutMs: '',
+    retries: '',
+    tagsText: '',
+    testStatus: '',
+    serial: false,
+    annotationsText: '',
+    expectTimeoutMs: '',
+    threshold: '',
+    maxDiffPixels: '',
+    maxDiffPixelRatio: '',
+  };
+}
+
+/** 已有用例的 config → 表单（缺省 = 全空） */
+export function caseConfigToForm(config: CaseConfig | null | undefined): CaseConfigFormValues {
+  const base = emptyCaseConfigForm();
+  if (!config) return base;
+  const use = config.use ?? {};
+  const annotations = config.annotations ?? [];
+  const shot = config.expect?.toHaveScreenshot;
+  return {
+    useText: Object.keys(use).length === 0 ? '' : JSON.stringify(use, null, 2),
+    projectsText: (config.projects ?? []).join(', '),
+    timeoutMs: config.timeoutMs ?? '',
+    retries: config.retries ?? '',
+    tagsText: (config.tags ?? []).join(', '),
+    testStatus: config.testStatus ?? '',
+    serial: config.serial === true,
+    annotationsText: annotations.map((item) => (item.description ? item.type + ': ' + item.description : item.type)).join('\n'),
+    expectTimeoutMs: config.expect?.timeoutMs ?? '',
+    threshold: shot?.threshold ?? '',
+    maxDiffPixels: shot?.maxDiffPixels ?? '',
+    maxDiffPixelRatio: shot?.maxDiffPixelRatio ?? '',
+  };
+}
+
+const CASE_CONFIG_TEST_STATUSES: readonly string[] = ['skip', 'fixme', 'fail', 'slow'];
+
+/** use 文本解析（JSON 对象；键必须在白名单内，值只能是标量或字符串数组） */
+export function parseCaseConfigUse(text: string): { ok: true; value: Record<string, CaseConfigUseValue> } | { ok: false; message: string } {
+  const trimmed = text.trim();
+  if (trimmed === '') return { ok: true, value: {} };
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { ok: false, message: 'use 必须是合法 JSON 对象，例如 {"locale":"zh-CN"}' };
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, message: 'use 必须是 JSON 对象（键 → 值）' };
+  }
+  const value: Record<string, CaseConfigUseValue> = {};
+  for (const [key, raw] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!(CASE_CONFIG_USE_KEYS as readonly string[]).includes(key)) {
+      return { ok: false, message: 'use 的键「' + key + '」不在白名单内（允许：' + CASE_CONFIG_USE_KEYS.join(' / ') + '）' };
+    }
+    if (typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean') {
+      value[key] = raw;
+      continue;
+    }
+    if (Array.isArray(raw) && raw.every((item) => typeof item === 'string' && item.length <= 512) && raw.length <= 16) {
+      value[key] = raw as string[];
+      continue;
+    }
+    return { ok: false, message: 'use 的键「' + key + '」的取值只支持字符串 / 数字 / 布尔 / 字符串数组' };
+  }
+  return { ok: true, value };
+}
+
+function isNumberInRange(value: number | '', min: number, max: number): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+}
+
+/** 运行配置校验（错误路径以 config 前缀，便于就地提示） */
+export function validateCaseConfigForm(values: CaseConfigFormValues): FieldError[] {
+  const errors: FieldError[] = [];
+  const parsedUse = parseCaseConfigUse(values.useText);
+  if (!parsedUse.ok) errors.push({ path: 'config.use', message: parsedUse.message });
+
+  const projects = parseTagsInput(values.projectsText);
+  if (projects.length > 8) errors.push({ path: 'config.projects', message: '参与项目最多 8 个' });
+  for (const project of projects) {
+    if (project.length > 64) errors.push({ path: 'config.projects', message: '项目名「' + project + '」超过 64 个字符' });
+  }
+
+  if (values.timeoutMs !== '' && !isNumberInRange(values.timeoutMs, 100, 3600000)) {
+    errors.push({ path: 'config.timeoutMs', message: '用例级超时需为 100~3600000 毫秒' });
+  }
+  if (values.retries !== '' && !isNumberInRange(values.retries, 0, 5)) {
+    errors.push({ path: 'config.retries', message: '用例级重试需为 0~5 的整数' });
+  }
+
+  const tags = parseTagsInput(values.tagsText);
+  if (tags.length > 10) errors.push({ path: 'config.tags', message: '官方 tags 最多 10 个' });
+  for (const tag of tags) {
+    if (tag.length > MAX_TAG_LENGTH) errors.push({ path: 'config.tags', message: '标签「' + tag + '」超过 ' + String(MAX_TAG_LENGTH) + ' 个字符' });
+  }
+
+  if (values.testStatus !== '' && !CASE_CONFIG_TEST_STATUSES.includes(values.testStatus)) {
+    errors.push({ path: 'config.testStatus', message: '用例状态只允许 skip / fixme / fail / slow' });
+  }
+
+  const annotations = parseAnnotationLines(values.annotationsText);
+  if (annotations.length > 10) errors.push({ path: 'config.annotations', message: '注解最多 10 条' });
+  for (const annotation of annotations) {
+    if (annotation.type.length > 64) errors.push({ path: 'config.annotations', message: '注解 type 不能超过 64 个字符' });
+    if ((annotation.description ?? '').length > 500) {
+      errors.push({ path: 'config.annotations', message: '注解描述不能超过 500 个字符' });
+    }
+  }
+
+  if (values.expectTimeoutMs !== '' && !isNumberInRange(values.expectTimeoutMs, 100, 120000)) {
+    errors.push({ path: 'config.expect.timeoutMs', message: '断言超时需为 100~120000 毫秒' });
+  }
+  if (values.threshold !== '' && !(typeof values.threshold === 'number' && values.threshold >= 0 && values.threshold <= 1)) {
+    errors.push({ path: 'config.expect.threshold', message: '截图阈值需为 0~1 之间的小数' });
+  }
+  if (values.maxDiffPixels !== '' && !isNumberInRange(values.maxDiffPixels, 0, 100000)) {
+    errors.push({ path: 'config.expect.maxDiffPixels', message: '允许差异像素需为 0~100000 的整数' });
+  }
+  if (values.maxDiffPixelRatio !== '' && !(typeof values.maxDiffPixelRatio === 'number' && values.maxDiffPixelRatio >= 0 && values.maxDiffPixelRatio <= 1)) {
+    errors.push({ path: 'config.expect.maxDiffPixelRatio', message: '允许差异比例需为 0~1 之间的小数' });
+  }
+
+  return errors;
+}
+
+/** annotations 文本 → 合同形态（每行 type 或 type: description） */
+function parseAnnotationLines(text: string): { type: string; description?: string }[] {
+  const items: { type: string; description?: string }[] = [];
+  for (const rawLine of text.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (line === '') continue;
+    const index = line.indexOf(':');
+    if (index <= 0) {
+      items.push({ type: line });
+      continue;
+    }
+    const type = line.slice(0, index).trim();
+    const description = line.slice(index + 1).trim();
+    if (type === '') continue;
+    items.push(description === '' ? { type } : { type, description });
+  }
+  return items;
+}
+
+/**
+ * 表单 → 合同 config（全部为空时返回 null：表示不覆盖任何官方配置）。
+ * 纪律：只输出已填写的键（合同 schema 是 strict，空对象会变成无意义的 config）。
+ */
+export function buildCaseConfig(values: CaseFormValues): CaseConfig | null {
+  const form = values.config ?? emptyCaseConfigForm();
+  const config: CaseConfig = {};
+
+  const parsedUse = parseCaseConfigUse(form.useText);
+  if (parsedUse.ok && Object.keys(parsedUse.value).length > 0) config.use = parsedUse.value;
+
+  const projects = parseTagsInput(form.projectsText);
+  if (projects.length > 0) config.projects = projects;
+
+  if (form.timeoutMs !== '') config.timeoutMs = form.timeoutMs;
+  if (form.retries !== '') config.retries = form.retries;
+
+  const tags = parseTagsInput(form.tagsText);
+  if (tags.length > 0) config.tags = tags;
+  if (form.testStatus !== '') config.testStatus = form.testStatus;
+  if (form.serial) config.serial = true;
+
+  const annotations = parseAnnotationLines(form.annotationsText);
+  if (annotations.length > 0) config.annotations = annotations;
+
+  const expectConfig: CaseConfig['expect'] = {};
+  if (form.expectTimeoutMs !== '') expectConfig.timeoutMs = form.expectTimeoutMs;
+  const shot: NonNullable<NonNullable<CaseConfig['expect']>['toHaveScreenshot']> = {};
+  if (form.threshold !== '') shot.threshold = form.threshold;
+  if (form.maxDiffPixels !== '') shot.maxDiffPixels = form.maxDiffPixels;
+  if (form.maxDiffPixelRatio !== '') shot.maxDiffPixelRatio = form.maxDiffPixelRatio;
+  if (Object.keys(shot).length > 0) expectConfig.toHaveScreenshot = shot;
+  if (Object.keys(expectConfig).length > 0) config.expect = expectConfig;
+
+  return Object.keys(config).length === 0 ? null : config;
+}
+
 
 export interface DatasetRowDraft {
   enabled: boolean;
@@ -132,6 +358,9 @@ export function validateCaseForm(values: CaseFormValues): FieldError[] {
     errors.push(...validateSteps(values.steps));
   }
 
+  // v2：运行配置（空表单 = 不覆盖，不产生错误）
+  errors.push(...validateCaseConfigForm(values.config ?? emptyCaseConfigForm()));
+
   return errors;
 }
 
@@ -154,6 +383,8 @@ export function toCaseInput(values: CaseFormValues): CaseInput {
   const systemId = (values.systemId ?? '').trim();
   input.systemId = systemId === '' ? null : systemId;
   input.authMode = values.authMode ?? 'inherit';
+  // v2：用例级运行配置（null = 清空/不覆盖，缺省语义见合同 §2.1）
+  input.config = buildCaseConfig(values);
   return input;
 }
 

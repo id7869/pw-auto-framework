@@ -1,28 +1,28 @@
 {
-  "semanticId": "semantic_c597311ebb81eeef8b65fb93a29617a8",
-  "caseId": "case_43d35e1cb4c151f276dca288f5d1cfc1",
+  "semanticId": "semantic_46f40c6b2e942a3b040aef34ee0b767a",
+  "caseId": "case_d7603ebba34235801d798639c5a5bc17",
   "inUse": {
     "status": 409,
     "body": {
       "error": {
         "code": "SEMANTIC_IN_USE",
-        "message": "业务语义仍被 1 个用例引用，无法删除：A20-删除-用例-1795761758777-859",
-        "requestId": "req_eb1aa4e2-219f-4544-8d2d-d4064490f894",
+        "message": "业务语义仍被 1 个用例引用，无法删除：A20-删除-用例-1796361490865-154",
+        "requestId": "req_41d412b5-73cc-48e9-bca4-79488779564b",
         "details": [
           {
-            "path": "cases[case_43d35e1cb4c151f276dca288f5d1cfc1]",
-            "message": "用例「A20-删除-用例-1795761758777-859」引用了该语义（步骤：c1）"
+            "path": "cases[case_d7603ebba34235801d798639c5a5bc17]",
+            "message": "用例「A20-删除-用例-1796361490865-154」引用了该语义（步骤：c1）"
           }
         ]
       }
     }
   },
   "usage": {
-    "semanticId": "semantic_c597311ebb81eeef8b65fb93a29617a8",
+    "semanticId": "semantic_46f40c6b2e942a3b040aef34ee0b767a",
     "active": [
       {
-        "caseId": "case_43d35e1cb4c151f276dca288f5d1cfc1",
-        "caseName": "A20-删除-用例-1795761758777-859",
+        "caseId": "case_d7603ebba34235801d798639c5a5bc17",
+        "caseName": "A20-删除-用例-1796361490865-154",
         "stepIds": [
           "c1"
         ],
@@ -36,8 +36,8 @@
   "afterDelete": {
     "error": {
       "code": "SEMANTIC_NOT_FOUND",
-      "message": "业务语义不存在或已删除：semantic_c597311ebb81eeef8b65fb93a29617a8",
-      "requestId": "req_1b0ae26c-0d86-4468-ab89-3a230764566e"
+      "message": "业务语义不存在或已删除：semantic_46f40c6b2e942a3b040aef34ee0b767a",
+      "requestId": "req_000e7316-68d0-460b-a308-4a2857090fae"
     }
   }
 }

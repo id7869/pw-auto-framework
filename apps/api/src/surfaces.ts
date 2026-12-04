@@ -14,6 +14,7 @@ import {
   createMcpAdapter,
   type AgentsAdapter,
   type CliAdapter,
+  type CliCommandCatalogue,
   type McpAdapter,
 } from '@pw-auto/automation';
 import {
@@ -106,7 +107,17 @@ function buildMcpSurface(adapter: McpAdapter): McpSurface {
   };
 }
 
-function buildCliSurface(adapter: CliAdapter): CliSurface {
+/**
+ * CLI 适配面的**额外**能力（contracts 的 CliSurface 不含）。
+ * 由 apps/api 结构扩展：命令目录以 automation 的 discoverCliCommands 为唯一事实来源，
+ * HTTP 层不再维护第二份静态命令白名单。
+ */
+export interface CliSurfaceWithCatalogue extends CliSurface {
+  /** 动态命令目录（automation discoverCliCommands；PW_CLI_DISCOVERY=0 时回退内置快照） */
+  discoverCommands?: () => Promise<CliCommandCatalogue>;
+}
+
+function buildCliSurface(adapter: CliAdapter): CliSurfaceWithCatalogue {
   return {
     async exec(input) {
       const result = await adapter.exec({
@@ -126,6 +137,8 @@ function buildCliSurface(adapter: CliAdapter): CliSurface {
         artifacts: result.artifacts.map((artifact) => ({ kind: artifact.kind, path: artifact.path })),
       };
     },
+    // 动态命令目录：直接复用 automation 的 discoverCliCommands 缓存（同源、进程内只 spawn 一次）
+    discoverCommands: () => adapter.ensureCommandCatalogue(),
   };
 }
 
@@ -159,7 +172,7 @@ export function loadSurfaces(options: LoadSurfacesOptions): SurfaceBundle {
     reasons['mcp'] = `MCP 适配器初始化失败：${reasonOf(error)}`;
   }
 
-  let cli: CliSurface | null = null;
+  let cli: CliSurfaceWithCatalogue | null = null;
   try {
     if (!isFactory(createCliAdapter)) {
       reasons['cli'] = `@pw-auto/automation 未导出适配工厂（${SURFACE_FACTORY_NAMES.cli.join(' / ')}）`;

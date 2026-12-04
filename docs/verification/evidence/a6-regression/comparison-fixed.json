@@ -1,10 +1,10 @@
 {
-  "id": "cmp_c23625e20d9fb1e280d9ec8def79445d",
-  "baselineId": "base_b64e2c81659379907e184ba22e617e9a",
-  "baselineRunId": "run_6ca60eaa2e7a2e815100a180b2f16978",
-  "runId": "run_5642fd7f18ec30be38c8b6455bec5293",
+  "id": "cmp_9b6f56d20e42d83f5707dd25642ce360",
+  "baselineId": "base_e539fb263b178a79b185f1e16460823d",
+  "baselineRunId": "run_0cb3e727190121679ca743912a2e6cc8",
+  "runId": "run_da5358e6f692ab436aee1a3f8142d375",
   "scope": "case",
-  "scopeId": "case_848ca5a502d54c9d618b139448951d83",
+  "scopeId": "case_6862158d048a9d64b62caddb2719c5d1",
   "summary": {
     "total": 1,
     "newly_failed": 0,
@@ -20,10 +20,10 @@
     "verdict": "unchanged",
     "verdictBasis": "computed"
   },
-  "createdAt": "2026-11-27T06:44:08.534Z",
+  "createdAt": "2026-12-04T05:19:19.829Z",
   "items": [
     {
-      "itemKey": "case_848ca5a502d54c9d618b139448951d83",
+      "itemKey": "case_6862158d048a9d64b62caddb2719c5d1",
       "rowIndex": null,
       "change": "still_passed",
       "baseOutcome": "expected",
@@ -31,7 +31,7 @@
       "errorChanged": false,
       "baseErrorHash": null,
       "targetErrorHash": null,
-      "durationDeltaMs": -55,
+      "durationDeltaMs": -356,
       "artifactDelta": {
         "added": [],
         "removed": []
