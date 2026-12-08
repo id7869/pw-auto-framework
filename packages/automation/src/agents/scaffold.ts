@@ -231,7 +231,7 @@ export class AgentsAdapter {
     const warnings: string[] = [];
     const promptTemplates = input.prompts === true ? this.readOfficialPrompts(targetDir) : [];
     if (input.prompts === true && promptTemplates.length === 0) {
-      warnings.push(`loop=${loop} 的官方 init-agents 未产出 --prompts 提示词文件（回退框架模板）`);
+      warnings.push(`loop=${loop} 的官方 init-agents 未生成提示词文件（未产出 --prompts 提示词，回退框架模板）`);
     }
 
     const completed = result.exitCode === 0 && result.spawnError === null && !result.timedOut;
