@@ -1,7 +1,7 @@
 ---
 name: pw-auto-test
-description: 通过本机 pw-auto-framework API 用自然语言驱动 Playwright 测试：预检（含登录态预检：先解析被测系统与 auth/status 再运行）→NL 用例→生成任务→官方 planner/generator/healer→submit/accept→validate→run→逐行与产物报告；并支持业务语义（多步骤组合复用 + NL 维护）与本地用例集目录同步（scripts/workspace.mjs）。Use when the user wants to create, run, or repair Playwright tests in a local pw-auto-framework workspace.
-version: 1.0.0
+description: 通过本机 pw-auto-framework API 用自然语言驱动 Playwright 测试：预检（含登录态预检：先解析被测系统与 auth/status 再运行）→NL 用例→生成任务→官方 planner/generator/healer→submit/accept→validate→run→逐行与产物报告；并支持业务语义（多步骤组合复用 + NL 维护）与本地用例集目录同步（scripts/workspace.mjs）；同时覆盖 P1 能力：择跑（lastFailed/grep/changed）、分片与合并报告、flaky 台账与预算、Fact Base 与结构基线、页面时钟（page.clock）、定位 lint 与 step 字段校验、失败证据包与七类诊断、视觉/结构快照基线。Use when the user wants to create, run, or repair Playwright tests in a local pw-auto-framework workspace.
+version: 1.1.0
 playwrightVersion: 1.65.0
 entrypoints: [claude, codex, deepseek]
 requiresMcp: false
