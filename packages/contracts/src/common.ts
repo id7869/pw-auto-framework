@@ -7,7 +7,7 @@
 
 import { z } from 'zod';
 
-/** 固定错误码枚举（既有 39 项 + v4 增量 11 项 + v5 增量 6 项 = 56 项；见 api-contract §10，只允许追加，禁止改名） */
+/** 固定错误码枚举（既有 39 项 + v4 增量 11 项 + v5 增量 6 项 + v6 增量 1 项 + P1 增量 1 项 = 58 项；见 api-contract §10，只允许追加，禁止改名） */
 export const ERROR_CODES = [
   'INVALID_JSON',
   'INVALID_PATH',
@@ -68,6 +68,12 @@ export const ERROR_CODES = [
   'SEMANTIC_PARAM_MISSING',
   'SEMANTIC_EXPANSION_LIMIT',
   'SEMANTIC_IN_USE',
+  // v6 增量（P0 治理：serial 用例与重试/并行冲突）；下游按名字断言，禁止改名/删除
+  'SERIAL_CONFLICT',
+  // P1 增量（plan §4.5 择跑 changed 模式）：规格目录不在 git 工作树内 → 官方 --only-changed 不可用。
+  // 语义要求调用方退回 lastFailed（或改为全量执行）；文案见 NOT_A_GIT_WORKTREE_MESSAGE，
+  // 且必须把「可退回 lastFailed」写出来，否则用户只看到报错而没有出路。
+  'NOT_A_GIT_WORKTREE',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -134,7 +140,19 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
   SEMANTIC_PARAM_MISSING: 422,
   SEMANTIC_EXPANSION_LIMIT: 422,
   SEMANTIC_IN_USE: 409,
+  // v6 增量：serial 与 retries/workers/repeatEach 冲突属于「请求数据非法」→ 422（计划 §4.7：冲突就报错，不静默降级）
+  SERIAL_CONFLICT: 422,
+  // P1 增量：changed 择跑要求规格目录在 git 工作树内；环境前提不满足属于「请求条件不可用」→ 422（可退回 lastFailed）
+  NOT_A_GIT_WORKTREE: 422,
 };
+
+/**
+ * NOT_A_GIT_WORKTREE 的固定文案（plan §4.5 changed 模式）。
+ * 为什么放进契约：这条错误的唯一可执行出路是「退回 lastFailed」——文案散落在各调用点就会丢掉它；
+ * 服务层直接引用本常量，测试也据此断言「必须提示可退回 lastFailed」。
+ */
+export const NOT_A_GIT_WORKTREE_MESSAGE =
+  '规格目录不在 git 工作树内，无法使用 --only-changed 择跑；请退回 lastFailed 择跑，或改为全量执行';
 
 export const errorDetailSchema = z
   .object({
@@ -196,6 +214,64 @@ export const isoDateTimeSchema = z
 
 /** 外部来源（引擎/官方报告）的时间串：只要求非空，不强制格式，避免伪造校验失败 */
 export const looseDateTimeSchema = z.string().min(1);
+
+/**
+ * 用户填写的 ISO-8601 日期时间（plan §4.10 时钟族参数）：必须显式带时区偏移（Z 或 ±HH:MM）。
+ * 与 isoDateTimeSchema 的分工：那一个是**框架自己的** UTC 毫秒口径（写库/接口），
+ * 这一个用于**用户填写的时间参数** —— 不带偏移的 `2027-01-01T00:00:00` 语义取决于执行机时区，
+ * 跨机器复现会变成另一个瞬间，所以直接拒收。
+ */
+export const ISO_DATE_TIME_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+
+/**
+ * 闰年判定（格里高利历：4 年一闰、百年不闰、400 年再闰）。
+ * 年份 0 按同一规则判定（0 % 400 === 0 → 闰年），与 ISO-8601 的 proleptic 口径一致。
+ */
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+/** 某年某月的天数（调用方已保证 month 在 1..12；2 月按闰年判定） */
+function daysInMonthOf(year: number, month: number): number {
+  if (month === 2) return isLeapYear(year) ? 29 : 28;
+  if (month === 4 || month === 6 || month === 9 || month === 11) return 30;
+  return 31;
+}
+
+/**
+ * 严格校验 ISO-8601 日期时间：形状（正则）+ 语义（分量范围、当月天数、Date.parse 可解析）。
+ * 只接受字符串（函数 / Date 对象一律 false）—— 时钟参数只收 ISO 时间或毫秒（plan §4.10）。
+ *
+ * 当月天数**不用 Date.UTC 反推**：Date.UTC 会把 0..99 的 year 映射成 1900+（t8 评审 CF4），
+ * 于是 0000-02-29（0000 能被 400 整除，是闰年）会被误判成非法。这里改为纯算术闰年判定，
+ * 对任意年份都成立；Date.parse 只用于最终确认偏移与时间串整体可解析。
+ */
+export function isIsoDateTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = ISO_DATE_TIME_PATTERN.exec(value);
+  if (match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12) return false;
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  if (day < 1 || day > daysInMonthOf(year, month)) return false;
+  return Number.isFinite(Date.parse(value));
+}
+
+/** 时钟族的 ISO 时间参数 schema（长度 20..64；最短合法值 2027-01-01T00:00:00Z 恰好 20 字符） */
+export const isoDateTimeParamSchema = z
+  .string()
+  .min(20)
+  .max(64)
+  .refine(isIsoDateTime, {
+    message: '必须是带时区偏移的 ISO-8601 时间（如 2027-01-01T00:00:00Z 或 2027-01-01T08:00:00+08:00）',
+  });
 
 /** 不透明资源 id（api-contract §0：≥16 字符、稳定、不可猜测） */
 export const resourceIdSchema = z.string().min(1).max(160);

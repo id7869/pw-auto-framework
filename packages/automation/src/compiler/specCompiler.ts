@@ -15,6 +15,7 @@ import type {
   CaseSnapshot,
   CompileIssue,
   CompileResult,
+  CompileSerialInfo,
   CompileWarning,
   DataCell,
   SemanticSnapshot,
@@ -24,6 +25,7 @@ import { STEP_ACTIONS, WAIT_STATES } from '../types.ts';
 import {
   ACTION_META,
   caseConfigSchema,
+  resolveCaseSerial,
   SEMANTIC_ARG_KEY_PATTERN,
   SEMANTIC_LIMITS,
   STRICT_MODES,
@@ -34,6 +36,7 @@ import {
 } from '@pw-auto/contracts';
 import { ACTION_EMITTERS, STEP_FIXTURES, TARGET_IGNORED_ACTIONS } from './actionEmitters.ts';
 import { applyStrictMode, compileTarget, type CompiledTarget } from './locator.ts';
+import { buildEvidenceFixtureLines, EVIDENCE_FIXTURE_PREAMBLE_LINES } from './evidenceFixture.ts';
 import { compileCodeMode } from './codeMode.ts';
 import {
   compileMatcher,
@@ -277,6 +280,63 @@ interface StepCompileResult {
   ok: boolean;
   issues: CompileIssue[];
   warnings: CompileWarning[];
+}
+
+/**
+ * P1（plan §4.7）：语义引用链（传递闭包）。
+ *
+ * 顺序 = 首次引用顺序（先父后子），同一 id 只记一次；环安全由 visited 单点保证 ——
+ * 同一个 id 只会展开一次，自引用/互引用都会在此终止（真正的循环随后由 compileSemanticStep
+ * 的 SEMANTIC_CYCLE 报错，这里只负责终止，不重复判）。
+ */
+export function collectSemanticChain(
+  steps: readonly unknown[],
+  semantics: ReadonlyMap<string, SemanticSnapshot>,
+): string[] {
+  const chain: string[] = [];
+  // visited 同时承担两件事：去重 + 防环（不另设 ancestors 栈 —— 它曾被传入却从未被读取，是死参数）
+  const visited = new Set<string>();
+  const visit = (list: readonly unknown[]): void => {
+    for (const raw of list) {
+      if (!isRecord(raw) || raw['action'] !== 'semantic') continue;
+      const semanticId = typeof raw['semanticId'] === 'string' ? raw['semanticId'] : '';
+      if (semanticId === '' || visited.has(semanticId)) continue;
+      visited.add(semanticId);
+      chain.push(semanticId);
+      const semantic = semantics.get(semanticId);
+      if (semantic === undefined) continue;
+      visit(semantic.steps);
+    }
+  };
+  visit(steps);
+  return chain;
+}
+
+/**
+ * P1（plan §4.7）：serial 沿语义引用链继承（「整链串行」的编译期收口）。
+ *
+ * 判定本身仍只走 contracts 的 resolveCaseSerial（顶层 case.serial 与 config.serial 逻辑或），
+ * 这里补的是「整链」这一层事实：把展开进**同一个** describe 作用域的语义链路固化下来，
+ * 随 CompileResult.serial 交给报告/诊断；发射侧只在顶层 describe 发一次 configure，
+ * 语义展开（含语义引用语义）一律内联在该作用域内，绝不另起 describe 作用域。
+ */
+export function resolveSerialChain(input: {
+  serial?: unknown;
+  config?: CaseConfig | null;
+  steps?: readonly unknown[];
+  semantics?: ReadonlyMap<string, SemanticSnapshot>;
+}): CompileSerialInfo {
+  const topLevel = input.serial === true;
+  const viaConfig = input.config?.serial === true;
+  const enabled = resolveCaseSerial({ serial: topLevel, config: input.config ?? null });
+  return {
+    enabled,
+    semanticChain:
+      input.steps === undefined || input.semantics === undefined
+        ? []
+        : collectSemanticChain(input.steps, input.semantics),
+    source: enabled ? (topLevel ? 'case' : 'config') : null,
+  };
 }
 
 /** 业务语义展开状态（顶层共享；递归时只替换 stack）。 */
@@ -686,6 +746,12 @@ export interface CompileSpecOptions {
    * 不提供时输出与既有逐字节一致（零回归）。
    */
   authSetup?: { statePath: string; indexedDB?: boolean };
+  /**
+   * v3：是否注入框架自带的证据包 fixture（失败用例采集 aria/console/network 并写 testInfo.outputDir）。
+   * 缺省 false → 输出与既有逐字节一致（黄金快照零回归）；runner 默认开启。
+   * 只对 steps 模式生效：code 模式是用户自带规格，setup 文件是预登录产物，都不注入。
+   */
+  evidence?: boolean;
 }
 
 /** 把结构化步骤编译为可执行的规格文本；返回完整 CompileResult。 */
@@ -707,6 +773,11 @@ export async function compileCaseSnapshot(
   if (mode === null) issues.push(issue('VALIDATION_FAILED', 'caseSnapshot.mode 必须是 steps 或 code', 'mode'));
   if (caseName !== null && caseName.length > 200) {
     issues.push(issue('VALIDATION_FAILED', 'caseSnapshot.name 长度不能超过 200', 'name'));
+  }
+  // v3：串行开关必须是布尔（与 config.serial 逻辑或，判定见 resolveCaseSerial）
+  const rawSerial = (snapshot as unknown as Record<string, unknown>)['serial'];
+  if (rawSerial !== undefined && rawSerial !== null && typeof rawSerial !== 'boolean') {
+    issues.push(issue('VALIDATION_FAILED', 'caseSnapshot.serial 必须是布尔值', 'serial'));
   }
 
   const semantics = normalizeSemantics(snapshot, issues);
@@ -767,6 +838,7 @@ export async function compileCaseSnapshot(
       specSource: codeResult.specSource,
       specFileName: buildSpecFileName(caseId),
       itemKeys: [caseId],
+      specLineOffset: 0,
     };
   }
 
@@ -780,6 +852,8 @@ export async function compileCaseSnapshot(
 
   // v2：用例级原生配置（缺省/null = 不发射任何用例级配置，输出与 v1 逐字节一致）
   const caseConfig = normalizeCaseConfig(snapshot.config, issues);
+  // P1（plan §4.7）：serial 判定 + 整链语义引用链一次算清（链上语义全部内联进同一个 describe）
+  const serialInfo = resolveSerialChain({ serial: snapshot.serial, config: caseConfig, steps: rawSteps, semantics });
   const fixtures = new Set<RuntimeFixture>();
   const compiledSteps: string[] = [];
   const stepEnv: StepEnvironment = {
@@ -814,27 +888,44 @@ export async function compileCaseSnapshot(
   const authSetup = options.authSetup;
   // setup 文件里 test 与 setup 都保留：compileStep 发射的是 test.step(...)，外层用 setup.describe/setup(...)
   const testObject = authSetup === undefined ? 'test' : 'setup';
+  // v3：证据包 fixture 只注入业务 spec（setup 是预登录产物、code 模式是用户自带规格，都不注入）
+  const evidenceFixture = options.evidence === true && authSetup === undefined;
   const lines: string[] = [];
   lines.push(`// generated by pw-auto-framework; case=${jsonLiteral(caseId)}; do not edit`);
-  lines.push(
-    authSetup === undefined
-      ? "import { test, expect } from '@playwright/test';"
-      : "import { test, test as setup, expect } from '@playwright/test';",
-  );
+  if (evidenceFixture) {
+    // 扩展后的对象仍叫 test：用例代码零改动；fs/path 供证据落盘使用。
+    lines.push("import { test as pwAutoBaseTest, expect } from '@playwright/test';");
+    lines.push("import fs from 'node:fs';");
+    lines.push("import path from 'node:path';");
+  } else {
+    lines.push(
+      authSetup === undefined
+        ? "import { test, expect } from '@playwright/test';"
+        : "import { test, test as setup, expect } from '@playwright/test';",
+    );
+  }
   lines.push('');
+  if (evidenceFixture) {
+    lines.push(...buildEvidenceFixtureLines({ caseId, caseName }));
+    lines.push('');
+  }
   lines.push(`const rows = ${JSON.stringify(rowsLiteral, null, 2)};`);
   lines.push('');
   lines.push(`${testObject}.describe(${jsonLiteral(caseName)}, () => {`);
   // v2：用例级原生配置只作用于业务 spec；登录态 setup 文件不发射（避免 setup 项目被用例配置污染）
   const config = authSetup === undefined ? caseConfig : null;
+  // v3：serial 单点收敛（顶层 case.serial 与 config.serial 逻辑或）→ test.describe.configure({ mode: 'serial' })
+  const serial = authSetup === undefined && serialInfo.enabled;
+  const configureParts: string[] = [];
+  if (serial) configureParts.push("mode: 'serial'");
   if (config !== null) {
-    const configureParts: string[] = [];
-    if (config.serial === true) configureParts.push("mode: 'serial'");
     if (config.retries !== undefined) configureParts.push(`retries: ${config.retries}`);
     if (config.timeoutMs !== undefined) configureParts.push(`timeout: ${config.timeoutMs}`);
-    if (configureParts.length > 0) {
-      lines.push(`  ${testObject}.describe.configure({ ${configureParts.join(', ')} });`);
-    }
+  }
+  if (configureParts.length > 0) {
+    lines.push(`  ${testObject}.describe.configure({ ${configureParts.join(', ')} });`);
+  }
+  if (config !== null) {
     if (config.expect?.timeoutMs !== undefined) {
       lines.push(`  const expectCase = expect.configure({ timeout: ${config.expect.timeoutMs} });`);
     }
@@ -879,6 +970,10 @@ export async function compileCaseSnapshot(
     specSource: lines.join('\n'),
     specFileName: buildSpecFileName(caseId),
     itemKeys,
+    // v3：证据包 preamble 行数（runner 用它把运行期行号换算回 preview 行号）
+    specLineOffset: evidenceFixture ? EVIDENCE_FIXTURE_PREAMBLE_LINES : 0,
+    // P1（plan §4.7）：整链 serial 的编译期事实（enabled + 链上语义 id）
+    serial: serialInfo,
   };
 }
 
@@ -897,6 +992,7 @@ export function failResult(
     specSource: null,
     specFileName: null,
     itemKeys: [],
+    specLineOffset: 0,
   };
 }
 

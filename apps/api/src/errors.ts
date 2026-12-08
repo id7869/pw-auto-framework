@@ -31,6 +31,28 @@ export function validationFailed(message: string, details?: ErrorDetail[]): AppE
   return new AppError('VALIDATION_FAILED', message, details);
 }
 
+/**
+ * v3：串行（serial）用例与「重试/并行」配置冲突（plan §4.7「serial 用例与零重试保护」）。
+ *
+ * 收口点（唯一一处）：contracts 的 ERROR_CODES 追加 SERIAL_CONFLICT(422) 后这里自动生效；
+ * 在该码落地之前退回 VALIDATION_FAILED(422) —— HTTP 状态口径不变，码名退化但不阻断。
+ * 纪律：不在 apps/api 侧自建第二份错误码枚举（common.ts 明确禁止两处各写一份）。
+ */
+const SERIAL_CONFLICT_CODE: ErrorCode = (ERROR_CODES as readonly string[]).includes('SERIAL_CONFLICT')
+  ? ('SERIAL_CONFLICT' as ErrorCode)
+  : 'VALIDATION_FAILED';
+
+/** serial 冲突：单一构造点，避免码名/状态码在多处漂移 */
+export function serialConflict(message: string, details: ErrorDetail[]): AppError {
+  return new AppError(SERIAL_CONFLICT_CODE, message, details);
+}
+
+/**
+ * 说明：t27（t10 评审 S1）把择跑 changed 改成框架级快照语义后，api 不再产生 NOT_A_GIT_WORKTREE。
+ * 契约里的该码与 NOT_A_GIT_WORKTREE_MESSAGE 仍保留（历史响应/前端映射与将来批模式可能引用），
+ * 但 apps/api 不再有构造点 —— 因此这里删掉了原来的 notGitWorktree 辅助函数，避免留下死代码。
+ */
+
 /** 断言辅助：便于在 service 内表达「必须存在」的前置条件 */
 export function assertFound<T>(value: T | null | undefined, message: string): T {
   if (value === null || value === undefined) throw notFound(message);

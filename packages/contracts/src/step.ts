@@ -15,14 +15,17 @@
 import { z } from 'zod';
 import {
   ACTION_META,
+  CLOCK_MAX_MS,
   GENERIC_FIELD_RULES,
   STEP_ACTIONS,
+  STEP_FIELD_NAMES,
   stepActionSchema,
   STRICT_MODES,
   type ActionFieldRule,
   type ActionMeta,
   type StepAction,
 } from './actions.ts';
+import { isIsoDateTime, isoDateTimeParamSchema } from './common.ts';
 import { describeTarget, targetSchema, validateTarget, type Target } from './target.ts';
 
 export { STEP_ACTIONS, stepActionSchema };
@@ -98,6 +101,13 @@ export const stepSchema = z
     name: z.string().min(1).max(128).optional(),
     x: z.number().int().min(-10000).max(10000).optional(),
     y: z.number().int().min(-10000).max(10000).optional(),
+    // ---------------------------------------------------------------- P1 增量（plan §4.10 时钟族）
+    /** ISO-8601 时间（必须带 Z 或 ±HH:MM 偏移）；只收字符串 —— 函数 / Date 一律拒 */
+    isoTime: isoDateTimeParamSchema.optional(),
+    /** 毫秒数（0..CLOCK_MAX_MS）；只收数字 —— 函数 / "30:00" 这类字符串时长一律拒 */
+    ms: z.number().int().min(0).max(CLOCK_MAX_MS).optional(),
+    /** clockInstall：把时间冻结在 isoTime（等价官方 page.clock.setFixedTime） */
+    fixed: z.boolean().optional(),
   })
   .strict();
 
@@ -260,6 +270,9 @@ function validateFieldRule(context: FieldIssueContext): void {
     if (rule.format === 'absoluteUrl') {
       checkUrlScheme(raw, context.path, context.stepId, context.issues, context.stepIndex, context.action);
     }
+    if (rule.format === 'isoDateTime' && !isIsoDateTime(raw)) {
+      pushFieldIssue(context, `${label}的 ${rule.name} 不是合法 ISO-8601 时间（必须带 Z 或 ±HH:MM 偏移）：${raw}`);
+    }
     return;
   }
   if (Array.isArray(raw)) {
@@ -286,6 +299,12 @@ function validateFieldRule(context: FieldIssueContext): void {
   }
 }
 
+/**
+ * 结构字段：由 stepSchema 统一承载、任何动作都允许出现（不是「动作参数」）。
+ * 注意 targetTo 不在此列 —— 它是 dragTo 的专属第二目标，靠动作白名单放行。
+ */
+const STRUCTURAL_STEP_FIELDS: ReadonlySet<string> = new Set(['id', 'action', 'target']);
+
 /** 动作字段校验（动作专属字段优先于通用字段） */
 function validateStepFields(step: Step, meta: ActionMeta, stepIndex: number, path: string, issues: StepIssue[]): void {
   const rules: ActionFieldRule[] = [];
@@ -308,6 +327,34 @@ function validateStepFields(step: Step, meta: ActionMeta, stepIndex: number, pat
         stepId: step.id,
       });
     }
+  }
+  // 条件必填（元数据驱动）：如 clockInstall 的 fixed=true 时必须给 isoTime
+  for (const conditional of meta.requireWhen ?? []) {
+    const trigger = (step as Record<string, unknown>)[conditional.when];
+    if (trigger !== conditional.equals) continue;
+    for (const name of conditional.require) {
+      if ((step as Record<string, unknown>)[name] !== undefined) continue;
+      issues.push({
+        code: 'INVALID_STEP',
+        message: `第 ${stepIndex + 1} 步（${meta.action}）在 ${conditional.when}=${String(conditional.equals)} 时必须给 ${name}${conditional.note ? `（${conditional.note}）` : ''}`,
+        path: `${path}.${name}`,
+        stepId: step.id,
+      });
+    }
+  }
+  // CF3（t8 评审）：该动作**不接受**的已声明字段一律拒 —— 与 selection「传了不生效就拒」同纪律。
+  // 只在 STEP_FIELD_NAMES 里遍历：stepSchema 是 .strict()，未声明的键在形状层就被挡掉；
+  // 这里专治「键合法、但这个动作不用它」的静默忽略（如 clockResume.ms / click.value）。
+  const allowedFields = new Set<string>([...STRUCTURAL_STEP_FIELDS, ...rules.map((rule) => rule.name)]);
+  for (const name of STEP_FIELD_NAMES) {
+    if (allowedFields.has(name)) continue;
+    if ((step as Record<string, unknown>)[name] === undefined) continue;
+    issues.push({
+      code: 'INVALID_STEP',
+      message: `第 ${stepIndex + 1} 步（${meta.action}）不接受 ${name}（该动作没有这个参数，传了不会生效）`,
+      path: `${path}.${name}`,
+      stepId: step.id,
+    });
   }
 }
 

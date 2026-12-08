@@ -427,4 +427,99 @@ export const MIGRATIONS: Migration[] = [
       `ALTER TABLE cases ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}'`,
     ],
   },
+  {
+    version: 7,
+    name: 'validate-baseline',
+    statements: [
+      // v3（plan §4.1）：定位预检结论落库。诊断要能在「validate → run」之间留存并用于阻断，
+      // 同时用 steps 指纹判过期（步骤一改，旧诊断自动失效，不拿过期结论阻断运行）。
+      `ALTER TABLE cases ADD COLUMN validate_diagnostics_json TEXT`,
+      `ALTER TABLE cases ADD COLUMN validate_steps_hash TEXT`,
+      `ALTER TABLE cases ADD COLUMN validated_at TEXT`,
+
+      // v3（plan §4.4）：快照基线变更台账。与 audit_log 一起构成「谁改了什么基线」的可追溯证据。
+      // 幂等：整段迁移在单事务内执行且由 schema_migrations 记版本，重复启动不会重放。
+      `CREATE TABLE IF NOT EXISTS run_baseline_changes (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         run_id TEXT NOT NULL,
+         case_id TEXT,
+         path TEXT NOT NULL,
+         change TEXT NOT NULL,
+         size_bytes INTEGER NOT NULL DEFAULT 0,
+         sha256 TEXT NOT NULL,
+         mode TEXT NOT NULL,
+         created_at TEXT NOT NULL,
+         FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_run_baseline_changes_run ON run_baseline_changes(run_id, path ASC)`,
+    ],
+  },
+  {
+    version: 8,
+    name: 'fact-base',
+    statements: [
+      // P1（plan §4.9）：事实基线 Fact Base。探索期把「页面实际长什么样」固化下来，
+      // 生成/运行期优先复用（压 healer 轮次）。判过期只有两条依据：TTL 超时、domSignature 变化 ——
+      // 都不看「感觉旧了」。键是 (system_id, url)：同一系统的不同页面各自一条事实。
+      `CREATE TABLE IF NOT EXISTS facts (
+         system_id TEXT NOT NULL,
+         url TEXT NOT NULL,
+         aria_snapshot TEXT NOT NULL,
+         key_locators_json TEXT NOT NULL DEFAULT '[]',
+         dom_signature TEXT NOT NULL,
+         captured_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         revision INTEGER NOT NULL DEFAULT 1,
+         PRIMARY KEY (system_id, url)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_facts_system ON facts(system_id, updated_at DESC)`,
+
+      // 历史快照：domSignature 变化时把上一版搬进来（superseded_reason 记录被顶掉的原因）。
+      // 为什么要留：只保留最新一版就回答不了「结构什么时候变的、变成什么样」，
+      // 而这正是「页面结构变化，需重新探索」这条提示的证据。
+      `CREATE TABLE IF NOT EXISTS fact_history (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         system_id TEXT NOT NULL,
+         url TEXT NOT NULL,
+         aria_snapshot TEXT NOT NULL,
+         key_locators_json TEXT NOT NULL DEFAULT '[]',
+         dom_signature TEXT NOT NULL,
+         captured_at TEXT NOT NULL,
+         superseded_at TEXT NOT NULL,
+         superseded_reason TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_fact_history_lookup ON fact_history(system_id, url, superseded_at DESC)`,
+    ],
+  },
+  {
+    version: 9,
+    name: 'case-locator-policy-structure-baseline',
+    statements: [
+      // P1（plan §4.14 / §4.9）：把「契约已落、api 未接」的两个用例级开关真正落库（偏差 B1/B2）。
+      // locator_policy_json 为 NULL = 用 contracts 的 CASE_LOCATOR_POLICY_DEFAULTS（不写第二份默认值）；
+      // structure_baseline 用 INTEGER 0/1：SQLite 没有 bool，0 = 关闭（与契约缺省 false 等价）。
+      `ALTER TABLE cases ADD COLUMN locator_policy_json TEXT`,
+      `ALTER TABLE cases ADD COLUMN structure_baseline INTEGER NOT NULL DEFAULT 0`,
+    ],
+  },
+  {
+    version: 10,
+    name: 'flaky-ledger-index',
+    statements: [
+      // P1（plan §4.8）：flaky 台账按 outcome 聚合「近 N 次 run」。没有这条索引时，
+      // 台账接口会随历史总量线性退化（全表扫 run_items），加一条 (outcome, run_id) 复合索引。
+      `CREATE INDEX IF NOT EXISTS idx_run_items_outcome ON run_items(outcome, run_id)`,
+    ],
+  },
+  {
+    version: 11,
+    name: 'run-shards-merged',
+    statements: [
+      // P1（plan §4.6）：分片汇总的 run 级视图。
+      // shards_json = 该 run 所属分片批在**收口时刻**的状态快照（同一 current 只留最后一次，天然去重）；
+      // merged_partial 只作标注（合并不完整 ≠ run 失败：各分片自己的 json 才是结果来源，绝不因此改判）。
+      `ALTER TABLE runs ADD COLUMN shards_json TEXT`,
+      `ALTER TABLE runs ADD COLUMN merged_partial INTEGER`,
+    ],
+  },
 ];

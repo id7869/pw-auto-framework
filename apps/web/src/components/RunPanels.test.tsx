@@ -117,9 +117,11 @@ describe('components/RunPanels（SSR 渲染）', () => {
     expect(output).toContain('/api/v1/runs/run_1234567890abcdef/artifacts/art_1/content');
   });
 
-  it('无产物时为空态', () => {
+  it('无产物时为空态，且措辞中性（不断言「没有产物」）', () => {
     const output = renderToStaticMarkup(<ArtifactsTable artifacts={[]} contentUrl={() => '#'} />);
     expect(output).toContain('暂无产物');
+    expect(output).toContain('未登记到该运行的产物');
+    expect(output).not.toContain('本次运行没有登记产物');
   });
 
   it('逐项结果展示 itemKey、行号、状态、错误摘要与展开按钮', () => {

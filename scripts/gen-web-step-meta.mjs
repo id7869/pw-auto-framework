@@ -236,7 +236,7 @@ const TYPES = [
   '  readonly maxLength?: number;',
   '  readonly min?: number;',
   '  readonly max?: number;',
-  "  readonly format?: 'absoluteUrl';",
+  "  readonly format?: 'absoluteUrl' | 'isoDateTime';",
   '  /** 对象字段的键名模式（正则源码；semantic.args 用） */',
   '  readonly keyPattern?: string;',
   '  readonly note?: string;',

@@ -33,7 +33,14 @@ import {
   TARGET_BY,
   TARGET_OPS,
 } from '../packages/contracts/src/target.ts';
-import { OFFICIAL_PARITY, PARITY_KINDS, computeParity, countParityByKind } from '../packages/contracts/src/parity.ts';
+import {
+  OFFICIAL_PARITY,
+  PARITY_KINDS,
+  STEP_FAMILY_OFFICIAL_CARRIERS,
+  computeParity,
+  countParityByKind,
+  findStepFamilyCarrier,
+} from '../packages/contracts/src/parity.ts';
 import {
   OFFICIAL_CLASS_MEMBERS,
   OFFICIAL_CONFIG_KEYS,
@@ -162,16 +169,29 @@ function renderParityDoc() {
       STEP_ACTIONS.map((action) => {
         const meta = ACTION_META[action];
         const carriers = stepCarriers.get(action) ?? [];
-        return [
-          tick(action),
-          meta.group,
-          tick(meta.official),
-          carriers.length > 0 ? carriers.map((item) => tick(item)).join('<br>') : '—',
-        ];
+        const family = findStepFamilyCarrier(action);
+        const carrierCell =
+          carriers.length > 0
+            ? carriers.map((item) => tick(item)).join('<br>')
+            : family === null
+              ? '—'
+              : tick(family) + '（动作族共享）';
+        return [tick(action), meta.group, tick(meta.official), carrierCell];
       }),
     ),
   );
   lines.push('');
+  const familyEntries = Object.entries(STEP_FAMILY_OFFICIAL_CARRIERS);
+  if (familyEntries.length > 0) {
+    lines.push(
+      '动作族共享（一条官方成员承载多个动作，官方清单里没有对应的独立类）：' +
+        familyEntries
+          .map(([carrier, actions]) => tick(carrier) + ' → ' + actions.map((action) => tick(action)).join('、'))
+          .join('；') +
+        '。',
+    );
+    lines.push('');
+  }
   lines.push('## 4. 定位器族与管道算子（' + (TARGET_BY.length + TARGET_OPS.length) + '）');
   lines.push('');
   const targetCarriers = carriersByValue('target');
@@ -296,6 +316,7 @@ function renderConstraint(rule) {
   if (rule.min !== undefined || rule.max !== undefined) parts.push('范围 ' + (rule.min ?? '-∞') + '..' + (rule.max ?? '+∞'));
   if (rule.minLength !== undefined || rule.maxLength !== undefined) parts.push('长度 ' + (rule.minLength ?? 0) + '..' + (rule.maxLength ?? '∞'));
   if (rule.format === 'absoluteUrl') parts.push('http/https 绝对地址（可含 {{列}} 变量）');
+  if (rule.format === 'isoDateTime') parts.push('ISO-8601 时间（带 Z 或 ±HH:MM 偏移）');
   if (rule.keyPattern) parts.push('键名 ' + String(rule.keyPattern));
   if (rule.note) parts.push(rule.note);
   return parts.join('；') || '—';

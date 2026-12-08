@@ -2,6 +2,7 @@
  * 中文标签与文案映射（单一来源）：状态、结果、回归差异、产物类型、错误码。
  * 取值枚举严格来自 docs/api-contract.md 与 packages/contracts。
  */
+import type { BaselineChangeKind, DiagnosisCategory, UpdateSnapshotMode } from '@pw-auto/contracts';
 import type {
   AgentEntry,
   ArtifactKind,
@@ -20,6 +21,8 @@ import type {
   AuthStatusValue,
   AuthProfileSource,
   AuthResolution,
+  Selection,
+  SelectionMode,
 } from '../api/types.ts';
 
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'accent';
@@ -110,6 +113,10 @@ export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   spec: '编译生成的规格文件',
   snapshot: '页面快照',
   console: '浏览器控制台日志',
+  // v3 增量（与 contracts ARTIFACT_KINDS 对齐）
+  'evidence-bundle': '失败证据包（evidence.zip）',
+  'merged-html-report': '分片合并 HTML 报告',
+  'aria-failure': '失败现场 aria 快照',
   other: '其它产物',
 };
 
@@ -246,6 +253,63 @@ export const ATTRIBUTION_CONFIDENCE_LABELS: Record<string, string> = {
 };
 
 export const ATTRIBUTION_DISCLAIMER = '失败归因由框架按规则推断，非官方结论；请结合 trace / 截图 / 官方错误定位自行确认。';
+
+// ── v3：失败诊断（plan §4.2 失败分类器 v2）─────────────────────────────────
+/** 诊断类别中文名（取值枚举来自 contracts 的 DIAGNOSIS_CATEGORIES，共 7 类 + UNKNOWN 兜底） */
+export const DIAGNOSIS_CATEGORY_LABELS: Record<DiagnosisCategory, string> = {
+  STRICT_MODE_VIOLATION: '严格模式冲突（命中多个元素）',
+  ACTIONABILITY_INTERCEPTED: '元素不可操作（被遮挡/未稳定）',
+  TIMEOUT_WAIT: '等待超时',
+  NET_ERROR: '网络/接口错误',
+  ASSERTION_MISMATCH: '断言不匹配',
+  NAVIGATION: '导航或页面跳转错误',
+  AUTH: '登录态失效',
+  UNKNOWN: '无法归因',
+};
+
+export const DIAGNOSIS_CATEGORY_TONES: Record<DiagnosisCategory, Tone> = {
+  STRICT_MODE_VIOLATION: 'warning',
+  ACTIONABILITY_INTERCEPTED: 'warning',
+  TIMEOUT_WAIT: 'warning',
+  NET_ERROR: 'danger',
+  ASSERTION_MISMATCH: 'danger',
+  NAVIGATION: 'info',
+  AUTH: 'danger',
+  UNKNOWN: 'neutral',
+};
+
+/** 每类的判定口径（展示在后端返回的证据片段之前，避免用户误以为是官方结论） */
+export const DIAGNOSIS_CATEGORY_HINTS: Record<DiagnosisCategory, string> = {
+  STRICT_MODE_VIOLATION: '规则命中：官方 strict 模式解析到多个元素（strict mode violation）。',
+  ACTIONABILITY_INTERCEPTED: '规则命中：元素存在但不可操作（可见性/稳定性/被遮挡/未启用）。',
+  TIMEOUT_WAIT: '规则命中：官方 timeout / 等待条件超时，未命中更具体特征。',
+  // F1（t10 评审）：必须与后端规则一致 —— 只匹配 net:: + 典型 socket 错误码 + 502/503/504，401/403 归 AUTH
+  NET_ERROR:
+    '规则命中：网络层失败（net::ERR_*、ECONNREFUSED/ECONNRESET/ETIMEDOUT/ENOTFOUND/EPIPE、socket hang up、502/503/504 响应）；401/403 归入「登录态失效」。',
+  ASSERTION_MISMATCH: '规则命中：断言结果与期望不一致（expect(...) 的 toHave*/toBe* 失败）。',
+  NAVIGATION: '规则命中：导航失败（页面未加载、跨域跳转、目标页面不可达）。',
+  AUTH: '规则命中：登录态失效（401/403、被重定向到登录页）。',
+  UNKNOWN: '规则未命中任何特征：保留 UNKNOWN 而不是硬塞进某一类，请结合原始错误判断。',
+};
+
+// ── v3：基线变更（plan §4.4 updateSnapshots 门禁）──────────────────────────
+export const BASELINE_CHANGE_LABELS: Record<BaselineChangeKind, string> = {
+  added: '新增快照',
+  updated: '变更快照',
+  removed: '删除快照',
+};
+
+export const BASELINE_CHANGE_TONES: Record<BaselineChangeKind, Tone> = {
+  added: 'info',
+  updated: 'warning',
+  removed: 'danger',
+};
+
+export const UPDATE_SNAPSHOT_MODE_LABELS: Record<UpdateSnapshotMode, string> = {
+  none: '不更新（none）',
+  missing: '仅补齐缺失（missing）',
+  all: '全部覆盖（all）',
+};
 
 // ── NL-first（§12）与三 harness（§13）────────────────────────────────────
 export const NL_STATUS_LABELS: Record<NlStatus, string> = {
@@ -394,4 +458,42 @@ export function authSourceBadgeLabel(input: { strategy: AuthStrategy; hasProfile
   return input.hasProfile
     ? { label: '存档注入', tone: 'info' }
     : { label: '本机刷新（未绑定）', tone: 'warning' };
+}
+
+// ── P1：择跑（plan §4.5）与 flaky 台账（plan §4.8）──────────────────────────
+/** 择跑模式的中文名；all 也要有名字，界面上不能出现「空白的择跑」 */
+export const SELECTION_MODE_LABELS: Record<SelectionMode, string> = {
+  all: '全量执行',
+  lastFailed: '只跑上次失败项',
+  // 真实语义（t27）：api 侧按用例名 + tags 预筛，且不再把 selection 透传给官方 --grep；
+  // 所以这里不能写「按标题筛选」——引擎侧并没有再过滤一次。
+  grep: '按用例名与标签在框架侧预筛',
+  // 真实语义（t27）：比较用例执行相关快照指纹与上一次终态运行的差异（框架级，不依赖 git）；
+  // 措辞不能暗示「文件级选择」——那会让人以为是 git 路径过滤，而框架根本不读 git。
+  changed: '只跑用例快照有变化的用例',
+};
+
+export const SELECTION_MODE_TONES: Record<SelectionMode, Tone> = {
+  all: 'neutral',
+  lastFailed: 'warning',
+  grep: 'info',
+  changed: 'info',
+};
+
+/**
+ * 择跑范围的单行文案（运行列表、运行详情、运行参数面板共用，口径必须一致）。
+ * 缺省/全量 → 中性「全量执行」；子集 → 模式名 + 真正的筛选参数（只有 grep 有可回显的表达式）。
+ * 注意：这里只做展示映射，判据仍以后端记录的 options.selection 为准。
+ */
+export function selectionLabel(selection: Selection | null | undefined): string {
+  if (selection === null || selection === undefined || selection.mode === 'all') {
+    return `${SELECTION_MODE_LABELS.all}（未指定子集）`;
+  }
+  const base = SELECTION_MODE_LABELS[selection.mode];
+  if (selection.mode === 'grep' && selection.grep !== undefined && selection.grep !== '') {
+    return `${base}：${selection.grep}`;
+  }
+  // changed 不再回显 since：契约里 since 仍在（历史留档兼容），但 api 对 changed+since 直接 422
+  // —— 框架级快照语义不使用 git 基线，回显它会让用户误以为按 git 对比（t27 S1 / t12 F3）。
+  return base;
 }

@@ -4,7 +4,9 @@
 >
 > NL→steps 的转化**由外部 agent 完成**（一份静态通用 skill `skills/pw-auto-test/`，用户自行复制到 harness 的 skills 目录，框架不安装、无安装 API、无 MCP 手工配置）；框架只负责用例存储、生成任务、校验、执行、证据与回归。
 >
-> 文档导航：[用户指南](docs/USER_GUIDE.md) · [登录态（AUTH）](docs/AUTH.md) · [业务语义（SEMANTICS）](docs/SEMANTICS.md) · [skill 使用指南](docs/SKILL_USER_GUIDE.md) · [项目架构图](ARCHITECTURE.html) · [通用 skill 架构图](SKILL_ARCHITECTURE.html) · [官方 Playwright 套件架构](PLAYWRIGHT_SUITE_ARCHITECTURE.html) · [通用 skill](skills/pw-auto-test/SKILL.md)。
+> **P0 + P1 能力已落地**：证据包与失败诊断、定位预检与 lint、视觉/结构快照基线、择跑、分片汇总、flaky 台账与预算、事实基线、页面时钟（入口与口径见 §2 能力地图）。
+>
+> 文档导航：[用户指南](docs/USER_GUIDE.md) · [登录态（AUTH）](docs/AUTH.md) · [业务语义（SEMANTICS）](docs/SEMANTICS.md) · [skill 使用指南](docs/SKILL_USER_GUIDE.md) · [API 契约](docs/api-contract.md) · [P1 交付清单](docs/p1-delivery.md) · [P1 验证取证](docs/verification/p1-verification.md) · [项目架构图](ARCHITECTURE.html) · [通用 skill 架构图](SKILL_ARCHITECTURE.html) · [官方 Playwright 套件架构](PLAYWRIGHT_SUITE_ARCHITECTURE.html) · [通用 skill](skills/pw-auto-test/SKILL.md)。
 >
 > **本框架不内置任何 LLM**：用例规划、用例生成、失败修复由**外部** coding agent（Claude Code / Codex / DeepSeek Harness 三个入口）依据官方 Agent 定义完成；本框架负责**执行、证据与回归**。
 
@@ -17,7 +19,7 @@
 | **Playwright Test**（`playwright test`） | 执行回归：编译产物是官方规格（`test.describe`/`test`/`test.step`/`expect`），`--reporter json` 为唯一入库契约 | <https://playwright.dev/docs/test-cli> |
 | **Playwright CLI**（`playwright cli`） | **动态对齐**官方命令目录（启动/取证/存储/网络/跟踪等 70+ 命令）：安装类与 `config-print` 永久拒绝，`run-code`/`eval`/`attach` 需 confirm + `PW_ENABLE_UNSAFE_TOOLS` | <https://playwright.dev/agent-cli/introduction> |
 | **Playwright MCP**（`playwright mcp`） | **动态对齐**：运行期可用工具 = 官方 `tools/list` ∩ 非拒绝集（实测 72 工具 / 协议 2025-06-18），unsafe 工具三重闸门（`PW_ENABLE_UNSAFE_TOOLS` + confirm + 精确名单） | <https://playwright.dev/mcp/introduction> |
-| **定位与动作表达力**（Locator 链式 API） | steps 覆盖官方 Locator 的声明式子集：**12 个定位族 + 8 个管道算子**（nth/first/last/filter/and/or/child/frame）+ **73 个动作**；覆盖率 100%，只剩 7 类「不可声明化」能力需降级 code | 本框架 contracts v2（机器可读报表见 [docs/CAPABILITY_PARITY.md](docs/CAPABILITY_PARITY.md)） |
+| **定位与动作表达力**（Locator 链式 API） | steps 覆盖官方 Locator 的声明式子集：**12 个定位族 + 8 个管道算子**（nth/first/last/filter/and/or/child/frame）+ **78 个动作**（P1 新增 clock 五动作，归入官方 `page.clock`）；parity **475 成员 / 100.00% / 78 动作**，只剩 7 类「不可声明化」能力需降级 code | 本框架 contracts v3（P0/P1 两轮只增不改；机器可读报表见 [docs/CAPABILITY_PARITY.md](docs/CAPABILITY_PARITY.md)） |
 | **三个原生 Agent**（`playwright init-agents`） | 生成官方 planner/generator/healer 定义与 `specs/`、`seed.spec.ts` 脚手架，交给外部 coding agent；**后端只暴露 3 个 harness 入口**（`claude`/`codex`/`deepseek`），`deepseek` 无官方 loop（`officialLoop=null`，用官方 `--prompts` 同构模板） | <https://playwright.dev/docs/test-agents> |
 | **Trace**（`playwright trace`） | 失败证据（trace 产物入库，可按需用官方 `show-trace` 打开） | <https://playwright.dev/docs/trace-viewer> |
 | **登录态**（`storageState` / `test --project`） | 按被测系统继承：项目级 `use.storageState` 注入业务项目；`setup` 策略用独立 `--project=setup` 跑批预登录；`cdp` 通道抓取（可带 IndexedDB）。**未实现**：MCP 抓取、扩展抓取、setup 手动刷新、sessionStorage 承载 token——详见 [docs/AUTH.md](docs/AUTH.md) | 框架能力（承重仍是官方 `storageState` 与官方 CLI） |
@@ -30,13 +32,32 @@
 
 **steps 表达力与开启方式（v2）**：
 
-- 机器可读对齐报表：[`docs/CAPABILITY_PARITY.md`](docs/CAPABILITY_PARITY.md)（官方 475 个成员逐条登记，覆盖率 100%，由 `node scripts/gen-parity-report.mjs --check` 做 CI 门禁）；动作目录：[`skills/pw-auto-test/references/action-catalog.md`](skills/pw-auto-test/references/action-catalog.md)（72 个动作的字段 / 官方 API / 示例）。
-- `policy-excluded`（6 条，均带中文原因）：`Page.pause`、`PlaywrightTestConfig.globalSetup` / `globalTeardown` / `projects` / `updateSnapshots` / `webServer`。
+- 机器可读对齐报表：[`docs/CAPABILITY_PARITY.md`](docs/CAPABILITY_PARITY.md)（官方 475 个成员逐条登记，覆盖率 100.00%、动作 78 个，由 `node scripts/gen-parity-report.mjs --check` 做 CI 门禁）；动作目录：[`skills/pw-auto-test/references/action-catalog.md`](skills/pw-auto-test/references/action-catalog.md)（78 个动作的字段 / 官方 API / 示例）。
+- `policy-excluded`（6 条，均带中文原因）：`Page.pause`、`TestType.only`、`PlaywrightTestConfig.globalSetup` / `globalTeardown` / `projects` / `webServer`。（v3 起 `updateSnapshots` 已从排除名单升级为受控 runOption：非 `none` 必须显式 `confirm`，否则 `428 CONFIRM_REQUIRED`；详见 [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md) §4.4 与 [docs/api-contract.md](docs/api-contract.md)。）
 - 开关：用例级 `config.use` / `config.projects` 需 `PW_ENABLE_UNTRUSTED_CONFIG=1`（默认关闭，防任意配置渗透）；动作级 unsafe（`run-code`/`eval`/MCP unsafe 工具）需 `PW_ENABLE_UNSAFE_TOOLS=1` + 显式 confirm。
 
 ---
 
-## 2. 架构概览
+## 2. 能力地图（P0/P1）
+
+> 两轮（P0 阶段一 / P1 阶段二）**只增不改**：新增字段全部可选，旧请求零改动；错误码只追加（当前 **58 项**）。字段形状以 [docs/api-contract.md](docs/api-contract.md) 为准，逐文件交付见 [docs/p1-delivery.md](docs/p1-delivery.md)。
+
+| 能力 | 入口（run option / 端点 / step 动作） | 备注 |
+|---|---|---|
+| 证据包（evidence-bundle） | 产物 kind `evidence-bundle`；`GET /api/v1/runs/{runId}/artifacts` | **仅失败用例**产出 `evidence/case_<n>/evidence.zip`，内含 `aria.yml` + `console.txt` + `network.json` + `manifest.json`；成功用例**零证据产物**（有测试锁定） |
+| 失败诊断（diagnosis，7 类） | `GET /api/v1/runs/{runId}/items` → `runItem.diagnosis` | 仅失败项：`category` 由 **7 类规则 + `UNKNOWN` 兜底**判定（`STRICT_MODE_VIOLATION` / `ACTIONABILITY_INTERCEPTED` / `TIMEOUT_WAIT` / `NET_ERROR` / `ASSERTION_MISMATCH` / `NAVIGATION` / `AUTH`），附 `evidence[]` 命中原文与 `recommendations[]` 中文建议；纯规则，`verdictBasis=computed`，**非 LLM** |
+| 定位预检（resolve-check） | `POST /api/v1/cases/{caseId}/validate?resolveCheck=false`；`run.options.validate.resolveCheck` | 多命中 `AMBIGUOUS_TARGET` / 未命中 `TARGET_NOT_FOUND` → 建 run 时 `422 VALIDATION_FAILED`；探针不可用只回 `RESOLVE_CHECK_UNAVAILABLE` 警告（**不伪造通过/失败**）；按 steps 指纹缓存 10 分钟 |
+| 定位 lint（locatorPolicy） | `run.options.validate.locatorLint`（`off` / `warn` 缺省 / `error`）+ `case.locatorPolicy` | 4 条**纯静态**规则：`LOCATOR_LINT_NTH_CHAIN` / `LOCATOR_LINT_CSS_DEPTH` / `LOCATOR_LINT_PREFER_TEST_ID` / `LOCATOR_LINT_BARE_TEXT`；**只报告不改写**；`error` 档与 `warn` 同一批 finding，只是升级为阻断 |
+| 视觉 / 结构快照基线 | `run.options.expect.toHaveScreenshot.*`、`expect.toMatchAriaSnapshot.timeoutMs`、`run.options.snapshotPathTemplate`、`run.options.updateSnapshots`（`none` / `missing` / `all`）；step `expectScreenshot` / `expectAriaSnapshot` | `updateSnapshots` 非 `none` 且 `confirm !== true` → **`428 CONFIRM_REQUIRED`**（不落库、不建工作区）；变更台账 `GET /api/v1/runs/{runId}/baseline-changes`（三态 `added` / `updated` / `removed`） |
+| 择跑（selection，三模式） | `run.options.selection.mode` = `lastFailed` / `grep` / `changed`（缺省 `all` 不发射） | 子集在 **api 侧**算完，**不透传**官方 `--grep` / `--only-changed`；空子集一律 `422`（绝不静默跑全量）；`changed` 比**用例快照**、不依赖 git、不支持 `since` |
+| 分片汇总 | `run.options.shard{current,total}`；`run.shards[]` / `run.mergedPartial`；产物 `merged-html-report` | 分片在 api 层切成员（逐调用**不传**官方 `--shard`）；合并由 `mergeShardBlobDirs` 调官方 `playwright merge-reports`；缺分片/合并失败**只标 `mergedPartial` 不改判** |
+| flaky 台账 + 预算 | `GET /api/v1/runs/{runId}/flaky-summary?window=N`（缺省 10、上限 50）、`GET /api/v1/cases/{caseId}/flaky-history`；`run.options.flakyBudget{maxRate,forbidRepeat}` | 超限运行判 `failed`、`run.error.code = FLAKY_BUDGET_EXCEEDED`（**运行级码，不进 `ERROR_CODES`**）；summary 与门禁**同源**；既有 `failOnFlaky` 语义一字不改 |
+| 事实基线（Fact Base） | `PUT/GET /api/v1/systems/{systemId}/facts`、`GET /api/v1/systems/{systemId}/facts/history`；`case.structureBaseline = true` | 过期**只有两条依据**：TTL（7 天，`PW_FACT_TTL_DAYS`）+ `domSignature` 变化；`capturedAt` 拒未来 >5 分钟（`422` 且不写入）；`structureBaseline` 只用未过期事实生成 `toMatchAriaSnapshot` |
+| 页面时钟（clock 五动作） | step `clockInstall` / `clockFastForward` / `clockRunFor` / `clockPauseAt` / `clockResume` | 官方 `page.clock.*`；只收 ISO 时间串或毫秒数、**不收函数**；每个动作只收自己的字段（`clockResume` 带 `ms` → `422 INVALID_STEP`） |
+
+---
+
+## 3. 架构概览
 
 ```
 浏览器（React 19 + Vite 8，中文 UI）
@@ -56,16 +77,16 @@
 
 ---
 
-## 3. 快速开始（从零到跑通一个用例）
+## 4. 快速开始（从零到跑通一个用例）
 
-### 3.1 依赖与浏览器
+### 4.1 依赖与浏览器
 
 ```bash
 # 工作区依赖（冻结安装，禁止改 lockfile）
 pnpm -C pw-auto-framework install --frozen-lockfile
 
 # 浏览器：本机已有 chromium-1254，无需下载
-# 若缺失，才执行一次（先确认不会 GC 掉其他项目浏览器，见 §7）
+# 若缺失，才执行一次（先确认不会 GC 掉其他项目浏览器，见 §8）
 # npx playwright install chromium
 ```
 
@@ -75,7 +96,7 @@ pnpm -C pw-auto-framework install --frozen-lockfile
 node node_modules/@playwright/test/cli.js --version   # 期望 Version 1.65.0
 ```
 
-### 3.2 构建与启动
+### 4.2 构建与启动
 
 ```bash
 # 构建（后端 dist + 前端 dist）
@@ -101,7 +122,7 @@ PW_STATIC_DIR=pw-auto-framework/apps/web/dist node pw-auto-framework/apps/api/sr
 # 然后访问 http://127.0.0.1:8787/
 ```
 
-### 3.3 NL-first 最小示例（推荐：只写业务句子）
+### 4.3 NL-first 最小示例（推荐：只写业务句子）
 
 > 普通用户不需要选择 goto/click/fill。新建用例默认就是「业务句子」模式（`#/cases/new`），一行一句，可含 `{{列名}}`。
 
@@ -130,7 +151,7 @@ curl -s -X POST $API/api/v1/runs -H 'content-type: application/json' \
 - 生成成功但未 `accept` 前用例**不可运行**：`validate`/`run` 返回 `422 NL_NOT_GENERATED`；文本改过则 `409 NL_STALE`（`options.allowStaleNl=true` 放行）。
 - 真实执行仍是官方 `playwright test`；`accept` 之后执行真相是 `steps[]`，NL 原文只用于展示/重生成/失败回标。
 
-### 3.4 最小示例（API 三步跑通，结构化步骤）
+### 4.4 最小示例（API 三步跑通，结构化步骤）
 
 > 示例目标为公网站点 `https://playwright.dev/`；离网环境请换成本地站点（如 `http://127.0.0.1:4174/` 之类可访问地址）。
 
@@ -153,7 +174,7 @@ curl -s http://127.0.0.1:8787/api/v1/runs/<runId>/items
 curl -s http://127.0.0.1:8787/api/v1/runs/<runId>/artifacts
 ```
 
-### 3.5 业务语义与本地用例集目录（可选）
+### 4.5 业务语义与本地用例集目录（可选）
 
 ```bash
 # 复用一段业务流程：语义 = 步骤组合 + 参数声明 + NL 维护入口
@@ -177,7 +198,7 @@ node skills/pw-auto-test/scripts/workspace.mjs apply --root="%USERPROFILE%\Deskt
 
 ---
 
-## 4. 五条验收命令（交付门禁）
+## 5. 五条验收命令（交付门禁）
 
 ```bash
 pnpm -C pw-auto-framework install --frozen-lockfile
@@ -192,12 +213,14 @@ pnpm -C pw-auto-framework run test:e2e
 | `install --frozen-lockfile` | 依赖冻结一致性（实现期禁改 `package.json` / `pnpm-lock.yaml`） |
 | `typecheck` | 5 个包 `tsc --noEmit` |
 | `build` | `packages/*` + `apps/api` → `dist`，`apps/web` → `vite build` |
-| `test:unit` | 全包 vitest（contracts / automation / api / web） |
-| `test:e2e` | 官方 Playwright 验收套件：`tests/e2e/specs/` 下 **21 个 spec / 68 个用例（A0~A20）**（A20 为业务语义与本地用例集目录验收，9 例），覆盖 UI 主流程、API 合同、数据驱动、回归/flaky、官方 MCP/CLI/Agents、安全抽查、修复回归与语义复用。配置固定 `testDir: './specs'` + `testIgnore: ['**/.tmp/**']`，临时数据目录在系统 temp（不写入仓库）；验收产物写入 `tests/e2e/test-results/`（运行期生成，不随交付） |
+| `test:unit` | 全包 vitest（contracts / automation / api / web）：**131 文件 / 1265 passed + 1 skipped**（contracts **235** / web **356** / automation **342** / api **332 + 1 skip**） |
+| `test:e2e` | 官方 Playwright 验收套件：`tests/e2e/specs/` 下 **21 个 spec / 68 passed（A0~A20）**（A20 为业务语义与本地用例集目录验收，9 例），覆盖 UI 主流程、API 合同、数据驱动、回归/flaky、官方 MCP/CLI/Agents、安全抽查、修复回归与语义复用。配置固定 `testDir: './specs'` + `testIgnore: ['**/.tmp/**']`，临时数据目录在系统 temp（不写入仓库）；验收产物写入 `tests/e2e/test-results/`（运行期生成，不随交付） |
+
+**当前门禁基线（P1 收口，2026-12-08）**：unit **1265 passed + 1 skipped**（131 文件：contracts 235 / web 356 / automation 342 / api 332 + 1 skip）、e2e **68 passed**（21 spec，`workers:1` / `retries:0`，全程无 retry/flaky）、parity **475 成员 / 100.00% / 78 动作**（`node scripts/gen-parity-report.mjs --check`）、错误码 **58 项**。口径见 [docs/p1-delivery.md](docs/p1-delivery.md) §3，取证见 [docs/verification/p1-verification.md](docs/verification/p1-verification.md)。
 
 ---
 
-## 5. 目录结构
+## 6. 目录结构
 
 ```
 pw-auto-framework/
@@ -227,7 +250,7 @@ pw-auto-framework/
 
 ---
 
-## 6. 已实现能力一览
+## 7. 已实现能力一览
 
 | 能力 | 状态 | 入口 |
 |---|---|---|
@@ -253,7 +276,7 @@ pw-auto-framework/
 
 ---
 
-## 7. 依赖冻结与浏览器安装禁令（最高优先级纪律）
+## 8. 依赖冻结与浏览器安装禁令（最高优先级纪律）
 
 1. `package.json` 依赖段、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`tsconfig.base.json` 已冻结；**后续变更必须先报告 captain**，不得擅自安装或改动。
 2. 禁止 `latest` / `^` / `~` 版本范围；禁止全局安装；代码内不写 `npx`（用 `createRequire().resolve('@playwright/test/cli.js')` 定位官方 CLI）。
@@ -263,14 +286,14 @@ pw-auto-framework/
 
 ---
 
-## 8. 已知限制（诚实清单）
+## 9. 已知限制（诚实清单）
 
 | # | 限制 | 影响 / 说明 |
 |---|---|---|
 | L1 | Agent 页（`#/agents`）的脚手架提交**每次生成新的幂等键**（t27 复审 Low） | `POST /api/v1/agents/scaffolds` 若已成功但响应丢失，重试会创建第二个脚手架（额外文件写入），而不是幂等重放；运行对话框（`RunDialog`）已用稳定幂等键。非阻断项，下一轮统一 key 生命周期 |
 | L2 | 单机单用户，**没有鉴权** | 默认只绑定 `127.0.0.1` + CORS 白名单；不要暴露到公网 |
 | L3 | 不内置 LLM / 不做服务端自动规划修复 | 官方 Agent 定义本就不含模型调用；本框架只生成脚手架与提示词 |
-| L4 | 未启用视觉基线（`toHaveScreenshot`） | 回归口径为「运行结果对比」；像素基线需同源环境基准，列入后续 |
+| L4 | 视觉/结构基线**配置已开放，但框架不自动 commit 基线文件** | `expect.toHaveScreenshot.*`、`expect.toMatchAriaSnapshot.timeoutMs`、`snapshotPathTemplate`、`updateSnapshots` 均可配（P0 §4.4）；`updateSnapshots` 非 `none` 未带 `confirm` → `428 CONFIRM_REQUIRED`；基线只写进本次运行工作区 + 三态台账 `GET /api/v1/runs/{runId}/baseline-changes`，人工复核后自行提交（防「改基线蒙过缺陷」） |
 | L5 | `--only-changed` 不可用 | 官方仅支持 Git；本工作区非 git 仓库 |
 | L6 | MCP 只实现 `tools` 能力 | 官方服务端 `resources`/`prompts` 返回 `-32601`，本框架同样只做 `tools` |
 | L7 | 前端构建有 >500 KB chunk 警告 | 非失败；后续按路由懒加载优化 |
@@ -282,7 +305,7 @@ pw-auto-framework/
 
 ---
 
-## 9. 安全提示
+## 10. 安全提示
 
 - 所有 API 响应**不含密钥**；产物下载走「DB 登记 + 工作区前缀 + 磁盘存在」三重校验，不支持任意路径读取。
 - 请求体上限 1 MiB；CORS 精确白名单；子进程一律 `spawn(argv)`（`shell:false`），不做字符串拼接。
@@ -293,13 +316,16 @@ pw-auto-framework/
 
 ---
 
-## 10. 相关文档
+## 11. 相关文档
 
 | 文档 | 内容 |
 |---|---|
 | [README.md](README.md) | 本文件：定位、官方边界、启动与验收 |
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 普通用户完整操作流与失败排查 |
 | [docs/SKILL_USER_GUIDE.md](docs/SKILL_USER_GUIDE.md) | 通过 Agent + pw-auto-test skill 驱动自然语言测试的用户指南 |
+| [docs/api-contract.md](docs/api-contract.md) | API 契约（P0 增补 + P1 增量）：run options、错误码 58 项、择跑/分片/flaky/Fact Base/clock 口径与已知偏差 B/N 登记 |
+| [docs/p1-delivery.md](docs/p1-delivery.md) | 阶段二（P1）交付清单：逐文件改动、门禁退出码、与基线对照、遗留项 L1~L10 |
+| [docs/verification/p1-verification.md](docs/verification/p1-verification.md) | 阶段二（P1）全量验证报告：评审发现、复验与放行结论 |
 | [ARCHITECTURE.html](ARCHITECTURE.html) | 可交互项目架构图（NL-first + 三 harness + 静态 skill） |
 | [SKILL_ARCHITECTURE.html](SKILL_ARCHITECTURE.html) | 通用 skill 架构图（SKILL.md 编排、脚本/模板、框架 API 与官方套件） |
 | [PLAYWRIGHT_SUITE_ARCHITECTURE.html](PLAYWRIGHT_SUITE_ARCHITECTURE.html) | 官方 Playwright 套件能力架构图（Test / API / MCP / CLI / Agents / 证据） |

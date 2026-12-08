@@ -12,6 +12,8 @@ import { formatNlLines } from '../lib/nl.ts';
 import { formatBytes, formatDateTime, formatDeltaMs, formatDuration, shortId, truncateText } from '../lib/format.ts';
 import { buildHref, hrefForRun } from '../lib/hash-router.ts';
 import { Card, CodeText, CopyButton, EmptyState, KeyValueList, Notice, OutcomePill, PlainText, TableWrap } from './ui.tsx';
+import { ItemDiagnosisCell } from './RunDiagnosis.tsx';
+import { SelectionBadge } from './RunFlaky.tsx';
 
 export function RunStatsGrid({ stats, exitCode }: { stats: RunStats | undefined; exitCode?: number | null }) {
   const safe = stats ?? { expected: 0, unexpected: 0, flaky: 0, skipped: 0, durationMs: 0 };
@@ -58,7 +60,7 @@ export function RunTargetLinks({ run }: { run: Run }) {
 export function ArtifactsTable({
   artifacts,
   contentUrl,
-  emptyHint = '本次运行没有登记产物。',
+  emptyHint = '未登记到该运行的产物：可能产物索引未启用，或产物已被清理；刚结束的运行可稍后刷新。',
 }: {
   artifacts: Artifact[];
   contentUrl: (artifact: Artifact) => string;
@@ -135,6 +137,7 @@ export function RunItemsTable({
             <th scope="col">尝试</th>
             <th scope="col">耗时</th>
             <th scope="col">错误摘要</th>
+            <th scope="col">诊断</th>
             <th scope="col">证据</th>
             <th scope="col">详情</th>
           </tr>
@@ -200,6 +203,9 @@ function ItemRows({
         <td className="wrap">
           {errorMessage ? truncateText(stripAnsi(errorMessage), 120) : <span className="muted">—</span>}
         </td>
+        <td className="diagnosis-cell">
+          <ItemDiagnosisCell diagnosis={item.diagnosis} />
+        </td>
         <td>
           {evidence.length === 0 ? (
             <span className="muted">—</span>
@@ -221,7 +227,7 @@ function ItemRows({
       </tr>
       {isOpen ? (
         <tr className="detail-row">
-          <td colSpan={10}>
+          <td colSpan={11}>
             <div className="attempt-list">
               {item.attempts.length === 0 ? <p className="muted">该结果项没有 attempt 记录。</p> : null}
               {item.attempts.map((attempt) => (
@@ -465,6 +471,8 @@ export function RunEnvironmentPanel({ run }: { run: Run }) {
             { label: '浏览器', value: options.browser ?? '—' },
             { label: 'headed', value: options.headed ? '是' : '否' },
             { label: 'flaky 判失败', value: options.failOnFlaky ? '是' : '否' },
+            // P1（§4.5）：择跑范围留档值；全量时给中性徽标，不制造「字段缺失」的错觉
+            { label: '择跑范围', value: <SelectionBadge selection={options.selection} /> },
           ]}
         />
       </div>

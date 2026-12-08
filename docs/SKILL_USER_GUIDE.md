@@ -13,6 +13,7 @@
 - Agent 自动生成官方 Playwright steps / 断言；
 - 真实运行结果：`runId`、`status`、`stats`、逐行结果、trace/截图；
 - 失败时 Agent 根据证据修复并重跑，而不是“口头说修好了”；
+- 失败项还带**证据包**（`evidence.zip`：aria 快照 + console + network + manifest）与**确定性失败归类**（7 类规则 + 兜底），另有基线变更台账、flaky 榜等可交付记录；
 - 三个入口：Claude Code、Codex CLI、DeepSeek Harness。
 
 你不需要：
@@ -142,6 +143,25 @@ pnpm -C pw-auto-framework run dev
 7. 读取 items / artifacts，输出逐行结果；
 8. 失败时重新生成并重跑，直到真实通过。
 
+### 你还能让 Agent 驱动哪些能力（P0/P1）
+
+除「生成 → 运行 → 修复」主链之外，下面这些能力也已落地，**说清意图就行**，Agent 会按契约调对应入口（完整口径见 [api-contract.md](api-contract.md)、逐文件交付见 [p1-delivery.md](p1-delivery.md)）：
+
+| 你会这么说 | Agent 会做什么（入口） | 关键口径（不生效时的边界） |
+|---|---|---|
+| 「先做定位预检：这几个按钮是不是命中多个？」 | `POST /api/v1/cases/{caseId}/validate`（`resolveCheck`，缺省开）→ 读 `diagnostics` | 多命中 / 未命中会让建 run 直接 `422 VALIDATION_FAILED`；浏览器起不来只回 `RESOLVE_CHECK_UNAVAILABLE` 警告，**不伪造结论** |
+| 「顺便看看我的定位器写得脆不脆」 | `run.options.validate.locatorLint`（`off` / `warn` 缺省 / `error`）+ `case.locatorPolicy` | 4 条纯静态规则（nth 链 / CSS 深度 / 优先 testId / 裸文本），**只报告不改写**；`error` 档会阻断运行 |
+| 「失败别只说跑挂了，把证据包给我」 | 读 `GET /api/v1/runs/{runId}/artifacts` 里的 `evidence-bundle` | **只有失败用例**产出 `evidence/case_<n>/evidence.zip`（内含 `aria.yml` / `console.txt` / `network.json` / `manifest.json`） |
+| 「到底是严格模式、超时，还是网络？」 | 读 `GET /api/v1/runs/{runId}/items` 的 `runItem.diagnosis` | 7 类规则 + `UNKNOWN` 兜底，附命中原文与中文建议；**纯规则计算，不是 LLM 归因** |
+| 「只重跑上次失败的」/「只跑 @smoke」/「只跑改过的用例」 | `run.options.selection.mode` = `lastFailed` / `grep` / `changed` | 空子集一律 `422`，**绝不偷偷跑全量**；`changed` 按**用例快照**比（不依赖 git、不支持 `since`） |
+| 「这次分 4 片跑，最后给我一份统一报告」 | `run.options.shard{current,total}` → `run.shards[]` + 产物 `merged-html-report` | 缺分片 / 合并失败只标 `mergedPartial`，各分片状态**不改判** |
+| 「把 flaky 排个榜，并卡 2% 预算」 | `GET /api/v1/runs/{runId}/flaky-summary?window=N`、`GET /api/v1/cases/{caseId}/flaky-history`、`run.options.flakyBudget` | 超限运行判 `failed`（`run.error.code = FLAKY_BUDGET_EXCEEDED`）；既有 `failOnFlaky` 语义不变 |
+| 「把页面事实存下来，少探索少 heal」 | `PUT /api/v1/systems/{systemId}/facts`（读用 `GET …/facts`、`…/facts/history`）；用例开 `structureBaseline` | 过期只看 TTL（7 天，`PW_FACT_TTL_DAYS`）+ `domSignature` 变化；`capturedAt` 不能写未来（超 5 分钟即 `422` 且不写入） |
+| 「这个场景要冻结 / 穿越时间」 | step `clockInstall` / `clockFastForward` / `clockRunFor` / `clockPauseAt` / `clockResume` | 官方 `page.clock`；只收 ISO 时间串或毫秒数、**不收函数**；越界字段 → `422 INVALID_STEP` |
+| 「基线要更新，但先让我看改了哪些」 | `run.options.updateSnapshots`（`none` / `missing` / `all`）+ `confirm`；读 `GET /api/v1/runs/{runId}/baseline-changes` | 非 `none` 不确认 → `428 CONFIRM_REQUIRED`；框架**不自动 commit** 基线文件，人工复核三态台账后再提交 |
+
+**一条边界请记住**：`pw-auto-test` skill **只描述能力与契约**——哪个端点、哪个 run option、哪个 step 动作、字段边界是什么；它**不内置 LLM**、没有任何模型调用，也不替你判断业务对错。生成 steps 与修 bug 仍由你 harness 里的 coding agent 完成，框架只负责执行、证据与回归。
+
 ---
 
 ## 5. 怎么判断结果可交付
@@ -245,6 +265,7 @@ node skills/pw-auto-test/scripts/workspace.mjs apply --root="<用例集目录>" 
 7. 发口令：请用 pw-auto-test skill 执行这个用例；先做登录态预检
 8. 看结果：runId / status / stats / items（语义步骤是树）/ trace
 9. 失败：先归因（语义内部→改语义；参数/断言→改用例；AUTH_*→修登录态）；新 run 通过才算修复
+10. 进阶：择跑 / 分片 / flaky 预算 / Fact Base / clock / 定位 lint —— 说清意图即可，Agent 按契约设 run option 与 step 动作
 ```
 
 配套材料：

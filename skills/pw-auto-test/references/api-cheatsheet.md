@@ -31,7 +31,7 @@ curl -s $API/api/v1/agents/harnesses
 | `GET /api/v1/cases/{caseId}/nl` | `200 NlSource` 或 `404` |
 | `PUT /api/v1/cases/{caseId}/nl` | `{text}`；已有 accepted 生成 → `status:"stale"` |
 | `DELETE /api/v1/cases/{caseId}/nl` | `204`（移除 nl/stepOrigin，保留 steps） |
-| `POST /api/v1/cases/{caseId}/validate` | `{datasetId?}` → `{ok,stepsCount,rowsCount,warnings[]}`；不执行 |
+| `POST /api/v1/cases/{caseId}/validate?resolveCheck=&locatorLint=` | body 只接 `{datasetId?}`（`.strict()`）；两个开关走 **query** → `{ok,compiledSpecPath,stepsCount,rowsCount,warnings[],diagnostics?}`；不执行（口径见 §9.1） |
 | `GET /api/v1/cases/{caseId}/spec?preview=1` | 只读编译预览（必须 `preview=1`） |
 
 ```bash
@@ -103,8 +103,8 @@ curl -s -X POST $API/api/v1/cases/$CASE_ID/nl/generations/$GEN_ID/accept \
 | `POST /api/v1/runs` | `{target:{kind:"case",caseId},datasetId?,options?,reason?}` |
 | `GET /api/v1/runs/{runId}` | 轮询到 `passed|failed|cancelled|error` |
 | `GET /api/v1/runs/{runId}/items` | 逐项结果（`itemKey/rowIndex/outcome/attempts[]`） |
-| `GET /api/v1/runs/{runId}/artifacts` | 产物索引（trace/screenshot/video/json-report/…） |
-| `GET /api/v1/runs/{runId}/artifacts/{artifactId}/content` | 下载（支持 Range） |
+| `GET /api/v1/runs/{runId}/artifacts?kind=&limit=&cursor=&order=` | 产物索引（trace/screenshot/video/json-report/evidence-bundle/merged-html-report/…）；`limit` 1..100 缺省 **20**、`order` 缺省 `asc`；分页用 **`cursor`/`nextCursor`**，**没有 `offset`** |
+| `GET /api/v1/runs/{runId}/artifacts/{artifactId}/content` | 下载已登记产物（单段 `Range` → 206；只按「DB 登记 + 工作区前缀」定位，未登记 → 404） |
 
 ```bash
 RUN=$(curl -s -X POST $API/api/v1/runs -H 'content-type: application/json' \
@@ -155,8 +155,14 @@ curl -s -X DELETE $API/api/v1/mcp/sessions/$SID
 | `NL_RULE_FALLBACK_DISABLED` | 403 | 规则兜底默认关闭 |
 | `HARNESS_NOT_SUPPORTED` | 422 | 旧 loop/未知 entry（只接 claude/codex/deepseek） |
 | `CAPABILITY_DISABLED` | 403 | MCP/CLI 白名单、unsafe 未开启 |
-| `CONFIRM_REQUIRED` | 428 | 危险操作缺 confirm |
-| `RUN_TIMEOUT` / `ENGINE_ERROR` | 500 | 执行超时/引擎失败（看 diagnostics） |
+| `CONFIRM_REQUIRED` | 428 | 危险动作未确认（基线更新 `updateSnapshots` 非 `none`、回归归档类）→ body **顶层** `confirm:true` |
+| `RUN_TIMEOUT` | 504 | 运行超时（看 `diagnostics.command` 与 `timeoutMs`） |
+| `ENGINE_ERROR` / `SUBPROCESS_ERROR` | 502 | 引擎（官方 CLI）/子进程失败（看 `diagnostics`） |
+| `SERIAL_CONFLICT` | 422 | serial 用例与 `retries/workers/repeatEach` 冲突（含用例级 `config.*`）；**非冲突时框架强制 `0/1/1`** |
+| `NOT_A_GIT_WORKTREE` | 422 | P1 保留码：`changed` 改成「用例快照级」后 **api 已无构造点**（不再依赖 git）；只在批模式恢复官方 git 语义时才产生，文案固定提示「可退回 `lastFailed`」 |
+
+> 错误码总数 **58**（`ERROR_CODES`：只追加，禁改名/删除；`ERROR_HTTP_STATUS` 与之一一对应）。
+> `FLAKY_BUDGET_EXCEEDED` **不在这 58 项里**：它是**运行级**失败原因码（`run.error.code` 在契约里是自由字符串），`flakyBudget` 超限时写入，判据看 `GET /runs/{runId}/flaky-summary` 的 `budget`。
 
 ## 7. Node 客户端用法
 
@@ -217,9 +223,155 @@ curl -s -X POST $API/api/v1/cases -H 'content-type: application/json' -d "{
 - 语义 **不支持 code 模式**；submit 的 `params` 只做键名校验、不落库；参数契约由 accept 派生并做影响面扫描（`409 NL_STALE`）。
 - 本地用例集目录（`_meta.json` + `.pw-sync.json` + 六态同步）见 `references/workspace-layout.md`。
 
-## 9. 官方依据
+## 9. P1 增量端点（校验开关 / 择跑 / 分片 / flaky 台账 / 基线台账 / Fact Base）
+
+> 权威口径：`docs/api-contract.md` §6、§10~§13 与 `packages/contracts/src/*.ts`。本节只写「怎么调、返回什么、什么时候拒」。
+
+### 9.1 用例校验：`validate` 的两个开关 + 两类结论
+
+| 方法/路径 | 说明 |
+|---|---|
+| `POST /api/v1/cases/{caseId}/validate?resolveCheck=&locatorLint=` | body 仍只接 `{datasetId?}`（`.strict()`，加键即 422）；两个开关**只走 query** |
+
+- `resolveCheck`：`false`/`0`/`off` 关闭动态预检；`true`/`1`/`on` 打开；**缺省或其它值 → 用缺省（开）**。环境开关 `PW_RESOLVE_CHECK_BROWSER=0` 关探针。
+- `locatorLint`：`off`/`warn`/`error`；**缺省或其它值 → 用缺省（`warn`）**。`error` 是把**同一批** lint 结论升级成阻断（走 `VALIDATION_FAILED`），不是另一套规则。
+- 响应：`{ ok, compiledSpecPath, stepsCount, rowsCount, warnings[] }`；**只有真有诊断时才多一个** `diagnostics[]`（无诊断不发射该键，保持与旧响应逐字节兼容）。
+- `warnings[]` 元素：`{ code, message, stepId? }`。多来源并存、只做数组拼接：NL 门禁、语义门禁、步骤形状（`CSS_SELECTOR`/…）、`LOCATOR_LINT_*`（4 条：`LOCATOR_LINT_NTH_CHAIN`/`_CSS_DEPTH`/`_PREFER_TEST_ID`/`_BARE_TEXT`）、`RESOLVE_CHECK_UNAVAILABLE`（探针起不来时**只告警、不伪造**通过/失败）、官方编译校验。
+- `diagnostics[]` 元素：`{ stepIndex(0 起), stepOrigin(1 起 NL 行号|null), kind, candidates?[{locator,count,ref?}], suggestion? }`；`kind` ∈ `AMBIGUOUS_TARGET`（命中多个，strict mode 假失败根因）/ `TARGET_NOT_FOUND`（一个都没命中）/ `UNREACHED`（**只标「未验证」，不算失败**）。
+- lint **只报告不改写** steps；位置优先用 `stepOrigin`（NL 行号），没有才退回 `steps[i]` 下标 —— 绝不猜行号。
+- 阻断发生在**建 run 时**（消费落库诊断）：`AMBIGUOUS_TARGET`/`TARGET_NOT_FOUND` → `422 VALIDATION_FAILED`；steps 指纹变了 → 诊断过期，**不阻断**只留 warning。
+
+### 9.2 运行侧只读端点
+
+| 方法/路径 | 返回 / 关键约束 |
+|---|---|
+| `GET /api/v1/runs/{runId}/flaky-summary?window=N` | 本次 flaky 明细 + 近 N 次 run 的用例榜/步骤榜 + 预算判定；`window` 缺省 **10**、夹到 `[1,50]`，非法值回落缺省（台账是读接口，不为错误参数 422） |
+| `GET /api/v1/cases/{caseId}/flaky-history?window=N` | 该用例近 N 次**单用例 run** 逐条 + 汇总（suite run 里没有单用例的稳定身份，不计入曲线） |
+| `GET /api/v1/runs/{runId}/baseline-changes` | 基线变更台账 `{runId, items[]}`：一次全返回，**无分页、无 total** |
+| `GET /api/v1/runs/{runId}/artifacts?kind=&limit=&cursor=&order=` | 产物索引；`limit` 1..100 缺省 **20**，`order` 缺省 `asc`；`kind` 取 `artifactKindSchema` 枚举：`trace`/`screenshot`/`video`/`json-report`/`stdout`/`stderr`/`spec`/`snapshot`/`console`/`evidence-bundle`/`merged-html-report`/`aria-failure`/`other` |
+| `GET /api/v1/runs/{runId}/artifacts/{artifactId}/content` | 下载已登记产物：单段 `Range` → `206`；文件缺失 → `404` |
+
+- `flaky-summary` 字段：`runId` / `scope{kind,caseId,suiteId}` / `window` / `runsConsidered` / `items` / `flakyItems` / `flakyRate` / `runFlakyItems[]{itemKey,caseId,rowIndex,title,errorHashes[],stepTitles[]}` / `budget` / `cases[]` / `steps[]` / `generatedAt`。
+- `budget`（`FlakyBudgetEvaluation`）：`{maxRate|null, forbidRepeat, rate, items, flakyItems, violateRate, repeats[], violated, reasons[]}`。`run.error.code = FLAKY_BUDGET_EXCEEDED` 时 summary **直接复述门禁结论**，否则用**同一个**判定函数实时算 —— 所以「已判失败的运行上不会显示未超预算」。
+- `flaky-history` 字段：`{caseId, window, totals{runs,items,flakyItems,flakyRate,firstFlakyAt,lastFlakyAt}, entries[]{runId,requestedAt,finishedAt,status,items,flakyItems,flakyRate,caseIds[],errorHashes[]}, generatedAt}`。
+- `baseline-changes` 行：`{runId, caseId|null, path, change(added|updated|removed), sha256, sizeBytes, mode(none|missing|all), createdAt}`；`removed` **只**在 `updateSnapshots='all'` + 未分片 + 本次全绿时记（刻意的窄口径）。
+
+### 9.3 事实基线 Fact Base
+
+| 方法/路径 | 说明 |
+|---|---|
+| `PUT /api/v1/systems/{systemId}/facts` | body `{url, ariaSnapshot, keyLocators?, domSignature?, capturedAt?}` → `{fact, superseded|null}` |
+| `GET /api/v1/systems/{systemId}/facts` | `{systemId, ttlDays, ttlMs, facts[]}` |
+| `GET /api/v1/systems/{systemId}/facts?url=…` | `{systemId, facts:[一条]}`；该 url 无事实 → `404 NOT_FOUND`（**不拿「最像的那条」糊**） |
+| `GET /api/v1/systems/{systemId}/facts/history?url=…` | 被顶替的旧事实 `{systemId, items[]}`；`url` 可省 = 该系统全部历史 |
+
+- `FactView`：`{systemId,url,ariaSnapshot,keyLocators[],domSignature,capturedAt,updatedAt,revision,stale,staleReason(TTL_EXPIRED|null),ageMs,ttlMs,file|null}`。
+- `superseded.reason`：`DOM_SIGNATURE_CHANGED`（指纹变）/ `CONTENT_CHANGED`（**指纹没变但内容变了**）—— 两者都进 history；内容与指纹都没变 → **只刷新 `capturedAt`、不产生 history**。
+- 过期**只有两条依据**：TTL（`PW_FACT_TTL_DAYS`，缺省 7，0..365，0=永不过期仅调试）+ `domSignature` 变化；**不因为「最近没用过」判过期**。
+- 拒收：`capturedAt` 晚于「当前 + 5 分钟」→ `422` 且**不写入**（未来时间会让基线永远不过期）。
+- 上限：`url` 2048、`ariaSnapshot` 200000、`keyLocators` 50 条（每条 2048）、`domSignature` 128；`systemId` 不存在 → `404`。
+- 双写：DB 是索引，文件是证据（`<dataDir>/facts/`，`.yml` 人读 + `.json` 元数据）；写盘失败**不阻断落库**，但 `file: null`，不谎报写了。
+
+### 9.4 分片口径（一句话版）
+
+`options.shard{current,total}` 只决定「**哪些成员归本片**」；分片在 **api 层切成员**，逐调用**不传官方 `--shard`**（官方 shard 是文件级，逐用例调用会选中 0 项 → `ENGINE_ERROR`）。一批 = 同 target + 同 `shard.total` + `current` 覆盖 `1..total`；合并在**收口片终态之前同步执行**，缺片/合并失败**只标 `run.mergedPartial=true` + 可读 warning，不改判任何分片状态**。
+
+## 10. 可直接复制的请求体（P1 全字段）
+
+> 注释只作说明；`jsonc` 去掉注释即为合法 JSON。`confirm` 是 **body 顶层**字段，不在 `options` 里。
+
+### 10.1 一条完整跑：断言容差 + 定位开关 + flaky 预算
+
+```json
+{
+  "target": { "kind": "case", "caseId": "case_xxx" },
+  "reason": "skill/单用例复验",
+  "options": {
+    "retries": 1,
+    "workers": 1,
+    "timeoutMs": 60000,
+    "failOnFlaky": false,
+    "expect": {
+      "timeoutMs": 5000,
+      "toHaveScreenshot": {
+        "maxDiffPixelRatio": 0.01,
+        "threshold": 0.2,
+        "animations": "disabled",
+        "caret": "hide",
+        "scale": "css"
+      },
+      "toMatchAriaSnapshot": { "timeoutMs": 10000 }
+    },
+    "validate": { "resolveCheck": true, "locatorLint": "warn" },
+    "selection": { "mode": "all" },
+    "flakyBudget": { "maxRate": 0.02, "forbidRepeat": true }
+  }
+}
+```
+
+- `expect.toMatchAriaSnapshot` 只开放 `timeoutMs`（映射到官方键 `timeout`，不是 `timeoutMs`）；`expect.timeoutMs` 映射到根级 `timeout`。
+- `flakyBudget` 超限 → 运行判 `failed`，`run.error.code = FLAKY_BUDGET_EXCEEDED`，判据在 `error.detail.reasons` 与该 run 的 `flaky-summary.budget`。
+
+### 10.2 择跑三模式（`selection`）
+
+```jsonc
+// lastFailed：只复验「同目标最近一次终态运行」的失败项（读框架 SQLite，不依赖官方 last-run 缓存）
+{ "target": { "kind": "case", "caseId": "case_xxx" }, "options": { "selection": { "mode": "lastFailed" } } }
+
+// grep：按「用例名 + 标签」在框架侧预筛；mode=grep 必须给 grep，其它模式带 grep → 422
+{ "target": { "kind": "suite", "suiteId": "suite_xxx" }, "options": { "selection": { "mode": "grep", "grep": "@smoke" } } }
+
+// changed：只跑「用例执行快照变了」的用例（不依赖 git；带 since → 422）
+{ "target": { "kind": "suite", "suiteId": "suite_xxx" }, "options": { "selection": { "mode": "changed" } } }
+```
+
+空子集**一律 422**（不静默跑全量、不出现「0 用例静默通过」）；子集运行的说明写进 `run.diagnostics.warnings`。
+
+### 10.3 分片跑（每片一次请求，只改 `shard.current`）
+
+```json
+{
+  "target": { "kind": "suite", "suiteId": "suite_xxx" },
+  "options": {
+    "shard": { "current": 2, "total": 4 },
+    "retries": 0,
+    "workers": 1
+  }
+}
+```
+
+`current`/`total` 都是 1..64；`shard.total=1` 等价不分片。收口片（本批齐了的那一片）会同步合并各分片 blob，产出 `merged-html-report`。
+
+### 10.4 更新基线（`updateSnapshots` 非 `none` 必须 `confirm`）
+
+```json
+{
+  "target": { "kind": "case", "caseId": "case_xxx" },
+  "confirm": true,
+  "reason": "skill/基线更新（人工复核后提交）",
+  "options": {
+    "updateSnapshots": "all",
+    "snapshotPathTemplate": "snapshots/{arg}{ext}"
+  }
+}
+```
+
+未带 `confirm:true` → `428 CONFIRM_REQUIRED`，且**不落库、不建工作区、不写文件**；确认后逐文件变更在 `GET /api/v1/runs/{runId}/baseline-changes`。框架**不自动 commit** 基线。
+
+## 11. 基线数字（P1 收口，供对齐与 grep 校验）
+
+| 项 | 值 | 出处 |
+|---|---|---|
+| 动作总数 | **78**（v1 18 + v2 增量 60，含 clock 五动作） | `packages/contracts/src/actions.ts` / `references/action-catalog.md` |
+| 官方成员 | **475**（436 成员 + 39 配置键）/ 覆盖率 **100.00%** | `node scripts/gen-parity-report.mjs --check` |
+| 动作面（parity） | **78** | 同上（parity 生成物） |
+| 错误码 | **58** | `ERROR_CODES`（见 §6） |
+| 单测 | **1265 passed + 1 skipped**（131 文件） | `pnpm -r run test:unit` |
+| 端到端 | **68 passed** | `node node_modules/@playwright/test/cli.js test -c tests/e2e/playwright.config.ts` |
+
+## 12. 官方依据
 
 - CLI/Test：`https://playwright.dev/docs/test-cli`
 - MCP：`https://playwright.dev/mcp`
 - Agents：`https://playwright.dev/docs/test-agents`
-- 本框架接口：以项目根 `README.md` 的 NL/API 摘要与本文为准（`docs/` 按要求仅保留用户指南）。
+- 本框架接口：以项目根 `README.md` 的 NL/API 摘要与本文为准。

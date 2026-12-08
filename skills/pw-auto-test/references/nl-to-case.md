@@ -101,7 +101,7 @@ harness 通过框架 MCP 快照/查找获得页面事实后，把 target 写成�
 |---|---|---|
 | `NL_LINE_UNMAPPED` | 某行未映射到步骤 | 补生成/标记为注释；不可忽略 |
 | `NL_TARGET_AMBIGUOUS` | 定位器可能匹配多个元素 | 用框架 MCP snapshot 收紧 name/exact |
-| `NL_UNSUPPORTED_ACTION` | 动作不在 73 动作白名单 | 先用 `action-catalog.md` 找等价动作；确属 7 类不可声明化能力才走 `mode:code` |
+| `NL_UNSUPPORTED_ACTION` | 动作不在 78 动作白名单 | 先用 `action-catalog.md` 找等价动作；确属 7 类不可声明化能力才走 `mode:code` |
 | `NL_NO_ASSERTION` | 只有操作、没有断言 | 至少补一条官方 expect |
 
 ## 7. 示例：数据驱动

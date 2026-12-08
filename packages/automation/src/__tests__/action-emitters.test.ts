@@ -235,6 +235,30 @@ const EMIT_CASES: EmitCase[] = [
     ],
   },
   { action: 'pdf', step: { action: 'pdf', path: 'a.pdf' }, includes: ['await page.pdf({ path: test.info().outputPath("a.pdf") });'] },
+  // P1 时钟族（plan §4.10）：只发官方 page.clock.*，参数只收 ISO 时间或毫秒
+  { action: 'clockInstall', step: { action: 'clockInstall' }, includes: ['await page.clock.install();'] },
+  {
+    action: 'clockInstall（起算时间）',
+    step: { action: 'clockInstall', isoTime: '2027-01-01T00:00:00Z' },
+    includes: ['await page.clock.install({ time: "2027-01-01T00:00:00Z" });'],
+  },
+  {
+    action: 'clockInstall（冻结）',
+    step: { action: 'clockInstall', isoTime: '2027-01-01T00:00:00Z', fixed: true },
+    includes: ['await page.clock.setFixedTime("2027-01-01T00:00:00Z");'],
+  },
+  {
+    action: 'clockFastForward',
+    step: { action: 'clockFastForward', ms: 86400000 },
+    includes: ['await page.clock.fastForward(86400000);'],
+  },
+  { action: 'clockRunFor', step: { action: 'clockRunFor', ms: 1000 }, includes: ['await page.clock.runFor(1000);'] },
+  {
+    action: 'clockPauseAt',
+    step: { action: 'clockPauseAt', isoTime: '2027-01-01T00:00:00Z' },
+    includes: ['await page.clock.pauseAt("2027-01-01T00:00:00Z");'],
+  },
+  { action: 'clockResume', step: { action: 'clockResume' }, includes: ['await page.clock.resume();'] },
   {
     action: 'apiRequest',
     step: { action: 'apiRequest', method: 'POST', url: 'http://127.0.0.1:4174/api', body: '{"a":1}', expectedStatus: 201 },

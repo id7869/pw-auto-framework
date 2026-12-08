@@ -2,7 +2,7 @@
 
 > 本文件由 `scripts/gen-parity-report.mjs` 从 `packages/contracts/src/actions.ts` 生成，**请勿手改**。
 > 一致性校验：`node scripts/gen-parity-report.mjs --check`（契约改了没重生成 → CI 红）。
-> 官方包：`@playwright/test@1.65.0`；动作总数 73（v1 18 + v2 增量 55）。
+> 官方包：`@playwright/test@1.65.0`；动作总数 78（v1 18 + v2 增量 60）。
 
 ## 0. 速记
 
@@ -25,7 +25,7 @@
 | 页面 | `newPage`、`switchPage`、`closePage` |
 | 视口 | `setViewport` |
 | 存储 | `storageSave`、`storageLoad`、`cookiesClear` |
-| 仿真 | `emulateMedia`、`setOffline` |
+| 仿真 | `emulateMedia`、`setOffline`、`clockInstall`、`clockFastForward`、`clockRunFor`、`clockPauseAt`、`clockResume` |
 | 取证 | `screenshot`、`attach`、`ariaSnapshot`、`pdf`、`elementScreenshot` |
 | API | `apiRequest` |
 | 复用 | `semantic` |
@@ -1494,5 +1494,85 @@
     "name": "提交",
     "exact": true
   }
+}
+```
+
+### `clockInstall` · 安装页面时钟
+
+- 分组：仿真；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.clock.install({ time }) / page.clock.setFixedTime(time)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `isoTime` | 否 | 长度 0..64；ISO-8601 时间（带 Z 或 ±HH:MM 偏移）；可选：起算时间（ISO-8601，带 Z 或 ±HH:MM）；缺省=安装后从当前时间开始走 |
+| `fixed` | 否 | true=时间冻结在 isoTime（等价官方 setFixedTime），此时 isoTime 必填 |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "clockInstall"
+}
+```
+
+### `clockFastForward` · 快进时钟
+
+- 分组：仿真；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.clock.fastForward(ms)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `ms` | 是 | 范围 0..31536000000；毫秒，0..365 天；只收数字，不收函数或 "30:00" 这类字符串时长 |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "clockFastForward",
+  "ms": 0
+}
+```
+
+### `clockRunFor` · 推进时钟（触发定时器）
+
+- 分组：仿真；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.clock.runFor(ms)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `ms` | 是 | 范围 0..31536000000；毫秒，0..365 天；推进并触发期间到点的定时器 |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "clockRunFor",
+  "ms": 0
+}
+```
+
+### `clockPauseAt` · 暂停在指定时间
+
+- 分组：仿真；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.clock.pauseAt(time)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `isoTime` | 是 | 长度 0..64；ISO-8601 时间（带 Z 或 ±HH:MM 偏移）；ISO-8601，带 Z 或 ±HH:MM 偏移 |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "clockPauseAt",
+  "isoTime": "示例"
+}
+```
+
+### `clockResume` · 恢复时钟
+
+- 分组：仿真；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.clock.resume()`
+
+```jsonc
+{
+  "id": "s1",
+  "action": "clockResume"
 }
 ```

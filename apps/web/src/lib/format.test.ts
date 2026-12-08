@@ -5,6 +5,7 @@ import {
   formatDateTime,
   formatDeltaMs,
   formatDuration,
+  formatRate,
   formatRatio,
   runDurationMs,
   runStatusLabel,
@@ -72,5 +73,16 @@ describe('web/lib/format', () => {
     expect(runDurationMs({ stats: { durationMs: 1234 } })).toBe(1234);
     expect(runDurationMs({ stats: { durationMs: Number.NaN }, startedAt: '2026-11-11T00:00:00.000Z', finishedAt: '2026-11-11T00:00:02.000Z' })).toBe(2000);
     expect(runDurationMs({})).toBe(0);
+  });
+
+  // P1（plan §4.8）：flakyRate 是后端算好的 0..1 比率，前端只格式化、不重算
+  it('比率格式化（不重算）', () => {
+    expect(formatRate(0)).toBe('0.00%');
+    expect(formatRate(0.3333)).toBe('33.33%');
+    expect(formatRate(1)).toBe('100.00%');
+    expect(formatRate(0.083333)).toBe('8.33%');
+    expect(formatRate(null)).toBe('—');
+    expect(formatRate(Number.NaN)).toBe('—');
+    expect(formatRate(-0.1)).toBe('—');
   });
 });

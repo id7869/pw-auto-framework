@@ -3,7 +3,7 @@
  * v6（cases.config_json：v2 用例级原生配置列）。
  *
  * 覆盖三条升级路径：
- * 1) 空库：一次 migrate() 建出全部结构，版本表 1..6；
+ * 1) 空库：一次 migrate() 建出全部结构，版本表 1..7；
  * 2) v3 种子库：既有 nl_generations 行回填 target_kind='case' / target_id=case_id，旧 case_id 列消失；
  * 3) v5 种子库：既有 cases 行升级后 config_json='{}' 且 steps/version 原样（v2 配置缺省语义）。
  * 另外验证幂等（重复 migrate 不报错、不重复回填）。
@@ -95,16 +95,49 @@ function seedLegacyCase(db: DatabaseSync, id: string): void {
   ).run(id, JSON.stringify(LEGACY_STEPS));
 }
 
-describe('数据库迁移 v4/v5/v6', () => {
-  it('空库：migrate() 建出 semantics 与泛化后的 nl_generations，版本 1..6 且可重复执行', () => {
+describe('数据库迁移 v4..v10', () => {
+  it('空库：migrate() 建出全部结构（含 Fact Base 与 P1 列），版本 1..10 且可重复执行', () => {
     const db = openDb();
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(tableNames(db)).toContain('semantics');
 
     // v6：用例级原生配置列（老库升级后既有行恒为 '{}'）
     expect(columnNames(db, 'cases')).toContain('config_json');
+    // v7：定位预检诊断列 + 快照基线变更台账（冷启动空库一次 migrate 就应建全）
+    expect(columnNames(db, 'cases')).toContain('validate_diagnostics_json');
+    expect(columnNames(db, 'cases')).toContain('validate_steps_hash');
+    expect(columnNames(db, 'cases')).toContain('validated_at');
+    expect(tableNames(db)).toContain('run_baseline_changes');
+    expect(indexNames(db, 'run_baseline_changes')).toContain('idx_run_baseline_changes_run');
+
+    // v8（P1 §4.9）：事实基线 Fact Base —— 当前事实 + 历史快照两表，索引齐全
+    expect(tableNames(db)).toContain('facts');
+    expect(tableNames(db)).toContain('fact_history');
+    expect(columnNames(db, 'facts').sort()).toEqual([
+      'aria_snapshot',
+      'captured_at',
+      'dom_signature',
+      'key_locators_json',
+      'revision',
+      'system_id',
+      'updated_at',
+      'url',
+    ]);
+    expect(indexNames(db, 'facts')).toContain('idx_facts_system');
+    expect(indexNames(db, 'fact_history')).toContain('idx_fact_history_lookup');
+
+    // v9（P1 §4.14 / §4.9）：定位策略与结构基线两列（偏差 B1/B2 接线）
+    expect(columnNames(db, 'cases')).toContain('locator_policy_json');
+    expect(columnNames(db, 'cases')).toContain('structure_baseline');
+
+    // v10（P1 §4.8）：flaky 台账的聚合索引
+    expect(indexNames(db, 'run_items')).toContain('idx_run_items_outcome');
+
+    // v11（P1 §4.6）：分片汇总的 run 级列（NULL = 非分片 run，不发射 shards/mergedPartial）
+    expect(columnNames(db, 'runs')).toContain('shards_json');
+    expect(columnNames(db, 'runs')).toContain('merged_partial');
 
     // v4：语义表列与索引
     expect(columnNames(db, 'semantics')).toEqual([
@@ -134,7 +167,7 @@ describe('数据库迁移 v4/v5/v6', () => {
 
     // 幂等：重复启动不报错、版本表不重复
     expect(() => migrate(db)).not.toThrow();
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
   it('v3 种子库：既有行回填 target_kind=case / target_id=case_id，其余列原样保留', () => {
@@ -149,7 +182,7 @@ describe('数据库迁移 v4/v5/v6', () => {
 
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     const rows = all<Record<string, unknown>>(db, 'SELECT * FROM nl_generations ORDER BY id ASC');
     expect(rows).toHaveLength(2);
     const first = rows[0]!;
@@ -187,7 +220,7 @@ describe('数据库迁移 v4/v5/v6', () => {
     const afterSecond = all<Record<string, unknown>>(db, 'SELECT * FROM nl_generations');
     expect(afterSecond).toHaveLength(1);
     expect(afterSecond[0]!['target_id']).toBe('case_seed_1');
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
   it('v5 新结构可直接写入 semantic 目标（target_kind 无 CHECK 约束、target_id NOT NULL）', () => {
@@ -224,7 +257,7 @@ describe('数据库迁移 v4/v5/v6', () => {
 
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(columnNames(db, 'cases')).toContain('config_json');
     const row = db.prepare('SELECT config_json, steps_json, version FROM cases WHERE id = ?').get('case_seed_1') as unknown as {
       config_json: string;
@@ -242,5 +275,30 @@ describe('数据库迁移 v4/v5/v6', () => {
       config_json: string;
     };
     expect(again.config_json).toBe('{}');
+  });
+
+  it('v9 种子库：既有 cases 行升级后 structure_baseline=0 / locator_policy_json=NULL（老用例行为不变）', () => {
+    const db = openDb();
+    applyThrough(db, 8);
+    expect(columnNames(db, 'cases')).not.toContain('structure_baseline');
+    seedLegacyCase(db, 'case_seed_p1');
+
+    migrate(db);
+
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    const row = db.prepare('SELECT structure_baseline, locator_policy_json FROM cases WHERE id = ?').get('case_seed_p1') as unknown as {
+      structure_baseline: number;
+      locator_policy_json: string | null;
+    };
+    // 缺省语义：结构基线关（0）、定位策略未配置（NULL → 回落 contracts 的缺省策略）
+    expect(Number(row.structure_baseline)).toBe(0);
+    expect(row.locator_policy_json).toBeNull();
+
+    // 幂等：再次 migrate 不重复加列、不改值
+    expect(() => migrate(db)).not.toThrow();
+    const again = db.prepare('SELECT structure_baseline FROM cases WHERE id = ?').get('case_seed_p1') as unknown as {
+      structure_baseline: number;
+    };
+    expect(Number(again.structure_baseline)).toBe(0);
   });
 });

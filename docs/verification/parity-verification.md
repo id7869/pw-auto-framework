@@ -60,7 +60,7 @@ pnpm -C pw-auto-framework/packages/automation run test:unit  → 19 files / 237 
 | 验收点 | 结果 | 证据 |
 |---|---|---|
 | 未归类官方成员 = 0 | PASS | 独立 `computeParity()`：475 行（436 成员 + 39 配置键），`unclassified=0`、`staleEntries=0`、`coverage=100` |
-| policy-excluded 均有 reason | PASS | 7 条（`Page.pause`、`TestType.only`、`PlaywrightTestConfig.{globalSetup,globalTeardown,projects,updateSnapshots,webServer}`），reason 全为中文且非空 |
+| policy-excluded 均有 reason | PASS | **6 条**（`Page.pause`、`TestType.only`、`PlaywrightTestConfig.{globalSetup,globalTeardown,projects,webServer}`），reason 全为中文且非空。**计数修正（t11, 2026-12-07）**：本报告 t17 时点为 7 条（含 `PlaywrightTestConfig.updateSnapshots`）；v3 P0 起 `updateSnapshots` 升级为受控 runOption（confirm + 审计 + 台账），故排除项降为 6、runOption 由 45 升为 46。当前口径以 `docs/CAPABILITY_PARITY.md` 与 `gen-parity-report.mjs --check` 为准。 |
 | v1 golden 9 条逐字节一致 | PASS | 用 `e5c6ffc`（改动前实现）在临时 worktree 重放当前 9 条语料：`allIdentical=true`（01-base…09-screenshot-target 逐条 specFileName/specSource/itemKeys/rows/steps/warnings 全等）；09 条 `warnings=[]`、仅 `page.screenshot`、无 `locator.screenshot` |
 | conformance 覆盖方案能力点 | PASS | `conformance.test.ts` 13 例真实 headless chromium（rightclick / setInputFiles / dragTo / route+unroute / dialogHandle / newPage+switchPage+closePage / waitForDownload / storageSave-cookiesClear-storageLoad / iframe pipeline / filter+role 状态 / soft 断言 / apiRequest+expectResponse / ariaSnapshot+attach+pdf+emulateMedia+expectCSS） |
 | MCP 工具数 = 官方 tools/list | PASS | `MCP_CATALOGUE_TOOL_NAMES.length=72`；`mcp.integration.test.ts` 9 例（含与实测 tools/list 逐项相同）与 `mcp-tool-access.test.ts` 5 例全过 |
@@ -110,4 +110,4 @@ pnpm -C pw-auto-framework test:e2e
 
 ## 7. 最终结论
 
-**PASS。** 整批改动在 t14/t16 之后的最终工作区上满足方案验收：三门禁全绿、两道生成物门禁一致、parity 覆盖率 100.00%（unclassified/staleEntries 均为 0，policy-excluded 7 条均带中文 reason）、v1 golden 9 条逐字节零回归、elementScreenshot 契约与编译侧行为一致（含安全口径回归）。已知限制 L1/L2/L3 已在 §4 登记，不影响本次验收结论。
+**PASS。** 整批改动在 t14/t16 之后的最终工作区上满足方案验收：三门禁全绿、两道生成物门禁一致、parity 覆盖率 100.00%（unclassified/staleEntries 均为 0，policy-excluded 6 条均带中文 reason；t17 时点为 7 条，v3 起 `updateSnapshots` 改 runOption，见 §3 计数修正）、v1 golden 9 条逐字节零回归、elementScreenshot 契约与编译侧行为一致（含安全口径回归）。已知限制 L1/L2/L3 已在 §4 登记，不影响本次验收结论。

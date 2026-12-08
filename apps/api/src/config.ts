@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSERS, DEFAULT_MCP_CAPS, MCP_CAPS, type BrowserName, type McpCap } from '@pw-auto/contracts';
+import { FACT_TTL_DAYS_DEFAULT, FACT_TTL_DAYS_MAX, FACT_TTL_DAYS_MIN } from './services/facts.ts';
 
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
@@ -65,6 +66,8 @@ export interface AppConfig {
   authExpiryPolicy: 'block' | 'warn';
   /** v4：抓取产物（<workDir>/.playwright-cli/*.json）保留时长 */
   authCaptureTtlMs: number;
+  /** P1（plan §4.9）：事实基线 Fact Base 的 TTL（天）；0 = 永不过期（仅调试） */
+  factTtlDays: number;
 }
 
 export const AUTH_EXPIRY_POLICIES = ['block', 'warn'] as const;
@@ -196,5 +199,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     authCdpEndpoint: (env['PW_AUTH_CDP_ENDPOINT'] ?? 'http://127.0.0.1:9222').trim(),
     authExpiryPolicy: readAuthExpiryPolicy(env),
     authCaptureTtlMs: readInt(env, 'PW_AUTH_CAPTURE_TTL_MS', 600000, 1000, 86_400_000),
+    // P1（plan §4.9）：事实基线过期判定只有两条依据之一就是 TTL，缺省 7 天（PW_FACT_TTL_DAYS 可配）
+    factTtlDays: readInt(env, 'PW_FACT_TTL_DAYS', FACT_TTL_DAYS_DEFAULT, FACT_TTL_DAYS_MIN, FACT_TTL_DAYS_MAX),
   };
 }

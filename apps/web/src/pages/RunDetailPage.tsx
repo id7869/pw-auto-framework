@@ -5,7 +5,16 @@
 import { useState } from 'react';
 import { useApi } from '../api/context.tsx';
 import type { ApiErrorInfo } from '../api/http.ts';
-import type { Artifact, Baseline, Case, Comparison, PageResult, RunItem } from '../api/types.ts';
+import type {
+  Artifact,
+  Baseline,
+  Case,
+  Comparison,
+  FlakySummary,
+  PageResult,
+  RunBaselineChangeList,
+  RunItem,
+} from '../api/types.ts';
 import { useApiResource } from '../hooks/use-api-resource.ts';
 import { usePagedList } from '../hooks/use-paged-list.ts';
 import { navigate, useRoute } from '../hooks/use-route.ts';
@@ -14,6 +23,8 @@ import { formatDateTime, formatDuration, runDurationMs, shortId } from '../lib/f
 import { BASELINE_CREATOR_LABELS, BASELINE_SCOPE_LABELS, VERDICT_BASIS_NOTE } from '../lib/labels.ts';
 import { AuthBadges } from '../components/AuthBadges.tsx';
 import { buildHref } from '../lib/hash-router.ts';
+import { artifactsPageNotice } from '../lib/artifacts.ts';
+import { groupEvidenceArtifacts } from '../lib/evidence.ts';
 import { isTerminalStatus } from '../lib/polling.ts';
 import { nlLinesFromStepOrigin } from '../lib/nl.ts';
 import type { FieldError } from '../lib/validation.ts';
@@ -30,6 +41,10 @@ import {
   RunStatsGrid,
   RunTargetLinks,
 } from '../components/RunPanels.tsx';
+import { EvidenceBundlePanel } from '../components/RunEvidence.tsx';
+import { FailureDiagnosisPanel } from '../components/RunDiagnosis.tsx';
+import { RunBaselineChangesPanel } from '../components/RunBaselineChanges.tsx';
+import { FlakySummaryPanel, SelectionNotice } from '../components/RunFlaky.tsx';
 import { RunDialog } from '../components/RunDialog.tsx';
 import {
   Card,
@@ -53,6 +68,31 @@ const EMPTY_ITEMS: PageResult<RunItem> = { items: [], nextCursor: null, hasMore:
 const EMPTY_ARTIFACTS: PageResult<Artifact> = { items: [], nextCursor: null, hasMore: false };
 const EMPTY_BASELINES: PageResult<Baseline> = { items: [], nextCursor: null, hasMore: false };
 const EMPTY_COMPARISONS: PageResult<Comparison> = { items: [], nextCursor: null, hasMore: false };
+const EMPTY_BASELINE_CHANGES: RunBaselineChangeList = { runId: '', items: [] };
+const EMPTY_FLAKY_SUMMARY: FlakySummary = {
+  runId: '',
+  scope: { kind: 'case', caseId: null, suiteId: null },
+  window: 10,
+  runsConsidered: 0,
+  items: 0,
+  flakyItems: 0,
+  flakyRate: 0,
+  runFlakyItems: [],
+  budget: {
+    maxRate: null,
+    forbidRepeat: false,
+    rate: 0,
+    items: 0,
+    flakyItems: 0,
+    violateRate: false,
+    repeats: [],
+    violated: false,
+    reasons: [],
+  },
+  cases: [],
+  steps: [],
+  generatedAt: '',
+};
 
 export function RunDetailPage() {
   const api = useApi();
@@ -102,6 +142,23 @@ export function RunDetailPage() {
         : Promise.resolve({ ok: true as const, data: EMPTY_COMPARISONS }),
     [runId, comparisonsTick],
   );
+  // v3：基线变更台账（只读端点；旧后端没有该路由时面板给空态说明）
+  const baselineChanges = useApiResource<RunBaselineChangeList>(
+    () =>
+      runId
+        ? api.listRunBaselineChanges(runId)
+        : Promise.resolve({ ok: true as const, data: EMPTY_BASELINE_CHANGES }),
+    [runId, terminal],
+  );
+  // P1（§4.8）：flaky 台账（本次明细 + 近 N 次用例榜 + 预算判定）；窗口切换只改 window 参数
+  const [flakyWindow, setFlakyWindow] = useState(10);
+  const flakySummary = useApiResource<FlakySummary>(
+    () =>
+      runId
+        ? api.getRunFlakySummary(runId, flakyWindow)
+        : Promise.resolve({ ok: true as const, data: EMPTY_FLAKY_SUMMARY }),
+    [runId, terminal, flakyWindow],
+  );
 
   const [runOpen, setRunOpen] = useState(false);
   const [cancelNotice, setCancelNotice] = useState('');
@@ -123,6 +180,8 @@ export function RunDetailPage() {
     items.reload();
     artifacts.reload();
     baselines.reload();
+    baselineChanges.reload();
+    flakySummary.reload();
   };
 
   const cancelRun = async (): Promise<void> => {
@@ -250,6 +309,9 @@ export function RunDetailPage() {
 
   const cancellable = run.status === 'queued' || run.status === 'running';
   const artifactsList = artifacts.data?.items ?? [];
+  const evidenceGroups = groupEvidenceArtifacts(artifactsList);
+  // F4：产物只取单页（limit=100），hasMore 时必须明说「只显示了这一页」
+  const artifactsNotice = artifactsPageNotice({ hasMore: artifacts.data?.hasMore === true, shown: artifactsList.length });
 
   return (
     <div className="page">
@@ -316,6 +378,7 @@ export function RunDetailPage() {
         <RunStatsGrid stats={run.stats} exitCode={run.exitCode} />
         <RunErrorNotice run={run} />
         <FlakyNotice run={run} />
+        <SelectionNotice run={run} />
         <p className="muted">
           状态口径：passed ⇔ 官方 JSON 报告 stats.unexpected=0 且 stats.flaky=0（未开启 failOnFlaky 时 flaky 不影响）且退出码为 0；
           前端不重算状态。
@@ -400,6 +463,39 @@ export function RunDetailPage() {
       </Card>
 
       <Card
+        title="失败诊断"
+        description="按确定性规则对失败项归类（类别 + 证据片段 + 建议动作）；规则都不命中时归为「无法归因」，不猜测。"
+      >
+        <FailureDiagnosisPanel items={items.items} />
+      </Card>
+
+      <Card
+        title="失败证据包"
+        description="失败/超时用例由框架内置 fixture 采集 aria / console / network 三块证据，后端按结果项打包成 evidence.zip；成功用例不产出证据。"
+      >
+        <EvidenceBundlePanel
+          groups={evidenceGroups}
+          items={items.items}
+          contentUrl={(artifact) => api.artifactContentUrl(run.id, artifact.id)}
+        />
+      </Card>
+
+      <Card
+        title="flaky 台账"
+        description="源口径 = 官方 JSON 报告 status=flaky（一次执行内首次失败、重试通过）；按用例与失败步骤聚合近 N 次运行，并回显 flakyBudget 的判定结论。前端只呈现台账，不重算率、不推断根因。"
+      >
+        <FlakySummaryPanel
+          summary={flakySummary.data}
+          loading={flakySummary.loading}
+          error={flakySummary.error}
+          runError={run.error}
+          window={flakyWindow}
+          onWindowChange={setFlakyWindow}
+          onRetry={flakySummary.reload}
+        />
+      </Card>
+
+      <Card
         title="产物"
         description="官方产物按运行隔离；内容通过后端受控端点读取（禁止按路径拼接）。"
         actions={
@@ -409,11 +505,33 @@ export function RunDetailPage() {
         }
       >
         {artifacts.loading && artifactsList.length === 0 ? <LoadingState label="正在加载产物…" /> : null}
+        {artifactsNotice === null ? null : (
+          <Notice tone="info" title={`产物较多，仅显示前 ${String(artifactsList.length)} 条`}>
+            {artifactsNotice}
+          </Notice>
+        )}
         {artifacts.error && artifactsList.length === 0 ? (
           <ErrorState error={artifacts.error} title="产物加载失败" onRetry={artifacts.reload} />
         ) : (
-          <ArtifactsTable artifacts={artifactsList} contentUrl={(artifact) => api.artifactContentUrl(run.id, artifact.id)} />
+          <ArtifactsTable
+            artifacts={artifactsList}
+            contentUrl={(artifact) => api.artifactContentUrl(run.id, artifact.id)}
+            emptyHint="未登记到该运行的产物：可能产物索引未启用，或产物已被清理；刚结束的运行可稍后刷新。"
+          />
         )}
+      </Card>
+
+      <Card
+        title="基线变更"
+        description="updateSnapshots 非 none 时，后端按上一次台账 diff 逐文件登记新增/变更/删除并写 audit_log（删除只在 all + 未分片 + 用例通过时才可能登记）；前端只呈现台账，不写基线。"
+      >
+        <RunBaselineChangesPanel
+          data={baselineChanges.data}
+          loading={baselineChanges.loading}
+          error={baselineChanges.error}
+          updateSnapshots={run.options.updateSnapshots}
+          onRetry={baselineChanges.reload}
+        />
       </Card>
 
       <Card

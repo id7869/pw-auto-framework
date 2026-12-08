@@ -23,6 +23,7 @@ import {
   PARITY_VALUE_VOCABULARY,
   PLAYWRIGHT_VERSION,
   STEP_ACTIONS,
+  STEP_FAMILY_OFFICIAL_CARRIERS,
   TARGET_BY,
   TARGET_OPS,
   computeParity,
@@ -183,6 +184,19 @@ describe('official/parity：映射准确性（t13 审计结论，抽样锁定防
       }
     }
     expect(mismatches).toEqual([]);
+  });
+
+  it('page.clock 已从 code-only 迁到时钟动作族（plan §4.10）', () => {
+    // Page.clock / BrowserContext.clock 都是官方 property（Clock 实例没有独立类），整族共享一条 step 行
+    expect(tableOf('Page').clock).toEqual({ kind: 'step', value: 'clockInstall' });
+    expect(tableOf('BrowserContext').clock).toEqual({ kind: 'step', value: 'clockInstall' });
+    expect(STEP_FAMILY_OFFICIAL_CARRIERS['Page.clock']).toEqual([
+      'clockInstall',
+      'clockFastForward',
+      'clockRunFor',
+      'clockPauseAt',
+      'clockResume',
+    ]);
   });
 
   it('族内一致性：cookie 三兄弟不许一半 step 一半 code-only', () => {

@@ -133,6 +133,28 @@ export const PARITY_VALUE_VOCABULARY: Readonly<Record<ParityKind, readonly strin
 
 const step = (value: StepAction): ParityEntry => ({ kind: 'step', value });
 const target = (value: TargetBy | TargetOp): ParityEntry => ({ kind: 'target', value });
+
+/**
+ * 动作族共享同一个官方成员的**显式**登记（plan §4.10 page.clock）。
+ *
+ * 为什么需要：官方清单里 page.clock 只是一个 property（Clock 实例在 16 类清单里没有独立类），
+ * install / fastForward / runFor / pauseAt / resume 这一族都挂在这同一个成员上，
+ * 而一条 ParityEntry 只能登记一个承载值 —— 所以整族登记一次，其余动作靠本表声明「同族共享」。
+ *
+ * 纪律：只允许在此逐条显式登记，禁止按名字前缀 / 正则推导；每个值必须是真实存在的 step 行
+ * （parity-coverage 单测会交叉校验：族内动作 ∈ STEP_ACTIONS、carrier 必须是 kind=step 的行）。
+ */
+export const STEP_FAMILY_OFFICIAL_CARRIERS: Readonly<Record<string, readonly StepAction[]>> = {
+  'Page.clock': ['clockInstall', 'clockFastForward', 'clockRunFor', 'clockPauseAt', 'clockResume'],
+};
+
+/** 反查：动作 → 共享它的官方成员（`Class.member`）；不属于任何族时返回 null */
+export function findStepFamilyCarrier(action: StepAction): string | null {
+  for (const [carrier, actions] of Object.entries(STEP_FAMILY_OFFICIAL_CARRIERS)) {
+    if (actions.includes(action)) return carrier;
+  }
+  return null;
+}
 const runOption = (value: RunOptionKey): ParityEntry => ({ kind: 'runOption', value });
 const caseConfig = (value: CaseConfigKey): ParityEntry => ({ kind: 'caseConfig', value });
 const mcp = (value: McpToolKey): ParityEntry => ({ kind: 'mcp', value });
@@ -220,7 +242,9 @@ const BROWSER_CONTEXT_PARITY: Readonly<Record<OfficialMembersOf<'BrowserContext'
   clearCookies: step('cookiesClear'),
   // 依据：权限由 use.permissions 配置键承载（与 grantPermissions 同族）
   clearPermissions: runOption('use'),
-  clock: codeOnly,
+  // plan §4.10：时钟族走 clockInstall 起（同族的 fastForward/runFor/pauseAt/resume 见
+  // STEP_FAMILY_OFFICIAL_CARRIERS —— 官方 Clock 实例没有独立类，整族共享这一个成员）
+  clock: step('clockInstall'),
   close: mcp('browser_close'),
   cookies: mcp('browser_storage_state'),
   credentials: codeOnly,
@@ -534,7 +558,8 @@ const PAGE_PARITY: Readonly<Record<OfficialMembersOf<'Page'>, ParityEntry>> = {
   clearConsoleMessages: codeOnly,
   clearPageErrors: codeOnly,
   click: step('click'),
-  clock: codeOnly,
+  // plan §4.10：page.clock 从 code-only 迁到结构化动作族（clockInstall 是同族入口）
+  clock: step('clockInstall'),
   close: step('closePage'),
   consoleMessages: mcp('browser_console_messages'),
   content: codeOnly,
@@ -737,7 +762,12 @@ const CONFIG_PARITY: Readonly<Record<OfficialConfigKey, ParityEntry>> = {
   testMatch: runOption('testMatch'),
   timeout: runOption('timeoutMs'),
   tsconfig: runOption('tsconfig'),
-  updateSnapshots: excluded('基线更新必须走框架的基线审核流程，禁止运行时自动改写快照'),
+  // v3 起 updateSnapshots 从「明确排除」升级为「受控开放」：契约收口取值（none/missing/all）。
+  // 门禁在服务层且只校验 confirm（apps/api 的 RunService.create 调
+  // services/baseline-gate.ts 的 assertSnapshotUpdateConfirmed，非 none 未确认 → 428 CONFIRM_REQUIRED）；
+  // 「只在 accept 之后允许」由既有 NL 门禁间接覆盖（RunService.create 的 assertNlGate → services/nl.ts 的 gateNl），
+  // 不是本门禁的独立前置。按最结构化承载登记为 runOption。
+  updateSnapshots: runOption('updateSnapshots'),
   updateSourceMethod: runOption('updateSourceMethod'),
   use: runOption('use'),
   webServer: excluded('被测系统的服务生命周期由用户/环境负责，框架不代管 webServer 启动'),

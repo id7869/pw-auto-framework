@@ -22,12 +22,18 @@ import { SystemService } from './systems.ts';
 import { CaseService } from './cases.ts';
 import { CliService } from './cli.ts';
 import { DatasetService } from './datasets.ts';
+import { FactsService } from './facts.ts';
+import { FlakyService } from './flaky.ts';
 import { McpService } from './mcp.ts';
 import { NlGenerationService } from './nl-generations.ts';
 import { NlService } from './nl.ts';
 import { BaselineService, ComparisonService } from './regression.ts';
 import { RunService } from './runs.ts';
+import { createEnvResolveProbe } from './resolve-probe-playwright.ts';
+import { RESOLVE_CACHE_TTL_MS, ResolveCheckCache } from './resolve-cache.ts';
+import type { ResolveProbe } from './resolve-check.ts';
 import { SemanticService } from './semantics.ts';
+import type { ShardMergeExecutor } from './shard-merge.ts';
 import { SuiteService } from './suites.ts';
 
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
@@ -55,6 +61,10 @@ export interface AppServices {
   logger: Logger;
   /** 启动时探测的官方 CLI 版本信息（meta 只读缓存，不重复 spawn） */
   playwrightInfo: PlaywrightVersionInfo;
+  /** P1（plan §4.9）：事实基线 Fact Base */
+  facts: FactsService;
+  /** P1（plan §4.8）：flaky 台账与预算 */
+  flaky: FlakyService;
   cases: CaseService;
   datasets: DatasetService;
   suites: SuiteService;
@@ -84,11 +94,32 @@ export interface CreateServicesOptions {
   logger?: Logger | undefined;
   /** 覆盖官方 CLI 路径（测试注入无效路径以验证 fallback 语义） */
   playwrightCliPath?: string | undefined;
+  /**
+   * v3/t13：定位预检探针（plan §4.1）。缺省按环境装配：
+   * 默认 = 官方 locator 探针（健康即用）；PW_RESOLVE_CHECK_BROWSER=0 → 不可用探针（预检跳过、不阻断）。
+   * 单测注入 FakeProbe / 假启动器即可端到端验证，无需真浏览器。
+   */
+  resolveProbe?: ResolveProbe | undefined;
+  /** t13：预检结果缓存（缺省按 PW_RESOLVE_CHECK_CACHE_TTL_MS 装配，10 分钟） */
+  resolveCache?: ResolveCheckCache | undefined;
+  /** P1（plan §4.6）：分片合并执行器（缺省走 automation；单测注入 fake） */
+  mergeExecutor?: ShardMergeExecutor | undefined;
 }
 
 export interface ServicesHandle {
   services: AppServices;
   close(): Promise<void>;
+}
+
+/**
+ * PW_RESOLVE_CHECK_CACHE_TTL_MS：预检缓存存活时间（缺省 10 分钟；0 = 关闭缓存）。
+ * 非法值不静默降级成 0（那等于悄悄关掉缓存），统一回落缺省。
+ */
+function resolveCacheTtlFromEnv(): number {
+  const raw = (process.env.PW_RESOLVE_CHECK_CACHE_TTL_MS ?? '').trim();
+  if (raw === '') return RESOLVE_CACHE_TTL_MS;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : RESOLVE_CACHE_TTL_MS;
 }
 
 export function createServices(options: CreateServicesOptions): ServicesHandle {
@@ -131,7 +162,9 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
   const semantics = new SemanticService({ db, engine, nl });
   // v2：case.config 的 use/projects 属普通官方测试配置（键由 contracts 白名单约束），默认即可用；
   // PW_ENABLE_UNTRUSTED_CONFIG 只作用于 run 级 webServer/globalSetup/globalTeardown。
-  const cases = new CaseService({ db, engine, nl });
+  const resolveProbe = options.resolveProbe ?? createEnvResolveProbe();
+  const resolveCache = options.resolveCache ?? new ResolveCheckCache({ ttlMs: resolveCacheTtlFromEnv() });
+  const cases = new CaseService({ db, engine, nl, resolveProbe, resolveCache });
   const datasets = new DatasetService(db);
   const suites = new SuiteService(db);
 
@@ -139,6 +172,9 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
   // 因此用一个可变持有者打破构造顺序（运行期才解引用，绝不会在构造期间调用）。
   const runsHolder: { current: RunService | null } = { current: null };
   const systems = new SystemService({ db });
+  // P1（plan §4.9 / §4.8）：事实基线（落库 + 落盘）与 flaky 台账（只读聚合）
+  const facts = new FactsService({ db, dataDir: config.dataDir, ttlDays: config.factTtlDays });
+  const flaky = new FlakyService({ db });
   const cli = new CliService({
     db,
     surfaces,
@@ -161,6 +197,9 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     db,
     nl,
     auth,
+    facts,
+    flaky,
+    ...(options.mergeExecutor === undefined ? {} : { mergeExecutor: options.mergeExecutor }),
     engine,
     config: {
       dataDir: config.dataDir,
@@ -211,6 +250,8 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     surfaces,
     logger,
     playwrightInfo,
+    facts,
+    flaky,
     cases,
     datasets,
     suites,

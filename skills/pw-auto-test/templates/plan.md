@@ -16,7 +16,7 @@ Create test plan for "add to cart" functionality of my app.
 
 ## 降级判定（框架增量：D10）
 
-- 默认整条用例走 steps（73 个动作，见 `references/action-catalog.md`）；右击/上传/拖拽/派发事件/键盘鼠标/iframe/
+- 默认整条用例走 steps（78 个动作，见 `references/action-catalog.md`）；右击/上传/拖拽/派发事件/键盘鼠标/iframe/
   多 tab/网络拦截/索引与过滤/22 条断言都有结构化步骤，**不得以这些理由降级**。
 - 只有 7 类「不可声明化」能力才降级 code：任意 JS 执行（evaluate/waitForFunction/addInitScript）、运行时数据驱动的动态
   循环/分支、自定义 fixture、expect.poll 轮询断言、HAR 精细编辑、webServer/globalSetup 级编排。

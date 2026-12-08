@@ -6,6 +6,13 @@
  *   failOnFlakyTests/reporter/use/projects）
  * - trace/screenshot/video：https://playwright.dev/docs/test-use-options
  * - 代理：https://playwright.dev/docs/network#http-proxy（use.proxy{server,bypass}）
+ * - v3 断言配置：https://playwright.dev/docs/test-api/class-testconfig#property-testconfig-expect
+ *   （timeout / toHaveScreenshot{maxDiffPixels,maxDiffPixelRatio,threshold,animations,caret,scale,stylePath} /
+ *    toMatchAriaSnapshot）
+ * - v3 基线：snapshotPathTemplate / updateSnapshots（class-testconfig）
+ * - v3 blob reporter（与 json 并存，供 merge-reports 合并）：https://playwright.dev/docs/test-sharding
+ *
+ * 纪律：缺省值不发射任何多余键 —— 同输入同输出，且与 v2 逐字节一致（键排序用 localeCompare）。
  */
 
 import path from 'node:path';
@@ -34,6 +41,8 @@ export interface PlaywrightConfigInput {
   outputDir: string;
   reportPath: string;
   htmlReportDir?: string;
+  /** v3：blob 报告目录（与 json 并存；由 runner 经 shouldEmitBlobReport 决定是否传入） */
+  blobReportDir?: string;
   options: ResolvedEngineRunOptions;
   /** v4：登录态（只写业务项目 use，绝不进全局 use） */
   auth?: EngineAuthStateOption;
@@ -62,6 +71,43 @@ function mergeProjectUse(base: readonly string[], overrides: readonly string[]):
 export interface GeneratedPlaywrightConfig {
   configPath: string;
   content: string;
+}
+
+/**
+ * t8-F6：blob reporter 何时开启。
+ *
+ * 缺省只在分片（shard.total > 1）时开启 —— 单项目 run 的产物清单必须与 v2 一致，
+ * 不能因为 v3 加了 blob 双写就每次多一个 blob-report/report.zip。
+ * 显式 blobReport=true/false 时以调用方为准（分片合并场景可强制打开）。
+ */
+export function shouldEmitBlobReport(options: Pick<ResolvedEngineRunOptions, 'shard' | 'blobReport'>): boolean {
+  if (options.blobReport !== null) return options.blobReport;
+  return options.shard !== null && options.shard.total > 1;
+}
+
+/** 官方 config.expect 的对象字面量（键排序 localeCompare，保证同输入同输出）。 */
+function buildExpectLiteral(
+  expect: ResolvedEngineRunOptions['expect'],
+  caseTimeoutMs: number,
+): string {
+  const timeout = expect.timeoutMs ?? Math.min(5000, caseTimeoutMs);
+  const parts: string[] = [`timeout: ${timeout}`];
+  const screenshot = expect.toHaveScreenshot;
+  if (screenshot !== undefined) {
+    const keys = Object.keys(screenshot).sort((a, b) => a.localeCompare(b));
+    if (keys.length > 0) {
+      const body = keys
+        .map((key) => `${key}: ${jsonLiteral((screenshot as Record<string, unknown>)[key])}`)
+        .join(', ');
+      parts.push(`toHaveScreenshot: { ${body} }`);
+    }
+  }
+  // 契约字段是 timeoutMs，官方 config.expect.toMatchAriaSnapshot 的键名是 timeout（1.65 实测可加载）。
+  const aria = expect.toMatchAriaSnapshot;
+  if (aria !== undefined && aria.timeoutMs !== undefined) {
+    parts.push(`toMatchAriaSnapshot: { timeout: ${aria.timeoutMs} }`);
+  }
+  return `{ ${parts.join(', ')} }`;
 }
 
 interface BrowserSelection {
@@ -105,8 +151,8 @@ export function buildPlaywrightConfig(input: PlaywrightConfigInput): GeneratedPl
   const runUseEntries = Object.keys(options.use)
     .sort((a, b) => a.localeCompare(b))
     .map((key) => key + ': ' + jsonLiteral((options.use as Record<string, unknown>)[key]));
-  // v2：官方 config.expect.timeout（缺省仍是 v1 的 min(5000, caseTimeoutMs)）
-  const expectTimeout = options.expect.timeoutMs ?? Math.min(5000, options.caseTimeoutMs);
+  // v2/v3：官方 config.expect（缺省 timeout 仍是 v1 的 min(5000, caseTimeoutMs)；其余键按入参全量透传）
+  const expectLiteral = buildExpectLiteral(options.expect, options.caseTimeoutMs);
 
   const commonUse: string[] = [];
   commonUse.push(`headless: ${input.options.headed ? 'false' : 'true'}`);
@@ -128,10 +174,15 @@ export function buildPlaywrightConfig(input: PlaywrightConfigInput): GeneratedPl
     projectUse.push(`storageState: ${jsonLiteral(input.auth.statePath)}`);
   }
 
+  // JSON 报告永远是第一 reporter（唯一入库契约）；html / blob 只做并存追加，不解析 stdout。
   const reporterParts: string[] = [`['json', { outputFile: ${jsonLiteral(input.reportPath)} }]`];
   if (input.htmlReportDir !== undefined) {
     assertAbsolute('htmlReportDir', input.htmlReportDir);
     reporterParts.push(`['html', { outputFolder: ${jsonLiteral(input.htmlReportDir)}, open: 'never' }]`);
+  }
+  if (input.blobReportDir !== undefined) {
+    assertAbsolute('blobReportDir', input.blobReportDir);
+    reporterParts.push(`['blob', { outputDir: ${jsonLiteral(input.blobReportDir)} }]`);
   }
 
   const lines: string[] = [];
@@ -142,7 +193,14 @@ export function buildPlaywrightConfig(input: PlaywrightConfigInput): GeneratedPl
   lines.push(`  testDir: ${jsonLiteral(input.specsDir)},`);
   lines.push(`  outputDir: ${jsonLiteral(input.outputDir)},`);
   lines.push(`  timeout: ${input.options.caseTimeoutMs},`);
-  lines.push(`  expect: { timeout: ${expectTimeout} },`);
+  lines.push(`  expect: ${expectLiteral},`);
+  // v3：快照路径模板 / 基线更新策略（缺省值不发射 → 与 v2 逐字节一致）
+  if (options.snapshotPathTemplate !== null) {
+    lines.push(`  snapshotPathTemplate: ${jsonLiteral(options.snapshotPathTemplate)},`);
+  }
+  if (options.updateSnapshots !== 'none') {
+    lines.push(`  updateSnapshots: ${jsonLiteral(options.updateSnapshots)},`);
+  }
   lines.push(`  retries: ${input.options.retries},`);
   lines.push(`  workers: ${input.options.workers},`);
   lines.push(`  fullyParallel: ${input.options.workers > 1 ? 'true' : 'false'},`);

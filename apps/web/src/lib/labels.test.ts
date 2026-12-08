@@ -1,23 +1,30 @@
 import { describe, expect, it } from 'vitest';
+import { ARTIFACT_KINDS, BASELINE_CHANGE_KINDS, DIAGNOSIS_CATEGORIES } from '@pw-auto/contracts';
 import {
   ARTIFACT_KIND_LABELS,
   ATTRIBUTION_CATEGORY_LABELS,
   ATTRIBUTION_CONFIDENCE_LABELS,
   ATTRIBUTION_DISCLAIMER,
   BASELINE_SCOPE_LABELS,
+  BASELINE_CHANGE_LABELS,
   CASE_MODE_LABELS,
   COMPARISON_CHANGE_LABELS,
   DATASET_SOURCE_LABELS,
+  DIAGNOSIS_CATEGORY_HINTS,
+  DIAGNOSIS_CATEGORY_LABELS,
   ERROR_CODE_LABELS,
   FAILURE_CATEGORY_LABELS,
   OUTCOME_LABELS,
   PASS_RATE_NOTE,
   RUN_STATUS_LABELS,
+  SELECTION_MODE_LABELS,
+  UPDATE_SNAPSHOT_MODE_LABELS,
   VERDICT_BASIS_NOTE,
   agentLoopLabel,
   errorCodeLabel,
   failureCategoryLabel,
   labelOf,
+  selectionLabel,
 } from './labels.ts';
 
 describe('lib/labels：中文文案映射', () => {
@@ -36,8 +43,9 @@ describe('lib/labels：中文文案映射', () => {
     expect(COMPARISON_CHANGE_LABELS.became_flaky).toContain('偶发');
   });
 
-  it('产物 10 类、基线、模式、数据集来源', () => {
-    expect(Object.keys(ARTIFACT_KIND_LABELS)).toHaveLength(10);
+  it('产物类型与合同包 ARTIFACT_KINDS 同源（v3 共 13 类）、基线、模式、数据集来源', () => {
+    expect(Object.keys(ARTIFACT_KIND_LABELS).sort()).toEqual([...ARTIFACT_KINDS].sort());
+    expect(ARTIFACT_KIND_LABELS['evidence-bundle']).toContain('证据');
     expect(ARTIFACT_KIND_LABELS.trace).toContain('Trace');
     expect(BASELINE_SCOPE_LABELS.case).toBe('用例');
     expect(CASE_MODE_LABELS.code).toContain('原始');
@@ -101,11 +109,50 @@ describe('lib/labels：中文文案映射', () => {
     expect(failureCategoryLabel('unknown_category')).toBe('unknown_category');
   });
 
+  it('v3：8 类失败诊断与 3 类基线变更文案齐全', () => {
+    expect(Object.keys(DIAGNOSIS_CATEGORY_LABELS).sort()).toEqual([...DIAGNOSIS_CATEGORIES].sort());
+    for (const category of DIAGNOSIS_CATEGORIES) {
+      expect(DIAGNOSIS_CATEGORY_LABELS[category].length).toBeGreaterThan(0);
+      expect(DIAGNOSIS_CATEGORY_HINTS[category].length).toBeGreaterThan(0);
+    }
+    expect(DIAGNOSIS_CATEGORY_LABELS.ASSERTION_MISMATCH).toContain('断言');
+    expect(DIAGNOSIS_CATEGORY_LABELS.UNKNOWN).toContain('无法归因');
+    // F1（t10 评审）：NET_ERROR 文案必须与后端规则一致（只匹配 net:: 与 5xx 子集；401/403 归 AUTH）
+    expect(DIAGNOSIS_CATEGORY_HINTS.NET_ERROR).not.toContain('4xx');
+    expect(DIAGNOSIS_CATEGORY_HINTS.NET_ERROR).toContain('net::ERR');
+    expect(DIAGNOSIS_CATEGORY_HINTS.NET_ERROR).toContain('502');
+    expect(DIAGNOSIS_CATEGORY_HINTS.AUTH).toContain('401/403');
+    expect(UPDATE_SNAPSHOT_MODE_LABELS.none).toContain('不更新');
+    expect(Object.keys(BASELINE_CHANGE_LABELS).sort()).toEqual([...BASELINE_CHANGE_KINDS].sort());
+    expect(BASELINE_CHANGE_LABELS.added).toContain('新增');
+  });
+
   it('agent loop 中文标签与兜底', () => {
     expect(agentLoopLabel('claude')).toBe('Claude Code');
     expect(agentLoopLabel('vscode-legacy')).toContain('legacy');
     expect(agentLoopLabel('other')).toBe('other');
     expect(labelOf(RUN_STATUS_LABELS, 'passed')).toBe('通过');
     expect(labelOf(RUN_STATUS_LABELS, null)).toBe('—');
+  });
+
+  // P1（plan §4.5）：择跑文案 —— 缺省/全量要中性，子集要带上真正的筛选参数（t27 语义）
+  it('择跑文案按模式动态生成，且不夸大框架真实能力', () => {
+    expect(Object.keys(SELECTION_MODE_LABELS).sort()).toEqual(['all', 'changed', 'grep', 'lastFailed']);
+    expect(SELECTION_MODE_LABELS.all).toBe('全量执行');
+    expect(selectionLabel(undefined)).toContain('全量执行');
+    expect(selectionLabel(null)).toContain('未指定子集');
+    expect(selectionLabel({ mode: 'all' })).toContain('全量执行');
+    expect(selectionLabel({ mode: 'lastFailed' })).toBe('只跑上次失败项');
+    // t27：grep 由框架侧按「用例名 + 标签」预筛，官方 --grep 不再参与 → 不能写「按标题筛选」
+    expect(selectionLabel({ mode: 'grep' })).toBe('按用例名与标签在框架侧预筛');
+    expect(selectionLabel({ mode: 'grep', grep: '登录' })).toBe('按用例名与标签在框架侧预筛：登录');
+    expect(SELECTION_MODE_LABELS.grep).not.toContain('标题筛选');
+    // t27：changed 比较用例执行相关快照（框架级），不是 git 文件级改动
+    expect(selectionLabel({ mode: 'changed' })).toBe('只跑用例快照有变化的用例');
+    expect(SELECTION_MODE_LABELS.changed).not.toContain('受改动影响');
+    expect(SELECTION_MODE_LABELS.changed).not.toContain('文件');
+    // since 仍在契约里（历史留档兼容），但 api 对 changed+since 直接 422 → 文案不再回显它
+    expect(selectionLabel({ mode: 'changed', since: 'origin/main' })).toBe('只跑用例快照有变化的用例');
+    expect(selectionLabel({ mode: 'changed', since: 'origin/main' })).not.toContain('origin/main');
   });
 });

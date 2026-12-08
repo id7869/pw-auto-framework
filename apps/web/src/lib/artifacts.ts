@@ -54,3 +54,15 @@ export function findAttachmentArtifact(
 
   return undefined;
 }
+
+/**
+ * 产物列表分页提示（F4 / t10 评审）。
+ *
+ * 运行详情只取单页（limit=100）；hasMore=true 时必须明说「只显示这一页」，
+ * 否则用户会把「只显示了 100 条」误读成「只有 100 个产物」。
+ * 返回 null 表示不需要提示（hasMore=false）。
+ */
+export function artifactsPageNotice(input: { hasMore: boolean; shown: number }): string | null {
+  if (!input.hasMore) return null;
+  return `该运行登记的产物超过一页（每页 100 条，已显示 ${String(input.shown)} 条，按登记顺序）；本页暂不支持翻页，完整清单请通过接口 GET /api/v1/runs/:runId/artifacts 分页获取。`;
+}

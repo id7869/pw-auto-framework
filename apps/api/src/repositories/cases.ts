@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type {
   Case,
   CaseConfig,
+  CaseLocatorPolicy,
   CaseListItem,
   CaseMode,
   CaseStatus,
@@ -15,6 +16,7 @@ import type {
   Page,
   Step,
   StepOrigin,
+  ValidateDiagnostic,
 } from '@pw-auto/contracts';
 import { paginate } from '../db/paginate.ts';
 import { get, run, type SqlValue } from '../db/sql.ts';
@@ -43,6 +45,14 @@ interface CaseRow {
   system_id: string | null;
   auth_mode: string | null;
   auth_profile_id: string | null;
+  /** P1（迁移 v9）：定位策略 lint（NULL = 用 CASE_LOCATOR_POLICY_DEFAULTS） */
+  locator_policy_json: string | null;
+  /** P1（迁移 v9）：结构基线开关（0/1） */
+  structure_baseline: number;
+  /** v3（迁移 v7）：定位预检结论与 steps 指纹（NULL = 从未做过预检） */
+  validate_diagnostics_json: string | null;
+  validate_steps_hash: string | null;
+  validated_at: string | null;
 }
 
 export interface CreateCaseRecord {
@@ -60,6 +70,10 @@ export interface CreateCaseRecord {
   systemId?: string | null;
   authMode?: 'inherit' | 'none';
   authProfileId?: string | null;
+  /** P1（plan §4.14）：定位策略 lint（null/undefined = 用缺省策略） */
+  locatorPolicy?: CaseLocatorPolicy | null;
+  /** P1（plan §4.9）：结构基线开关（undefined = 关闭） */
+  structureBaseline?: boolean;
 }
 
 export interface CasePatch {
@@ -76,6 +90,10 @@ export interface CasePatch {
   systemId?: string | null;
   authMode?: 'inherit' | 'none';
   authProfileId?: string | null;
+  /** P1：定位策略（undefined = 保持原值；null = 清空回缺省策略） */
+  locatorPolicy?: CaseLocatorPolicy | null;
+  /** P1：结构基线（undefined = 保持原值） */
+  structureBaseline?: boolean;
 }
 
 function mapCase(db: DatabaseSync, row: CaseRow): Case {
@@ -103,6 +121,14 @@ function mapCase(db: DatabaseSync, row: CaseRow): Case {
     // auth_mode 只接受 inherit|none；NULL 表示按系统继承（不输出该字段）
     ...(row.auth_mode === null ? {} : { authMode: row.auth_mode as 'inherit' | 'none' }),
     authProfileId: row.auth_profile_id,
+    // v3：serial 是「派生视图」——顶层 serial 在写入时就合并进 config_json（唯一存储位），
+    // 这里按同一口径回显，读取方（编译器 / 运行门禁 / 前端）不必各判一次。
+    ...(config.serial === true ? { serial: true } : {}),
+    // P1（plan §4.14 / §4.9）：两个开关只在「真的设过」时才回显，老用例响应对齐 v3 之前逐字节不变
+    ...(row.locator_policy_json === null
+      ? {}
+      : { locatorPolicy: safeJsonParse<CaseLocatorPolicy | null>(row.locator_policy_json, null) }),
+    ...(Number(row.structure_baseline) === 1 ? { structureBaseline: true } : {}),
   };
 }
 
@@ -131,8 +157,8 @@ export function insertCase(db: DatabaseSync, input: CreateCaseRecord): Case {
   const now = isoNow();
   run(
     db,
-    `INSERT INTO cases(id, name, description, mode, steps_json, code_text, tags_json, config_json, status, version, created_at, updated_at, deleted_at, nl_json, step_origin_json, system_id, auth_mode, auth_profile_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+    `INSERT INTO cases(id, name, description, mode, steps_json, code_text, tags_json, config_json, status, version, created_at, updated_at, deleted_at, nl_json, step_origin_json, system_id, auth_mode, auth_profile_id, locator_policy_json, structure_baseline)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       input.name,
@@ -149,6 +175,8 @@ export function insertCase(db: DatabaseSync, input: CreateCaseRecord): Case {
       input.systemId ?? null,
       input.authMode ?? null,
       input.authProfileId ?? null,
+      input.locatorPolicy === undefined || input.locatorPolicy === null ? null : jsonText(input.locatorPolicy),
+      input.structureBaseline === true ? 1 : 0,
     ],
   );
   const created = getCaseById(db, id);
@@ -164,6 +192,42 @@ export function getCaseById(db: DatabaseSync, id: string): Case | null {
 
 export function caseExists(db: DatabaseSync, id: string): boolean {
   return getCaseById(db, id) !== null;
+}
+
+/** v3：定位预检结论的读写口（诊断必须落库，run 建单时才能据此阻断） */
+export interface CaseValidationRecord {
+  diagnostics: ValidateDiagnostic[];
+  /** 生成诊断时的 steps 指纹（当前步骤与之不符 → 诊断过期，不得用于阻断） */
+  stepsHash: string | null;
+  validatedAt: string | null;
+}
+
+export function getCaseValidation(db: DatabaseSync, id: string): CaseValidationRecord | null {
+  const row = get<CaseRow>(
+    db,
+    'SELECT * FROM cases WHERE id = ? AND deleted_at IS NULL',
+    [id],
+  );
+  if (!row) return null;
+  if (row.validate_steps_hash === null && row.validate_diagnostics_json === null) return null;
+  return {
+    diagnostics: row.validate_diagnostics_json === null ? [] : safeJsonParse<ValidateDiagnostic[]>(row.validate_diagnostics_json, []),
+    stepsHash: row.validate_steps_hash,
+    validatedAt: row.validated_at,
+  };
+}
+
+export function saveCaseValidation(
+  db: DatabaseSync,
+  id: string,
+  input: { diagnostics: readonly ValidateDiagnostic[]; stepsHash: string; validatedAt: string },
+): void {
+  run(db, 'UPDATE cases SET validate_diagnostics_json = ?, validate_steps_hash = ?, validated_at = ? WHERE id = ?', [
+    jsonText(input.diagnostics),
+    input.stepsHash,
+    input.validatedAt,
+    id,
+  ]);
 }
 
 export function listCases(db: DatabaseSync, query: CaseListQuery): Page<CaseListItem> {
@@ -222,6 +286,8 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
     systemId: patch.systemId !== undefined ? patch.systemId : (current.systemId ?? null),
     authMode: patch.authMode !== undefined ? patch.authMode : (current.authMode ?? null),
     authProfileId: patch.authProfileId !== undefined ? patch.authProfileId : (current.authProfileId ?? null),
+    locatorPolicy: patch.locatorPolicy !== undefined ? patch.locatorPolicy : (current.locatorPolicy ?? null),
+    structureBaseline: patch.structureBaseline !== undefined ? patch.structureBaseline : current.structureBaseline === true,
     version: current.version + 1,
     updatedAt: isoNow(),
   };
@@ -234,7 +300,7 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
 
   run(
     db,
-    `UPDATE cases SET name = ?, description = ?, mode = ?, steps_json = ?, code_text = ?, tags_json = ?, config_json = ?, status = ?, version = ?, updated_at = ?, step_origin_json = ?, system_id = ?, auth_mode = ?, auth_profile_id = ?
+    `UPDATE cases SET name = ?, description = ?, mode = ?, steps_json = ?, code_text = ?, tags_json = ?, config_json = ?, status = ?, version = ?, updated_at = ?, step_origin_json = ?, system_id = ?, auth_mode = ?, auth_profile_id = ?, locator_policy_json = ?, structure_baseline = ?
      WHERE id = ? AND version = ? AND deleted_at IS NULL`,
     [
       next.name,
@@ -251,6 +317,8 @@ export function updateCase(db: DatabaseSync, id: string, expectedVersion: number
       next.systemId,
       next.authMode,
       next.authProfileId,
+      next.locatorPolicy === undefined || next.locatorPolicy === null ? null : jsonText(next.locatorPolicy),
+      next.structureBaseline === true ? 1 : 0,
       id,
       expectedVersion,
     ],

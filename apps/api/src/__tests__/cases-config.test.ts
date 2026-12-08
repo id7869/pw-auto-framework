@@ -14,7 +14,7 @@ import { call, cleanupDir, dataOf, makeTempDir, startApiIn, type TestApi } from 
  * v2 用例级原生配置（cases.config_json）与选择器告警码透传的验收测试。
  *
  * 覆盖：
- * 1) 既有 .data 库（v5 结构）启动后自动迁移到 v6，老用例 GET 的 config 缺省 {} 且 steps 不变；
+ * 1) 既有 .data 库（v5 结构）启动后自动迁移到最新版本（v7），老用例 GET 的 config 缺省 {} 且 steps 不变；
  * 2) 仓储层读写 config（insert/update/null 清空）；
  * 3) normalizeCaseConfig：契约校验（use/projects 默认即可用；未知键/越界枚举 422）；
  * 4) HTTP 写入面：默认环境 POST/PATCH 带 config.use + config.projects 成功并原样读回，
@@ -70,7 +70,7 @@ async function open(config: Partial<AppConfig> = {}): Promise<TestApi> {
 }
 
 describe('用例级原生配置（v6）', () => {
-  it('既有 .data 库：启动自动迁移到 v6，老用例 config 缺省 {} 且 steps/version 原样', async () => {
+  it('既有 .data 库：启动自动迁移到最新版本，老用例 config 缺省 {} 且 steps/version 原样', async () => {
     const dataDir = makeTempDir();
     dirs.push(dataDir);
     seedLegacyDatabase(dataDir);
@@ -90,13 +90,13 @@ describe('用例级原生配置（v6）', () => {
     expect(body.version).toBe(3);
     expect(body.name).toBe('升级前的用例');
 
-    // 迁移已落版本表（1..6），且列确实存在
+    // 迁移已落版本表（1..11，含 P1 的 Fact Base / 用例 P1 列 / flaky 索引 / 分片汇总列），且列确实存在
     const db = new DatabaseSync(join(dataDir, 'pw-auto.db'));
     try {
       const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all() as unknown as {
         version: number;
       }[]).map((row) => Number(row.version));
-      expect(versions).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const columns = (db.prepare("PRAGMA table_info('cases')").all() as unknown as { name: string }[]).map((row) => row.name);
       expect(columns).toContain('config_json');
     } finally {

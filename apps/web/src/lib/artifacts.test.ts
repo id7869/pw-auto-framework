@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { Artifact, RunItemAttachment } from '../api/types.ts';
-import { findAttachmentArtifact } from './artifacts.ts';
+import { artifactsPageNotice, findAttachmentArtifact } from './artifacts.ts';
+
+describe('lib/artifacts：产物列表分页提示（F4 评审整改）', () => {
+  it('hasMore=false 时不提示（不打扰页面）', () => {
+    expect(artifactsPageNotice({ hasMore: false, shown: 3 })).toBeNull();
+    expect(artifactsPageNotice({ hasMore: false, shown: 0 })).toBeNull();
+  });
+
+  it('hasMore=true 时明说只显示前 100 条并给出取全量的方式', () => {
+    const notice = artifactsPageNotice({ hasMore: true, shown: 100 });
+    expect(notice).toContain('超过一页');
+    expect(notice).toContain('每页 100 条');
+    expect(notice).toContain('已显示 100 条');
+    expect(notice).toContain('/api/v1/runs/:runId/artifacts');
+  });
+});
 
 function artifact(overrides: Partial<Artifact>): Artifact {
   return {

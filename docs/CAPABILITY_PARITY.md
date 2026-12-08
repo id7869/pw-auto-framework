@@ -16,22 +16,22 @@
 | 未归类 | 0 |
 | 陈旧映射 | 0 |
 | 覆盖率 | 100.00% |
-| 明确排除（policy-excluded） | 7 |
+| 明确排除（policy-excluded） | 6 |
 
 ## 2. 按承载种类统计
 
 | kind | 含义 | 条数 |
 |---|---|---|
-| `step` | 结构化步骤（STEP_ACTIONS 有同名动作） | 165 |
+| `step` | 结构化步骤（STEP_ACTIONS 有同名动作） | 167 |
 | `target` | 定位器族 / 管道算子（TARGET_BY / TARGET_OPS） | 53 |
-| `runOption` | 运行期配置（runOptionsSchema 或编译期透传的官方配置键） | 45 |
+| `runOption` | 运行期配置（runOptionsSchema 或编译期透传的官方配置键） | 46 |
 | `caseConfig` | 用例级配置（case.config） | 7 |
 | `mcp` | 官方 MCP 工具面（白名单 / unsafe 名单） | 7 |
 | `cli` | 官方 CLI 命令面 | 3 |
-| `code-only` | 框架不提供声明式入口，只在 case.mode=code 的手写代码里出现 | 188 |
-| `policy-excluded` | 明确排除（附中文原因） | 7 |
+| `code-only` | 框架不提供声明式入口，只在 case.mode=code 的手写代码里出现 | 186 |
+| `policy-excluded` | 明确排除（附中文原因） | 6 |
 
-## 3. 动作 → 官方承载（73）
+## 3. 动作 → 官方承载（78）
 
 | 动作 | 分组 | 官方 API | 承载的官方成员 |
 |---|---|---|---|
@@ -108,6 +108,13 @@
 | `pdf` | 取证 | `page.pdf(options?)` | `Page.pdf` |
 | `apiRequest` | API | `request.fetch(url, { method, headers, data })` | `APIRequestContext.delete`<br>`APIRequestContext.fetch`<br>`APIRequestContext.get`<br>`APIRequestContext.head`<br>`APIRequestContext.patch`<br>`APIRequestContext.post`<br>`APIRequestContext.put` |
 | `elementScreenshot` | 取证 | `locator.screenshot(options?)` | `Locator.screenshot` |
+| `clockInstall` | 仿真 | `page.clock.install({ time }) / page.clock.setFixedTime(time)` | `BrowserContext.clock`<br>`Page.clock` |
+| `clockFastForward` | 仿真 | `page.clock.fastForward(ms)` | `Page.clock`（动作族共享） |
+| `clockRunFor` | 仿真 | `page.clock.runFor(ms)` | `Page.clock`（动作族共享） |
+| `clockPauseAt` | 仿真 | `page.clock.pauseAt(time)` | `Page.clock`（动作族共享） |
+| `clockResume` | 仿真 | `page.clock.resume()` | `Page.clock`（动作族共享） |
+
+动作族共享（一条官方成员承载多个动作，官方清单里没有对应的独立类）：`Page.clock` → `clockInstall`、`clockFastForward`、`clockRunFor`、`clockPauseAt`、`clockResume`。
 
 ## 4. 定位器族与管道算子（20）
 
@@ -213,7 +220,7 @@
 | `browser` | method | `code-only` | — |  |
 | `clearCookies` | method | `step` | `cookiesClear` |  |
 | `clearPermissions` | method | `runOption` | `use` |  |
-| `clock` | property | `code-only` | — |  |
+| `clock` | property | `step` | `clockInstall` |  |
 | `close` | method | `mcp` | `browser_close` |  |
 | `cookies` | method | `mcp` | `browser_storage_state` |  |
 | `credentials` | property | `code-only` | — |  |
@@ -511,7 +518,7 @@
 | `clearConsoleMessages` | method | `code-only` | — |  |
 | `clearPageErrors` | method | `code-only` | — |  |
 | `click` | method | `step` | `click` |  |
-| `clock` | property | `code-only` | — |  |
+| `clock` | property | `step` | `clockInstall` |  |
 | `close` | method | `step` | `closePage` |  |
 | `consoleMessages` | method | `mcp` | `browser_console_messages` |  |
 | `content` | method | `code-only` | — |  |
@@ -692,13 +699,13 @@
 | `testMatch` | `runOption` | `testMatch` |  |
 | `timeout` | `runOption` | `timeoutMs` |  |
 | `tsconfig` | `runOption` | `tsconfig` |  |
-| `updateSnapshots` | `policy-excluded` | — | 基线更新必须走框架的基线审核流程，禁止运行时自动改写快照 |
+| `updateSnapshots` | `runOption` | `updateSnapshots` |  |
 | `updateSourceMethod` | `runOption` | `updateSourceMethod` |  |
 | `use` | `runOption` | `use` |  |
 | `webServer` | `policy-excluded` | — | 被测系统的服务生命周期由用户/环境负责，框架不代管 webServer 启动 |
 | `workers` | `runOption` | `workers` |  |
 
-## 6. 明确排除（policy-excluded，7）
+## 6. 明确排除（policy-excluded，6）
 
 | 类.成员 | 原因 |
 |---|---|
@@ -707,5 +714,4 @@
 | `PlaywrightTestConfig.globalSetup` | 框架用 setup 项目承载登录态，不允许任意全局脚本进入编排层 |
 | `PlaywrightTestConfig.globalTeardown` | 全局钩子不开放：必须在框架的登录态与产物门禁内收尾 |
 | `PlaywrightTestConfig.projects` | 框架只生成单项目配置（一个用例一个 spec 文件），多项目语义由运行参数表达 |
-| `PlaywrightTestConfig.updateSnapshots` | 基线更新必须走框架的基线审核流程，禁止运行时自动改写快照 |
 | `PlaywrightTestConfig.webServer` | 被测系统的服务生命周期由用户/环境负责，框架不代管 webServer 启动 |

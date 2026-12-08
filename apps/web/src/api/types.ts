@@ -6,7 +6,21 @@
  * - 与 packages/contracts 重叠的枚举/常量从合同包导入（单一来源），其余
  *   因合同包当前只导出了少量公共类型，在前端按合同文档镜像声明。
  */
-import type { ComparisonChange, ItemOutcome, RunStatus } from '@pw-auto/contracts';
+import type {
+  ArtifactKind as ContractArtifactKind,
+  BaselineChangeKind,
+  ComparisonChange,
+  FlakyBudget,
+  ItemOutcome,
+  RunBaselineChange,
+  RunBaselineChangeList,
+  RunItemDiagnosis,
+  RunStatus,
+  RunValidateOptions,
+  Selection,
+  SelectionMode,
+  UpdateSnapshotMode,
+} from '@pw-auto/contracts';
 import {
   ACTION_GROUPS as GENERATED_ACTION_GROUPS,
   PIPELINE_MAX_DEPTH as GENERATED_PIPELINE_MAX_DEPTH,
@@ -20,7 +34,19 @@ import {
   TARGET_OPS as GENERATED_TARGET_OPS,
 } from './step-meta.generated.ts';
 
-export type { ComparisonChange, ItemOutcome, RunStatus };
+export type {
+  BaselineChangeKind,
+  ComparisonChange,
+  FlakyBudget,
+  ItemOutcome,
+  RunBaselineChange,
+  RunBaselineChangeList,
+  RunItemDiagnosis,
+  RunStatus,
+  Selection,
+  SelectionMode,
+  UpdateSnapshotMode,
+};
 
 /** 通用分页容器，见 api-contract §0.1 / 附录 A.2 */
 export interface PageResult<T> {
@@ -626,6 +652,13 @@ export interface SuiteCreateInput {
   caseIds: string[];
 }
 
+// ── P1：择跑（§4.5）与 flaky 预算（§4.8）────────────────────────────────
+// 类型单源在 contracts：SelectionMode / Selection（selectionSchema 的 z.infer）与
+// FlakyBudget（flakyBudgetSchema 的 z.infer），由文件顶部 import + export type 转发。
+// 这里**不再手写镜像** —— 手写副本会和后端 schema 悄悄漂移（t8 评审 CF2）；
+// 「web 出口 === contracts 类型」由 contract-types.test.ts 的 Equal<> 双向断言在编译期钉住。
+// 展示层的模式名/文案仍在 lib/labels.ts（那是 UI 文案，不是合同类型）。
+
 /** 运行选项，见 §5.3 / 附录 A.4 */
 export type TraceMode = 'off' | 'retain-on-failure' | 'on';
 export type ScreenshotMode = 'off' | 'only-on-failure' | 'on';
@@ -644,6 +677,14 @@ export interface RunOptions {
   failOnFlaky: boolean;
   /** NL stale 时是否允许继续运行（默认 false → 409 NL_STALE） */
   allowStaleNl?: boolean;
+  /** v3：快照基线更新策略（缺省 = none；非 none 需服务端 confirm=true 门禁） */
+  updateSnapshots?: UpdateSnapshotMode;
+  /** v3：定位预检结论（服务端固化；缺省 = 未预检） */
+  validate?: RunValidateOptions;
+  /** P1（§4.5）：择跑范围留档；缺省 = 全量。后端写入后不可变，详情页据此标注子集运行 */
+  selection?: Selection;
+  /** P1（§4.8）：flaky 预算（opt-in）；前端只展示后端判定结论，不重算 */
+  flakyBudget?: FlakyBudget;
 }
 
 export interface RunStats {
@@ -746,6 +787,11 @@ export interface RunItem {
   outcome: ItemOutcomeValue;
   durationMs: number;
   attempts: RunItemAttempt[];
+  /**
+   * v3 增量：失败诊断（类别 + 证据片段 + 建议动作），类型直接取自 @pw-auto/contracts。
+   * 只有失败/超时的结果项会带该字段（通过项不发射 → undefined）。
+   */
+  diagnosis?: RunItemDiagnosis;
 }
 
 /** 运行创建请求，见 §5.3 / 附录 A.4 */
@@ -761,17 +807,11 @@ export interface RunCreateRequest {
 }
 
 /** 产物资源，见 §5.5 */
-export type ArtifactKind =
-  | 'trace'
-  | 'screenshot'
-  | 'video'
-  | 'json-report'
-  | 'stdout'
-  | 'stderr'
-  | 'spec'
-  | 'snapshot'
-  | 'console'
-  | 'other';
+/**
+ * 产物类型：直接取自 @pw-auto/contracts 的 ARTIFACT_KINDS（单一来源，不在此重复罗列）。
+ * v3 增量：evidence-bundle（失败证据包）/ merged-html-report / aria-failure。
+ */
+export type ArtifactKind = ContractArtifactKind;
 
 export interface Artifact {
   id: string;
@@ -809,6 +849,79 @@ export interface BaselineCreateInput {
   name: string;
   note?: string;
   createdBy?: BaselineCreator;
+}
+
+// ── v3：基线变更台账（GET /api/v1/runs/{runId}/baseline-changes）────────────
+// DTO 已在 contracts 侧定义（packages/contracts/src/baseline-changes.ts，t15）：
+//   RunBaselineChange / RunBaselineChangeList / BaselineChangeKind / BASELINE_CHANGE_KINDS
+// 这里只做出口转发（见文件顶部 export type {...}），apps/web 不再镜像声明，
+// 避免字段漂移（曾因 contracts 未定义而临时镜像过一份，t15 后收口；单源由 contract-types.test.ts 守卫）。
+
+// ── P1：flaky 台账（plan §4.8，GET /api/v1/runs/{runId}/flaky-summary?window=N）──
+// 字段逐条对齐 apps/api/src/services/flaky.ts（该读视图尚未上游化到 contracts）。
+// 纪律：口径只认官方 JSON status=flaky（后端已按此落 run_items.outcome），前端不做二次裁决；
+// 后端改字段时必须同步这里 —— 镜像声明只能靠人守，改一处要连另一处。
+export interface FlakyCaseStat {
+  caseId: string;
+  /** 该用例在窗口内出现过的 run 数 */
+  runs: number;
+  items: number;
+  flakyItems: number;
+  flakyRate: number;
+  firstFlakyAt: string | null;
+  lastFlakyAt: string | null;
+  /** 关联错误指纹（attempts[].errorHash 去重；同根因的多次 flaky 可据此归并） */
+  errorHashes: string[];
+}
+
+export interface FlakyStepStat {
+  caseId: string;
+  stepTitle: string;
+  flakyItems: number;
+  firstFlakyAt: string | null;
+  lastFlakyAt: string | null;
+}
+
+/** 预算判定（只读结论；violated/reasons 由后端算，前端不重算） */
+export interface FlakyBudgetEvaluation {
+  maxRate: number | null;
+  forbidRepeat: boolean;
+  rate: number;
+  items: number;
+  flakyItems: number;
+  violateRate: boolean;
+  /** forbidRepeat 命中项：本次与它上次出现时都 flaky 的用例（t28 用例级口径，不是「上一次运行有 flaky」） */
+  repeats: string[];
+  violated: boolean;
+  reasons: string[];
+}
+
+/** 本次运行自己的 flaky 项（不受窗口影响） */
+export interface RunFlakyItem {
+  itemKey: string;
+  caseId: string;
+  rowIndex: number | null;
+  title: string;
+  errorHashes: string[];
+  /** 失败尝试里自身出错的步骤标题（递归展开） */
+  stepTitles: string[];
+}
+
+export interface FlakySummary {
+  runId: string;
+  scope: { kind: 'case' | 'suite'; caseId: string | null; suiteId: string | null };
+  window: number;
+  runsConsidered: number;
+  /** 窗口内（近 window 次终态 run）的总项数与 flaky 项数 */
+  items: number;
+  flakyItems: number;
+  flakyRate: number;
+  runFlakyItems: RunFlakyItem[];
+  budget: FlakyBudgetEvaluation;
+  /** 用例榜（只列真的 flaky 过的用例，已按 flakyRate desc → flakyItems desc → caseId asc 排序） */
+  cases: FlakyCaseStat[];
+  steps: FlakyStepStat[];
+  generatedAt: string;
 }
 
 // ── v4：被测系统与登录态 ────────────────────────────────────────────────

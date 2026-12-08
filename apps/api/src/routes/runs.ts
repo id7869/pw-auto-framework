@@ -21,7 +21,7 @@ import { sendData } from '../http/respond.ts';
 import type { Router } from '../http/router.ts';
 import { openSseStream } from '../http/sse.ts';
 import type { AppServices } from '../services/container.ts';
-import { idempotencyHeaders, idempotencyKeyOf, param } from './helpers.ts';
+import { flakyWindowOf, idempotencyHeaders, idempotencyKeyOf, param } from './helpers.ts';
 
 export function registerRunRoutes(router: Router, services: AppServices): void {
   router.post('/api/v1/runs', async (ctx) => {
@@ -54,6 +54,20 @@ export function registerRunRoutes(router: Router, services: AppServices): void {
 
   router.get('/api/v1/runs/:runId/items/:itemKey', (ctx) => {
     sendData(ctx.res, 200, services.runs.item(param(ctx, 'runId'), param(ctx, 'itemKey')), ctx.requestId);
+  });
+
+  // P1（plan §4.8）：flaky 台账（本次明细 + 近 N 次 run 的用例榜 / 步骤榜 + 预算判定）。
+  // 与 run 契约分离：Run 是 .strict() 且不该装台账，台账是读视图。
+  router.get('/api/v1/runs/:runId/flaky-summary', (ctx) => {
+    const runId = param(ctx, 'runId');
+    services.runs.requireRun(runId); // 404 语义与其它 run 子资源一致
+    const window = flakyWindowOf(ctx.url.searchParams.get('window'));
+    sendData(ctx.res, 200, services.flaky.summaryForRun(runId, window), ctx.requestId);
+  });
+
+  // v3（plan §4.4）：基线变更台账（Run 契约是 .strict() 且无该字段，因此单独只读端点）
+  router.get('/api/v1/runs/:runId/baseline-changes', (ctx) => {
+    sendData(ctx.res, 200, services.runs.baselineChanges(param(ctx, 'runId')), ctx.requestId);
   });
 
   router.get('/api/v1/runs/:runId/artifacts', (ctx) => {

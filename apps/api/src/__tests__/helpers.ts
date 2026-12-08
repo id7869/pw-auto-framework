@@ -13,6 +13,9 @@ import type { SurfaceBundle } from '@pw-auto/contracts';
 import { createApplication, type Application } from '../app.ts';
 import type { AppConfig } from '../config.ts';
 import type { Logger } from '../services/container.ts';
+import { UNAVAILABLE_PROBE, type ResolveProbe } from '../services/resolve-check.ts';
+import type { ResolveCheckCache } from '../services/resolve-cache.ts';
+import type { ShardMergeExecutor } from '../services/shard-merge.ts';
 
 export const silentLogger: Logger = () => {};
 
@@ -50,6 +53,8 @@ export function testConfig(dataDir: string, overrides: Partial<AppConfig> = {}):
     authCdpEndpoint: 'http://127.0.0.1:9222',
     authExpiryPolicy: 'block',
     authCaptureTtlMs: 600000,
+    // P1（plan §4.9）：事实基线 TTL（缺省 7 天，与 loadConfig 一致）
+    factTtlDays: 7,
     ...overrides,
   };
 }
@@ -60,6 +65,12 @@ export interface StartApiOptions {
   config?: Partial<AppConfig>;
   /** 覆盖官方 CLI 路径（注入无效路径以验证 meta fallback 语义） */
   playwrightCliPath?: string;
+  /** v3：定位预检探针（注入 FakeProbe 即可端到端验证诊断与阻断，无需真浏览器） */
+  resolveProbe?: ResolveProbe;
+  /** t13：预检缓存（单测可注入短 TTL / 假时钟，验证命中与过期） */
+  resolveCache?: ResolveCheckCache;
+  /** P1（plan §4.6）：分片合并执行器（单测注入 fake，不 spawn 官方 merge-reports） */
+  mergeExecutor?: ShardMergeExecutor;
 }
 
 export interface TestApi {
@@ -142,6 +153,10 @@ export async function startApiIn(dataDir: string, options: StartApiOptions = {})
     surfaces: options.surfaces,
     logger: silentLogger,
     ...(options.playwrightCliPath === undefined ? {} : { playwrightCliPath: options.playwrightCliPath }),
+    // t13：单测默认不启真浏览器（生产装配默认开启）；需要「真实探针路径」的用例显式注入
+    resolveProbe: options.resolveProbe ?? UNAVAILABLE_PROBE,
+    ...(options.resolveCache === undefined ? {} : { resolveCache: options.resolveCache }),
+    ...(options.mergeExecutor === undefined ? {} : { mergeExecutor: options.mergeExecutor }),
   });
   const port = await listenOnEphemeralPort(app.server);
   return {

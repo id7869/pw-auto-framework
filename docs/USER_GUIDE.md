@@ -248,6 +248,7 @@ queued（排队中） → running（运行中） → passed / failed / cancelled
 | `attempts[]` | 每次尝试：状态（`passed/failed/timedOut/skipped/interrupted`）、耗时、错误信息与位置 |
 | `attachments[]` | trace / 截图 等附件 |
 | `errorHash` | 错误指纹（用于对比「错误是否变化」，忽略颜色码与换行差异） |
+| `diagnosis` | v3 增量：仅失败项带。确定性归类 `category`（8 类，含兜底 `UNKNOWN`）+ 判定依据 `evidence[]`（命中的错误串/状态码/选择器原文）+ 中文建议 `recommendations[]` |
 
 **业务语义的步骤怎么读**：引用语义的测试，`attempts[].steps[]` 是**树**——外层是语义父步骤（标题形如「复用：登录」），内层才是逐条原子步骤。父步骤失败而子步骤也失败时，`error.location` 会补位指向**用例里的语义调用点**（官方报告不给 location 时由框架派生），据此判断是「语义本身要改」还是「调用参数传错」：前者去 `#/semantics` 改语义，后者改用例实参。详见 [SEMANTICS.md](SEMANTICS.md)。
 
@@ -271,6 +272,40 @@ queued（排队中） → running（运行中） → passed / failed / cancelled
 node node_modules/@playwright/test/cli.js show-trace <下载下来的 trace.zip>
 ```
 
+**失败归类（diagnosis，v3）**：失败项额外带 `diagnosis`。`category` 是**确定性规则**判定（`STRICT_MODE_VIOLATION` / `ACTIONABILITY_INTERCEPTED` / `TIMEOUT_WAIT` / `NET_ERROR` / `ASSERTION_MISMATCH` / `NAVIGATION` / `AUTH` / `UNKNOWN`），`evidence[]` 是命中的原文片段，`recommendations[]` 是可直接照做的中文建议。规则都没命中才落 `UNKNOWN`——框架不硬塞类别；这是规则计算，**不是 LLM 归因**（attribution 仍标「依据：胶水层计算」）。
+
+**证据包（evidence.zip，v3）**：失败用例自动产出 `evidence-bundle` 产物（ZIP：`aria.yml` 现场无障碍树 + `console.txt` + `network.json` + `manifest.json`），在运行详情页可直接下载；成功用例**不**产出证据包。另有 `aria-failure` 产物（失败现场的 aria 快照），不打开 trace 也能判断是「页面结构/文案变了」还是「数据不对」。证据包含页面快照与网络摘要，请按内部数据管理要求存放。
+
+### 8.1 用 apiRequest 对账业务真值（受控取证）
+
+业务失败常常不是「页面点不动」，而是「后端真值不对」（附件没挂上、配置没下发、单据重复）。这类判断不必打开 trace，也不要用 `page.evaluate`——用结构化动作 `apiRequest` 在**同一登录态**下直连网关，比对 status 即可。
+
+原理：`apiRequest` 编译成官方 `request.fetch(...)`，用的是官方 `request` fixture；该 fixture 与 `browserContext` 一样**会应用运行配置里的 `storageState`**（框架按被测系统的登录态档案注入，运行级 `authProfileId` 覆盖优先），所以请求自带同一套 Cookie，不需要手工塞 token。
+
+示例：下单后核对「附件确实挂到单据上」与「租户配置按预期下发」：
+
+```jsonc
+// 1) 按业务 id 批量查附件（对账「挂上了没有」）
+{ "id": "s1", "action": "apiRequest", "method": "POST",
+  "url": "{{gateway}}/api/attachment/attach/byIds",
+  "headers": { "content-type": "application/json" },
+  "body": "{\"billIds\":[\"{{billId}}\"]}",
+  "expectedStatus": 200 }
+
+// 2) 核对租户配置项（对账「配置对不对」）
+{ "id": "s2", "action": "apiRequest", "method": "GET",
+  "url": "{{gateway}}/api/config/configMenuByTenant?tenantId={{tenantId}}",
+  "expectedStatus": 200 }
+```
+
+要点与边界：
+
+- `expectedStatus` 缺省时按官方 `toBeOK()` 断言（2xx）；不存在「只取数不断言」——对账必须给出判定。
+- `body` 是字符串（`{{列}}` 变量仍可用，长度 ≤65536）；GET/HEAD 不接受 `body`。
+- `request` fixture 是**每个用例独立**的 `APIRequestContext`：Cookie 来自配置的 `storageState`，**不与浏览器 context 实时共享**。所以「页面里刚登录、紧接着对账」不会自动带上页面新产生的 Cookie——这类场景请先配好登录态档案（见 [AUTH.md](AUTH.md)）再对账。
+- 对账失败与页面断言失败一样计入 `unexpected`，同样产出证据包与 `diagnosis`。
+- 适合对账的场景：单据唯一性（serial + `apiRequest` 断言「该客户单据数 = 1」）、附件/配置是否落库、接口契约真值；不适合：需要浏览器内上下文的取数（那属于页面断言）。
+
 ---
 
 ## 9. 回归：基线 + 对比
@@ -288,6 +323,13 @@ node node_modules/@playwright/test/cli.js show-trace <下载下来的 trace.zip>
 > 页面会标注「依据：胶水层计算」——`verdict` 与差异分类是规则计算，不是 Playwright 官方结论；官方只给 `expected/unexpected/flaky/skipped` 三态。
 
 **基线管理注意**：归档基线需二次确认（`confirm:true`）；切换默认基线会改变后续对比口径，属于人工决策。
+
+### 9.1 基线更新（updateSnapshots）与变更台账
+
+- 运行选项 `updateSnapshots` 取 `none` / `missing` / `all`（缺省 `none`，即只校验不更新）；**非 none 必须在请求里带 `confirm: true`**，否则 `428 CONFIRM_REQUIRED`（不落库、不建工作区、不写文件）。
+- 确认后：官方按策略把新快照写进**运行工作区**，框架同时写审计（`run.baseline-update` / `run.baseline-change`）与**基线台账**（`GET /api/v1/runs/{runId}/baseline-changes`）。
+- 台账三态（`change`）：`added`（新增基线）、`updated`（内容 sha256 变化）、`removed`（删除）。**内容未变不落台账**；`removed` 只在「`updateSnapshots=all` + 未分片 + 本用例本次全部通过」时可达——因为每次运行都是全新工作区，「这次没生成」不等于「历史基线被删」，框架宁缺勿误报。
+- **框架不自动 commit、不改仓库**：确认后的基线文件只落在运行工作区，需要你自己复核三态清单，认可后再自行提交入库（防止「改基线蒙过缺陷」）。
 
 ---
 
@@ -390,3 +432,139 @@ A：当前是单机单用户、无鉴权设计；不要绑定到 `0.0.0.0` 或�
 
 **Q：数据存在哪里？怎么备份？**
 A：默认 `<repo>/.data/`（`PW_DATA_DIR` 可改），含 `pw-auto.db`（运行历史/基线/NL 生成任务）与 `runs/<runId>/`（产物）。备份与恢复见 [OPERATIONS.md §6](OPERATIONS.md)。
+
+---
+
+> 以下五节是**阶段二（P1）新增能力**的用法：择跑 / 分片汇总 / Flaky 榜与预算 / 事实基线 / 页面时钟。每条都写明「不生效时的边界」——框架的纪律是**宁可报错，不静默糊过去**。
+
+## 13. 只跑一部分：择跑（selection）
+
+不想每次都全量跑？给运行加一个 `selection` 选项（接口字段是 `run.options.selection`，界面上是运行面板里的「择跑」）。
+
+| 模式 | 怎么选 | 适合 | 不适合 / 会报错 |
+|---|---|---|---|
+| `all`（缺省） | 全跑 | 首次验证、发版前 | — |
+| `lastFailed` | 取**同一目标最近一次已结束运行**里的失败项；失败项带行号时只跑那几个数据行，不带行号就整个用例跑 | 改完 bug 只复验失败项 | 该目标**还没有历史运行**（422）；上次**全绿**（422「没有可执行子集」） |
+| `grep` | 按**用例名 + 标签**在框架侧预筛（例如 `@smoke`、`^登录流程$`） | 冒烟集、按标签分组 | 表达式非法（422）；命中 **0 个**（422，不会偷偷跑全量） |
+| `changed` | 比较每个用例的**执行相关快照**与上一次终态运行，只跑**快照变了**的用例 | 改了某个用例的步骤/数据，只复验它 | 没有基准运行（422）；**全部用例快照都没变**（422）；带 `since`（422） |
+
+**三个必须记住的口径**：
+
+1. **`lastFailed` 不依赖官方缓存。** 官方那份「last run」缓存文件换个机器、换个工作区就失效；本框架直接读自己的数据库（上次失败的项），所以换机、清缓存都不影响择跑结果。
+2. **`grep` 不走官方 `--grep`。** 框架是**逐用例**调引擎的，官方 `--grep` 只匹配测试标题，透传下去会二次过滤（只命中标签的 `@smoke`、带锚点的 `^…$` 会被筛成 0 项）。所以由框架先按「用例名 + 标签」预筛，再逐个调用。
+3. **`changed` 是「用例级」不是「文件级」。** 官方 `--only-changed` 按 **git 变更文件**选测试；框架的 spec 是动态生成的、通常落在 `.gitignore` 里，照官方那套会选 0 个用例（最坏是「0 用例静默通过」）。所以框架改成比较**每个用例的执行相关快照**（模式/步骤/代码/标签/配置/数据集行列/业务语义/结构基线，**不含用例名**）：粒度是**用例**，**完全不依赖 git**，也不支持 `since`（框架级语义下没有 git 基线可用，显式传就 422 说清楚，不静默忽略）。
+
+**跑完怎么确认「只跑了一部分」**：运行诊断里会写一条择跑说明（例如「本次择跑：changed（基准运行 `run_x`）：2/9 个用例的快照发生变化」+「未变化的用例本次没有执行，不能当通过」），运行列表与详情页也有择跑标记。**框架绝不把子集运行伪装成全量绿。**
+
+## 14. 分片跑与统一报告（blob + merge-reports）
+
+**怎么跑**：运行选项里给 `shard: { current, total }`，例如 `1/4`、`2/4`…每个分片各提交一次运行。
+
+| 你会看到 | 含义 |
+|---|---|
+| 每个分片**一条独立 run** | 分片是 api 层切成员（每用例/每行一次引擎调用），**不向引擎传官方 `--shard`** |
+| `run.shards[]` | 各分片明细：`current/total/blobPath/status`（`pending/running/passed/failed/missing`） |
+| `merged-html-report` 产物 | 一批**全部终态**后，框架把各分片 blob 交给官方 `playwright merge-reports` 合并出的统一 HTML（在运行工作区的 `merged-report/` 下，可直接下载/预览） |
+| `run.mergedPartial = true` | 合并**不完整**（缺分片 / 合并失败 / 找不到官方 CLI）：**各分片 run 的状态原样保留**，只是没有统一报告 |
+
+**一批怎么算**：同目标 + 同 `shard.total` + 各 `current` 覆盖 `1..total`。合并在**收口那一片终态之前同步执行**（不会延后成异步任务）。
+
+**两条纪律**（影响你怎么理解失败）：
+
+- 合并失败**不改判**任何分片的 status —— 分片自己的 JSON 才是结果来源，统一报告只是「更好看的汇总」。
+- 合并**失败或跳过时会清掉本次输出目录**：否则上一轮残留的 `index.html` 会被当成这次的产物（框架宁可没有产物，也不给假产物）。
+
+## 15. Flaky 榜与预算：把「不稳定」摆到台面上
+
+**先分清三个东西**（混在一起最容易互相打架）：
+
+| 名字 | 看什么 | 默认 |
+|---|---|---|
+| 既有 `failOnFlaky` | 本次**有没有** flaky 项（有就判失败） | 关（false） |
+| **Flaky 台账** | 以官方报告的 `status=flaky` 为源，按用例/按步骤聚合**近 N 次 run** | 只读视图，不影响判定 |
+| **Flaky 预算** | 本次 flaky **率**上限 / 是否**禁止连续 flaky** | 不设（不改变任何既有判定） |
+
+**在哪看**：运行详情页的「Flaky」面板（本次 flaky 明细 + 用例榜 + 步骤榜 + 预算结论）；接口是 `GET /api/v1/runs/{runId}/flaky-summary?window=N`（缺省窗口 10 次、上限 50）。单个用例的历史看 `GET /api/v1/cases/{caseId}/flaky-history`。
+
+**怎么开预算**：运行选项里给 `flakyBudget`：
+
+```jsonc
+{
+  "flakyBudget": {
+    "maxRate": 0.02,        // 本次 flaky 率 > 2% 即判失败
+    "forbidRepeat": true    // 同一用例「上次出现时也 flaky」→ 本次再 flaky 就判失败
+  }
+}
+```
+
+**四个容易误解的口径**：
+
+1. **`forbidRepeat` 是「同一用例」的回溯，不是「上一次 run」**：看的是**该用例**在它**上次出现**的那次终态运行里是不是也 flaky。所以分片批里「兄弟分片」不会互相当基准（否则分片下这条规则形同虚设）。
+2. **率的分母是本次判定的项数**（通过 + 失败 + flaky + 跳过），不是只数失败项 —— 否则 1 个 flaky 在 3 个用例和 300 个用例里都算 33%，没有意义。
+3. **超限后运行直接判 `failed`，`run.error.code = FLAKY_BUDGET_EXCEEDED`**，原因写进错误信息与诊断。
+4. **详情页的预算结论以「运行级判定」为准**：运行记录里已有该错误 → 直接复述当时的结论；没有该错误但台账推算超限 → 会明确标注「台账推算，运行记录里没有该错误，以运行状态与运行错误为准」。**已判失败的运行上不会出现「未超预算」**。
+
+## 16. 事实基线（Fact Base）：少探索、少 heal
+
+**它是什么**：把「这个页面实际长什么样」固化下来 —— 一组页面事实（`url` + aria 快照 + 关键定位器 + 结构指纹 `domSignature`）。生成时优先复用，运行时可当结构基线用，从而减少反复探索与无脑 heal。
+
+**怎么写入**：`PUT /api/v1/systems/{systemId}/facts`，body 例如：
+
+```jsonc
+{
+  "url": "https://erp.example.com/credit/open",
+  "ariaSnapshot": "- heading \"资信开户\"\n- textbox \"客户名称\"",
+  "keyLocators": ["role=textbox[name=客户名称]", "role=button[name=保存]"]
+}
+```
+
+`domSignature` 可以不给：不给就按 aria 快照派生（同一份快照 → 同一指纹，可复现）。
+
+**什么时候算过期**（**只有两条依据**，不因为「最近没用过」判过期）：
+
+1. **TTL**：缺省 7 天，`PW_FACT_TTL_DAYS` 可配（0..365；设 0 表示永不过期，仅调试用）。
+2. **结构指纹变了**：再写同一 `url` 且 `domSignature` 不同 → 旧快照进历史。
+
+**历史（history）会记什么**：`GET /api/v1/systems/{systemId}/facts/history?url=…` 能回答「结构什么时候变的」：
+
+| 场景 | 记什么 |
+|---|---|
+| 结构指纹变了 | `DOM_SIGNATURE_CHANGED` |
+| **指纹没变但内容变了**（显式给的指纹太粗/写错） | `CONTENT_CHANGED`（否则旧快照会被静默覆盖，历史链就断在「指纹说没变」这句话上） |
+| 内容与指纹都没变 | **只刷新采集时间**，不产生历史（不制造假变更） |
+
+**两个硬边界**：`capturedAt` **不能写成未来时间**（超过当前时间 5 分钟 → 422 且不写入，否则这条基线永远不过期）；事实读不到就报 404 / 空列表，**不拿「最像的那条」糊过去**。事实同时落库与落盘（`<数据目录>/facts/`：`.yml` 人读、`.json` 元数据；写盘失败不阻断落库，但会如实标 `file: null`）。
+
+**怎么用起来**：用例勾上「结构基线」（`case.structureBaseline = true`）→ 框架只用**存在且未过期**的事实生成结构断言（`toMatchAriaSnapshot`）；取不到时把**可读理由**写进运行诊断（例如「该 URL 没有事实」/「事实已过期」），不会静默跳过让你以为生效了。
+
+## 17. 时间旅行：page.clock 五动作
+
+测「资信额度到期」「账期切换」「定时任务」这类**跟时间有关**的业务，不用再改系统时间或等自然到点 —— 用官方 `page.clock`，五个结构化动作：
+
+| 动作 | 参数 | 干什么 |
+|---|---|---|
+| `clockInstall` | `isoTime?`（ISO-8601）、`fixed?`（`true`=冻结时间，此时 `isoTime` 必填） | 装时钟（等价官方 `install` / `setFixedTime`） |
+| `clockFastForward` | `ms`（0..365 天） | 快进（不触发期间到点的定时器，等价官方 `fastForward`） |
+| `clockRunFor` | `ms` | 推进**并触发**期间到点的定时器（等价官方 `runFor`） |
+| `clockPauseAt` | `isoTime`（必填） | 暂停在指定时刻 |
+| `clockResume` | — | 恢复正常时间 |
+
+示例：把时间推到 2027-01-01，点一下按钮读页面上的日期：
+
+```jsonc
+{ "id": "s1", "action": "clockInstall", "isoTime": "2027-01-01T00:00:00Z", "fixed": true }
+{ "id": "s2", "action": "goto", "target": { "kind": "url", "url": "https://erp.example.com/clock" } }
+{ "id": "s3", "action": "click", "target": { "kind": "role", "role": "button", "name": "read-clock" } }
+{ "id": "s4", "action": "expectText", "target": { "kind": "css", "selector": "#clock-out" }, "expected": "2027-01-01" }
+{ "id": "s5", "action": "clockFastForward", "ms": 86400000 }
+{ "id": "s6", "action": "click", "target": { "kind": "role", "role": "button", "name": "read-clock" } }
+{ "id": "s7", "action": "expectText", "target": { "kind": "css", "selector": "#clock-out" }, "expected": "2027-01-02" }
+```
+
+**参数纪律（不是建议，是硬校验）**：
+
+- 只接受 **ISO 时间字符串**或**毫秒数字**，**不接受函数**（官方那部分收 `Date` / `() => Date` 的 API 刻意没开放，否则等于给用例开代码后门）；`ms` 也不收 `"30:00"` 这种字符串时长。
+- 时间字符串会做**日期真实性**校验：`0000-02-29` 合法（0000 能被 400 整除）、`1900-02-29` 与 `0100-02-29` 非法、`0000-02-30` 非法 —— 不会被「两位年」映射糊过去。
+- **每个动作只收自己的字段**：给 `clockResume` 传 `ms` 会直接 `422 INVALID_STEP`（「该动作没有这个参数，传了不会生效」），不会被静默忽略。
+- 时钟是**用例内**生效：装好后本用例后续步骤都在仿真时间里跑，跨用例不共享。
+

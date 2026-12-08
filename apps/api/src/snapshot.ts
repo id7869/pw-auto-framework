@@ -6,7 +6,7 @@
  */
 
 import type { SemanticSnapshot } from '@pw-auto/automation';
-import type { CellValue, RowData, RunAuthSnapshot, Step } from '@pw-auto/contracts';
+import type { CaseConfig, CellValue, RowData, RunAuthSnapshot, Step } from '@pw-auto/contracts';
 
 export interface RunDatasetSnapshot {
   id: string;
@@ -28,6 +28,23 @@ export interface RunCaseSnapshot {
   systemId?: string | null;
   authMode?: 'inherit' | 'none';
   authProfileId?: string | null;
+  /**
+   * v3：是否串行执行（plan §4.7）。随快照固化，运行期按快照判定，不回读用例最新配置；
+   * 取值统一由 contracts 的 resolveCaseSerial 收敛（顶层 serial 与 config.serial 逻辑或）。
+   */
+  serial?: boolean;
+  /**
+   * P1（plan §4.9）：是否用 Fact Base 生成 aria 结构基线（等价 case.structureBaseline）。
+   * 随快照固化：运行期按快照判定，避免「建单后改了用例开关」导致同一次运行半套行为。
+   */
+  structureBaseline?: boolean;
+  /**
+   * v3：用例级原生配置（随快照固化）。
+   * 为什么必须进快照：serial 的「零重试/零并行」不能只看 run.options ——
+   * 用例级 config.retries 会被编译器一起发射（specCompiler 同时发 mode:'serial' 与 retries），
+   * 只查 run 级会造成「宣称 0/1/1、实际能绕过」（t9 评审 F1）。
+   */
+  config?: CaseConfig | null;
   /**
    * v5：用例引用的业务语义闭包（含递归依赖）。
    * 建 run / validate / specPreview 时固化；编译期据此内联，缺省会报 SEMANTIC_NOT_FOUND。

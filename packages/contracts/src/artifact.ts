@@ -18,6 +18,13 @@ export const ARTIFACT_KINDS = [
   'spec',
   'snapshot',
   'console',
+  // ---------------------------------------------------------------- v3 增量
+  /** 失败证据包（evidence.zip：aria + console + network + 失败截图；plan §4.3） */
+  'evidence-bundle',
+  /** 分片合并后的统一 HTML 报告（playwright merge-reports；plan §4.6） */
+  'merged-html-report',
+  /** 失败现场的 aria 快照（plan §4.3；机器可读，不需要打开 trace） */
+  'aria-failure',
   'other',
 ] as const;
 
@@ -60,5 +67,8 @@ export const ARTIFACT_CONTENT_TYPES: Record<ArtifactKind, string> = {
   spec: 'text/plain',
   snapshot: 'text/yaml',
   console: 'text/plain',
+  'evidence-bundle': 'application/zip',
+  'merged-html-report': 'text/html',
+  'aria-failure': 'text/yaml',
   other: 'application/octet-stream',
 };

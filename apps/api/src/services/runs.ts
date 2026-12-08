@@ -40,12 +40,18 @@ import {
   type RunOptions,
   type RunStats,
   type RunStatus,
+  type RunShard,
   type RunAuthCase,
   type RunAuthSnapshot,
   type AuthResolution,
   resolveAuthProfileId,
   type Step,
   type StepTrace,
+  type ErrorDetail,
+  type ValidateDiagnostic,
+  RUN_VALIDATE_DEFAULTS,
+  resolveCaseSerial,
+  resolveLocatorLint,
 } from '@pw-auto/contracts';
 import type {
   CaseSnapshot,
@@ -58,14 +64,29 @@ import type {
   ExecutionEngine,
 } from '@pw-auto/automation';
 import { withTransaction } from '../db/sql.ts';
-import { AppError } from '../errors.ts';
+import { AppError, serialConflict } from '../errors.ts';
 import type { EngineHandle } from '../engine.ts';
 import type { AuthPlan, AuthService, CaseAuthInput } from './auth.ts';
 import type { NlService } from './nl.ts';
+import type { FactsService } from './facts.ts';
+import { evaluateFlakyBudget, FLAKY_BUDGET_EXCEEDED_CODE, type FlakyService } from './flaky.ts';
+import {
+  collectMergedReportArtifacts,
+  defaultShardMergeExecutor,
+  type ShardMergeExecutor,
+  type ShardMergeOutcome,
+} from './shard-merge.ts';
 import { newId } from '../ids.ts';
 import { baseEnvironment, resolvePlaywrightCliPath } from '../official.ts';
 import { assertWithinRoot, ensureDir, isWithinRoot, runWorkspaceDir, toRelativePosix } from '../paths.ts';
 import { writeAudit } from '../repositories/audit.ts';
+import {
+  insertBaselineChanges,
+  listBaselineChanges,
+  listLatestBaselineFilesForCase,
+  type BaselineChangeInput,
+  type BaselineChangeRecord,
+} from '../repositories/baseline-changes.ts';
 import * as caseRepo from '../repositories/cases.ts';
 import * as datasetRepo from '../repositories/datasets.ts';
 import { getIdempotency, saveIdempotency } from '../repositories/idempotency.ts';
@@ -74,6 +95,10 @@ import type { ArtifactInsert } from '../repositories/runs.ts';
 import * as suiteRepo from '../repositories/suites.ts';
 import type { RunCaseSnapshot, RunSnapshot } from '../snapshot.ts';
 import { hashError, isoNow, jsonText, sha256Hex, truncateUtf8 } from '../utils.ts';
+import { assertSnapshotUpdateConfirmed, diffSnapshotFiles, scanSnapshotFiles, snapshotUpdateWarning } from './baseline-gate.ts';
+import { blockingDiagnostics, summarizeDiagnostics } from './resolve-check.ts';
+import { lintCaseLocators, type LocatorLintFinding } from './locator-lint.ts';
+import { applySelection, planSelection } from './selection.ts';
 import { RunEventBus, type RunEventListener } from './events.ts';
 import { collectSemanticClosure, collectSemanticWarnings } from './semantic-closure.ts';
 
@@ -97,6 +122,12 @@ export interface RunServiceDeps {
   nl: NlService;
   /** v4：登录态解析与 setup 预登录 */
   auth: AuthService;
+  /** P1（plan §4.9）：事实基线（structureBaseline 注入 aria 结构断言） */
+  facts: FactsService;
+  /** P1（plan §4.8）：flaky 台账（预算门禁的上一次 flaky 一侧） */
+  flaky: FlakyService;
+  /** P1（plan §4.6）：分片批合并执行器（缺省走 automation；单测注入 fake） */
+  mergeExecutor?: ShardMergeExecutor;
 }
 
 interface ActiveState {
@@ -119,7 +150,38 @@ interface ExecuteOutcome {
   warnings: string[];
   cancelled: boolean;
   error: RunError | null;
+  /** v3（plan §4.4）：updateSnapshots 非 none 时本次运行产出的基线变更（逐文件） */
+  baselineChanges: BaselineChangeInput[];
+  /** P1（plan §4.6）：引擎报告的分片合并不完整（跨 run 的最终判定见 finalizeRun） */
+  mergedPartial: boolean;
 }
+
+/**
+ * run 状态 → 分片状态（plan §4.6 的 5 态）。
+ * cancelled / error 归 missing：这种分片没有可合并的完整 blob，「缺一片」必须如实反映成 partial，
+ * 不能因为 run 只是「异常结束」就假装它是一片成功的分片。
+ */
+const SHARD_STATUS_BY_RUN_STATUS: Record<RunStatus, RunShard['status']> = {
+  queued: 'pending',
+  running: 'running',
+  passed: 'passed',
+  failed: 'failed',
+  cancelled: 'missing',
+  error: 'missing',
+};
+
+/**
+ * 批模式开关（**当前恒为 false = 未启用**）。
+ *
+ * 背景（t7 端到端实测 F2）：官方 shard 是**按测试文件**分片的，而本框架的执行模型是
+ * 「每个用例 / 每行数据一次引擎调用」。把 shard={current,total} 写进逐调用 config，会让只含 1 个
+ * test 的调用在 shard 2/2 下选中 0 项，直接报 ENGINE_ERROR（套件与单用例多数据行两种场景都复现）。
+ *
+ * 因此默认改走 **api 层切成员**（splitMembersForShard）并逐调用不传 shard；官方 shard 与
+ * mergeBlobDirs 只在「一次引擎调用跑整批成员」的批模式里才有意义 —— 那个模式还没做，
+ * 落地时把本开关打开，并在 buildEngineOptions 里补回 shard 与 mergeBlobDirs 的透传。
+ */
+const BATCH_SHARD_MODE = false;
 
 const CANCEL_GRACE_MS = 3000;
 const DEFAULT_RUN_OPTIONS: RunOptions = {
@@ -135,6 +197,13 @@ const DEFAULT_RUN_OPTIONS: RunOptions = {
   allowStaleNl: false,
 };
 
+/**
+ * 逐调用**不再**透传择跑参数（t27 / t10 评审 S1+S2）：
+ * - grep：api 已按用例名+tags 过滤，官方 --grep 只匹配标题 → 二次过滤会让 tag-only/带锚点表达式选 0 项；
+ * - changed：api 用快照指纹算出子集，官方 --only-changed 依赖 git（生成 spec 在 .gitignore 下会选 0 项）；
+ * - lastFailed / all：本来就不产生 CLI 参数。
+ * 因此 buildEngineOptions 不再发射 `selection` 键；引擎侧的 selection→CLI 映射留给「一次调用跑整批」的批模式。
+ */
 /** v4：把用例记录裁剪成登录态解析所需的最小输入 */
 function authInputOf(record: {
   id: string;
@@ -168,6 +237,9 @@ export class RunService {
   /** v4 M7：档案占用计数（同一档案被多个运行共享时不被误判为空闲而误删） */
   private readonly activeAuthProfiles = new Map<string, number>();
   private readonly auth: AuthService;
+  private readonly facts: FactsService;
+  private readonly flaky: FlakyService;
+  private readonly mergeExecutor: ShardMergeExecutor;
 
   constructor(deps: RunServiceDeps) {
     this.db = deps.db;
@@ -176,6 +248,9 @@ export class RunService {
     this.log = deps.log;
     this.nl = deps.nl;
     this.auth = deps.auth;
+    this.facts = deps.facts;
+    this.flaky = deps.flaky;
+    this.mergeExecutor = deps.mergeExecutor ?? defaultShardMergeExecutor;
     ensureDir(join(this.config.dataDir, 'runs'));
   }
 
@@ -251,7 +326,20 @@ export class RunService {
       throw new AppError('TOO_MANY_RUNS', `排队运行已达上限 ${this.config.queueLimit}，请等待当前运行结束`);
     }
 
-    const snapshot = this.buildSnapshot(input);
+    // P1（plan §4.5）：择跑在**建快照之后、任何门禁之前**收口 ——
+    // 先把「这次到底跑哪些用例 / 哪些数据行」算成子集，之后所有门禁、快照、引擎都只看这个子集，
+    // 避免出现「择跑说只跑 2 个、serial 门禁却按 50 个报冲突」这类口径分叉。
+    const rawSnapshot = this.buildSnapshot(input);
+    const selectionPlan = planSelection({
+      db: this.db,
+      snapshot: rawSnapshot,
+      options: normalizedOptions,
+      target: input.target,
+      datasetId: input.datasetId ?? null,
+    });
+    const snapshot = applySelection(rawSnapshot, selectionPlan);
+    // P1（plan §4.14）：定位策略 lint。warn 只留痕，error 在建工作区之前 422 拒绝（可执行建议见 details）。
+    const lintWarnings = this.locatorLintGate(snapshot, normalizedOptions);
     const overrideProfileId = resolveAuthProfileId(normalizedOptions);
     // v4：创建时固化逐用例登录态解析计划（只存元数据；详情/列表按它展示，执行期按它注入）
     snapshot.authPlan = this.buildAuthPlan(snapshot, overrideProfileId);
@@ -259,7 +347,29 @@ export class RunService {
     this.assertNlGate(input.target, normalizedOptions.allowStaleNl);
     // v5：被引用语义的 NL 已过期（stale）不阻断运行，但必须进运行诊断（证据链要能看出跑的是旧步骤）
     const semanticWarnings = this.semanticStaleWarnings(input);
-    const options: RunOptions = input.options ?? { ...DEFAULT_RUN_OPTIONS, timeoutMs: this.config.caseTimeoutMs };
+    // v3（plan §4.4）：基线更新门禁 —— updateSnapshots 非 none 必须显式 confirm（428），且在建工作区之前拒绝
+    const confirmBaseline = (input as CreateRunRequest & { confirm?: boolean }).confirm === true;
+    assertSnapshotUpdateConfirmed(normalizedOptions.updateSnapshots, confirmBaseline);
+    // v3（plan §4.7）：serial 用例强制 retries=0/workers=1/repeatEach=1；显式冲突 → 422 SERIAL_CONFLICT
+    const serialCaseIds = this.assertSerialRunnable(snapshot, input.options);
+    // v3（plan §4.1）：定位预检结论命中即阻断 run（validate.resolveCheck=false 可回退）
+    const resolveGate = this.resolveGate(snapshot, normalizedOptions);
+    const baseOptions: RunOptions = input.options ?? { ...DEFAULT_RUN_OPTIONS, timeoutMs: this.config.caseTimeoutMs };
+    const options: RunOptions = {
+      ...baseOptions,
+      // serial：强制零重试/单 worker/不重复（冲突已在上面 422 拒绝，这里只是最后一道收口）
+      ...(serialCaseIds.length > 0 ? { retries: 0, workers: 1, repeatEach: 1 } : {}),
+      // 预检开关与结论随运行固化：run 记录里能看出「这次跑之前有没有做预检、结论是什么」
+      validate: {
+        resolveCheck: normalizedOptions.validate?.resolveCheck ?? RUN_VALIDATE_DEFAULTS.resolveCheck,
+        // 显式给了 lint 档位才落库（缺省不落，避免与 P0 的运行记录逐字节不一致）：
+        // 运行记录要能回答「这次为什么没被 lint 拦」，档位就是答案
+        ...(normalizedOptions.validate?.locatorLint === undefined
+          ? {}
+          : { locatorLint: normalizedOptions.validate.locatorLint }),
+        diagnostics: resolveGate.diagnostics,
+      },
+    };
     const runId = newId('run');
     const workspaceDir = ensureDir(runWorkspaceDir(this.config.dataDir, runId));
     assertWithinRoot(join(this.config.dataDir, 'runs'), workspaceDir, '运行工作区越界');
@@ -292,11 +402,25 @@ export class RunService {
         warnings: [
           ...(this.engine.engine === null ? [this.engine.reason ?? '执行引擎不可用'] : []),
           ...authWarnings,
+          // P1（plan §4.5）：择跑留痕 —— 报告上要能直接看出「这次只跑了上次失败项」
+          ...selectionPlan.notes,
           ...semanticWarnings,
           // v4 R17：运行级 override 优先于用例/系统设置，显式记录（跨系统时可能是误配）
           ...(overrideProfileId === null
             ? []
             : ['本次运行使用运行级登录态档案（options.authProfileId=' + overrideProfileId + '），优先于用例与系统设置']),
+          ...(serialCaseIds.length === 0
+            ? []
+            : [`serial 用例 ${serialCaseIds.join('、')}：已强制 retries=0 / workers=1 / repeatEach=1（防止重试/并行重复建单）`]),
+          ...resolveGate.warnings,
+          // P1（plan §4.14）：lint 与 resolve-check 诊断**并存**（前者进 warnings，后者进 options.validate.diagnostics）
+          ...lintWarnings,
+          ...(snapshotUpdateWarning(normalizedOptions.updateSnapshots) === null
+            ? []
+            : [snapshotUpdateWarning(normalizedOptions.updateSnapshots) as string]),
+          ...(resolveGate.diagnostics.length === 0
+            ? []
+            : [`定位预检产出 ${resolveGate.diagnostics.length} 条诊断（详见 options.validate.diagnostics）`]),
         ],
       },
       idempotencyKey,
@@ -328,6 +452,22 @@ export class RunService {
         reason: input.reason ?? null,
       },
     });
+
+    // v3（plan §4.4）：带 confirm 的基线更新在「请求侧」留审计；
+    // 执行侧的逐文件变更在 finalizeRun 落 run.baseline-change（actor=system，框架自身写入）。
+    if ((normalizedOptions.updateSnapshots ?? 'none') !== 'none') {
+      writeAudit(this.db, {
+        actor,
+        action: 'run.baseline-update',
+        target: runId,
+        detail: {
+          mode: normalizedOptions.updateSnapshots,
+          confirm: confirmBaseline,
+          phase: 'requested',
+          caseIds: this.casesOf(snapshot).map((item) => item.caseId),
+        },
+      });
+    }
 
     this.pump();
     return { run: this.requireRun(runId), replayed: false };
@@ -371,6 +511,124 @@ export class RunService {
     return messages;
   }
 
+  /**
+   * v3（t23）：能否证明「某条历史基线被删除」。
+   *
+   * 为什么需要这么保守：每次运行都是全新工作区，运行结束时的文件清单只代表「这次生成了什么」，
+   * 不代表「历史基线还在不在」。把「没生成」直接当「被删除」会大面积误报，台账反而更不可信。
+   *
+   * 仅当三个条件同时满足才认为可证：
+   * 1) updateSnapshots = 'all'：官方语义是**全量重写**本次运行遇到的每个快照；
+   * 2) 未分片（shard 为空）：分片只跑一部分用例，未出现的基线属于「这次没跑到」；
+   * 3) 本用例全部通过且确有产出项：失败/中途退出时没写文件不能归因为删除。
+   * 其余情形一律不记 removed —— 这是刻意的取舍，不是遗漏。
+   */
+  private canProveBaselineRemoved(options: RunOptions, result: EngineRunResult): boolean {
+    if ((options.updateSnapshots ?? 'none') !== 'all') return false;
+    if (options.shard !== undefined && options.shard !== null) return false;
+    const items = result.items ?? [];
+    if (items.length === 0) return false;
+    return items.every((item) => item.outcome === 'expected');
+  }
+
+  /**
+   * v3（plan §4.7）：serial 用例的零重试/零并行保护。
+   *
+   * 返回串行用例 id 列表；只要出现与「串行 + 零重试」冲突的显式配置，直接 422
+   * （SERIAL_CONFLICT，码由 contracts 收口）—— 不静默降级，避免「以为串行了其实并行」。
+   *
+   * F1（t9 评审）：**必须同时查用例级 config**。只查 run 级 options 时，
+   * case.config.retries 会被 specCompiler 一起发射进 spec（同时发 mode:'serial' 与 retries），
+   * 于是「serial ⇒ retries=0」这条保证实际不成立 —— 这就叫保证不成立，不是边界情况。
+   */
+  private assertSerialRunnable(snapshot: RunSnapshot, rawOptions: CreateRunRequest['options']): string[] {
+    const serialCases = this.casesOf(snapshot).filter((item) => resolveCaseSerial({ serial: item.serial, config: null }));
+    if (serialCases.length === 0) return [];
+    const conflicts: ErrorDetail[] = [];
+    // ── run 级：调用方显式请求与 serial 语义冲突
+    if (rawOptions?.retries !== undefined && rawOptions.retries > 0) {
+      conflicts.push({ path: 'options.retries', message: 'serial 用例要求 retries=0（重试会重复建单）' });
+    }
+    if (rawOptions?.workers !== undefined && rawOptions.workers > 1) {
+      conflicts.push({ path: 'options.workers', message: 'serial 用例要求 workers=1（并行会互踩）' });
+    }
+    if (rawOptions?.repeatEach !== undefined && rawOptions.repeatEach > 1) {
+      conflicts.push({ path: 'options.repeatEach', message: 'serial 用例要求 repeatEach=1（重复执行会重复建单）' });
+    }
+    // ── 用例级（F1）：config.retries 会被编译进 spec，必须一并拦。
+    // contracts 目前只声明 config.retries；workers/repeatEach 用防御性读取 ——
+    // 将来契约补上这两个键时，这里的保护会自动生效，不会静默漏掉。
+    for (const item of serialCases) {
+      const config = (item.config ?? {}) as { retries?: unknown; workers?: unknown; repeatEach?: unknown };
+      const prefix = snapshot.kind === 'case' ? 'case.config' : `cases[${item.caseId}].config`;
+      if (typeof config.retries === 'number' && config.retries > 0) {
+        conflicts.push({
+          path: `${prefix}.retries`,
+          message: `用例 ${item.caseId} 是 serial：用例级 retries 会与串行语义冲突（重试会重复建单），请置 0 或移除`,
+        });
+      }
+      if (typeof config.workers === 'number' && config.workers > 1) {
+        conflicts.push({
+          path: `${prefix}.workers`,
+          message: `用例 ${item.caseId} 是 serial：用例级 workers 必须为 1（并行会互踩）`,
+        });
+      }
+      if (typeof config.repeatEach === 'number' && config.repeatEach > 1) {
+        conflicts.push({
+          path: `${prefix}.repeatEach`,
+          message: `用例 ${item.caseId} 是 serial：用例级 repeatEach 必须为 1（重复执行会重复建单）`,
+        });
+      }
+    }
+    if (conflicts.length > 0) {
+      throw serialConflict(
+        `serial 用例（${serialCases.map((item) => item.caseId).join('、')}）不允许重试/并行/重复执行，请去掉 ${conflicts.map((item) => item.path).join('、')}`,
+        conflicts,
+      );
+    }
+    return serialCases.map((item) => item.caseId);
+  }
+
+  /**
+   * v3（plan §4.1）：定位预检门禁。
+   * - 消费 validate 期落库的诊断（不在建 run 时再起浏览器，避免每次建单都多花 3~8s）；
+   * - steps 指纹不符 = 诊断过期 → 不阻断，只留 warning（不拿过期结论拦运行）；
+   * - UNREACHED 不算失败（blockingDiagnostics 已排除）。
+   */
+  private resolveGate(snapshot: RunSnapshot, options: RunOptions): { diagnostics: ValidateDiagnostic[]; warnings: string[] } {
+    const resolveCheck = options.validate?.resolveCheck ?? RUN_VALIDATE_DEFAULTS.resolveCheck;
+    if (!resolveCheck) {
+      return {
+        diagnostics: [],
+        warnings: ['本次运行关闭了定位预检（options.validate.resolveCheck=false）：多命中/未命中目标不再阻断'],
+      };
+    }
+    const diagnostics: ValidateDiagnostic[] = [];
+    const warnings: string[] = [];
+    for (const caseSnapshot of this.casesOf(snapshot)) {
+      const record = caseRepo.getCaseValidation(this.db, caseSnapshot.caseId);
+      if (record === null || record.diagnostics.length === 0) continue;
+      const currentHash = sha256Hex(jsonText(caseSnapshot.steps));
+      if (record.stepsHash !== currentHash) {
+        warnings.push(`用例 ${caseSnapshot.caseId} 的定位预检结论已过期（步骤已变更），本次不阻断；建议重新 validate`);
+        continue;
+      }
+      diagnostics.push(...record.diagnostics);
+    }
+    const blocking = blockingDiagnostics(diagnostics);
+    if (blocking.length > 0) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        `${summarizeDiagnostics(diagnostics)}；请按 diagnostics 消歧后重新 validate（或显式 options.validate.resolveCheck=false 回退）`,
+        blocking.slice(0, 20).map((item) => ({
+          path: `steps[${item.stepIndex}]`,
+          message: `${item.kind}${item.suggestion === undefined ? '' : '：' + item.suggestion}`,
+        })),
+      );
+    }
+    return { diagnostics, warnings };
+  }
+
   private buildSnapshot(input: CreateRunRequest): RunSnapshot {
     if (input.target.kind === 'case') {
       const found = caseRepo.getCaseById(this.db, input.target.caseId);
@@ -388,6 +646,12 @@ export class RunService {
           systemId: found.systemId ?? null,
           ...(found.authMode === undefined ? {} : { authMode: found.authMode }),
           authProfileId: found.authProfileId ?? null,
+          // v3：serial 随快照固化（resolveCaseSerial 单点收敛；运行期不回读用例最新配置）
+          ...(resolveCaseSerial({ serial: found.serial, config: found.config }) ? { serial: true } : {}),
+          // P1（plan §4.9）：结构基线开关随快照固化（关闭时不发射该键，与 P0 快照逐字节一致）
+          ...(found.structureBaseline === true ? { structureBaseline: true } : {}),
+          // v3/F1：用例级 config 也要进快照（serial 保护需要读 config.retries）
+          config: found.config ?? null,
           // v5：语义闭包随快照固化（草稿/缺失在这里就以 422/404 拒绝，不进入队列）
           semantics: collectSemanticClosure(this.db, found.steps),
         },
@@ -421,6 +685,9 @@ export class RunService {
         systemId: found.systemId ?? null,
         ...(found.authMode === undefined ? {} : { authMode: found.authMode }),
         authProfileId: found.authProfileId ?? null,
+        ...(resolveCaseSerial({ serial: found.serial, config: found.config }) ? { serial: true } : {}),
+        ...(found.structureBaseline === true ? { structureBaseline: true } : {}),
+        config: found.config ?? null,
         semantics: collectSemanticClosure(this.db, found.steps),
       });
     }
@@ -540,6 +807,12 @@ export class RunService {
     const found = runRepo.getRunItemByKey(this.db, runId, itemKey);
     if (!found) throw new AppError('NOT_FOUND', `运行项不存在：${itemKey}`);
     return found;
+  }
+
+  /** v3（plan §4.4）：基线变更台账（GET /api/v1/runs/{runId}/baseline-changes） */
+  baselineChanges(runId: string): { runId: string; items: BaselineChangeRecord[] } {
+    this.requireRun(runId);
+    return { runId, items: listBaselineChanges(this.db, runId) };
   }
 
   artifacts(runId: string, query: ArtifactListQuery): Page<Artifact> {
@@ -703,7 +976,20 @@ export class RunService {
         warnings: [],
         cancelled: false,
         error: { code: 'ENGINE_ERROR', message: `执行引擎异常：${message}` },
+        baselineChanges: [],
+        mergedPartial: false,
       };
+    }
+    // P1（plan §4.6）：分片批的「最后一片」在收口前把各分片 blob 合并成统一 HTML（产物随终态一起入库）。
+    // 放在 finalizeRun 之前：合并产出的 artifacts / mergedPartial 能随同一次事务落库，不需要事后再改一次行。
+    // 合并异常绝不阻断收口（t23/F3）：一旦它抛出而没兜住，finalizeRun 会被跳过，run 会卡在 running ——
+    // 这比「合并没做成」严重得多，所以这里必须兜底并如实降级成 partial。
+    try {
+      await this.mergeShardBatchIfLast(stored, outcome);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      outcome.mergedPartial = true;
+      outcome.warnings.push('分片合并发生异常，已降级为 partial（不阻断收口）：' + message);
     }
     this.finalizeRun(runId, stored, state, outcome);
   }
@@ -722,6 +1008,8 @@ export class RunService {
       warnings: [],
       cancelled: false,
       error: null,
+      baselineChanges: [],
+      mergedPartial: false,
     };
     if (engine === null) {
       return {
@@ -733,8 +1021,22 @@ export class RunService {
       };
     }
 
-    const cases = this.casesOf(stored.snapshot);
+    const allCases = this.casesOf(stored.snapshot);
+    // P1（plan §4.6 / F2）：分片在 **api 层**按成员切分，逐调用不再带官方 shard。
+    const shard = stored.run.options.shard;
+    const cases = this.splitMembersForShard(allCases, shard);
     if (cases.length === 0) {
+      // 分片批里「这个分片没有成员」是合法结果（成员数 < 分片数），不是错误：
+      // 不调引擎、不产 items，按 0 项通过收口（exitCode=0），并把原因写进诊断。
+      if (allCases.length > 0 && shard !== undefined && shard !== null && shard.total > 1) {
+        return {
+          ...base,
+          exitCode: 0,
+          warnings: [
+            `本分片（${shard.current}/${shard.total}）没有成员：用例数 ${allCases.length} < 分片数 ${shard.total}，未调用引擎`,
+          ],
+        };
+      }
       return { ...base, error: { code: 'ENGINE_ERROR', message: '运行快照为空（用例或套件成员已全部缺失）' } };
     }
 
@@ -746,14 +1048,23 @@ export class RunService {
     let authRetried = false;
     /** v4 R2 残留：逐成员最终退出码（重试成功只改本成员，不重置全局标志） */
     const memberExitCodes: number[] = [];
+    /** v3（plan §4.4）：基线变更清单（逐用例逐文件去重，终态统一入库） */
+    const seenBaselinePaths = new Set<string>();
+    const updateSnapshotsMode = stored.run.options.updateSnapshots ?? 'none';
     let authExpiredAtRuntime = false;
     // F-SUITE-1：任一成员用例「引擎级失败」必须反映到 run 终态，且未执行的成员要在 items 中可见。
     const caseErrors: { caseId: string; code: string; message: string; detail?: unknown }[] = [];
 
     for (let seq = 0; seq < cases.length; seq += 1) {
-      const caseSnapshot = cases[seq];
+      let caseSnapshot = cases[seq];
       if (!caseSnapshot) continue;
       if (state.controller.signal.aborted) return { ...base, cancelled: true };
+
+      // P1（plan §4.9）：structureBaseline=true 时用 Fact Base 的 ariaSnapshot 追加一条结构断言
+      // （走既有 expectAriaSnapshot 动作 → 官方 toMatchAriaSnapshot，不新增动作、不改编译器）。
+      const baseline = this.applyStructureBaseline(caseSnapshot);
+      caseSnapshot = baseline.snapshot;
+      if (baseline.note !== null) base.warnings.push(baseline.note);
 
       const caseWorkspace = ensureDir(join(stored.workspaceDir, `case-${seq}`));
       assertWithinRoot(stored.workspaceDir, caseWorkspace, '用例工作区越界');
@@ -814,6 +1125,9 @@ export class RunService {
       }
       if (injectedProfileId !== null) this.acquireAuthProfile(injectedProfileId);
 
+      // P1（plan §4.6 / F2）：api 层分片后，逐调用**不传** official shard，也不再传 mergeBlobDirs ——
+      // 各分片成员互不重叠，同一个 case-<seq> 目录在不同分片里是不同成员，跨分片按目录合并会串成员。
+      // 合并与 blob 归组留给批模式（BATCH_SHARD_MODE）与 api 侧 run.shards 记账。
       let result: EngineRunResult;
       try {
         const request = this.buildEngineRequest(stored.run.id, caseWorkspace, caseSnapshot, caseEngineOptions);
@@ -849,6 +1163,8 @@ export class RunService {
       const collected = this.collectArtifacts(stored.workspaceDir, caseWorkspace, `case-${seq}`, result.artifacts);
       base.artifacts = [...base.artifacts, ...collected.artifacts];
       base.warnings = [...base.warnings, ...collected.warnings];
+      // P1（plan §4.6）：引擎报的 partial 只做「向上传递」，跨 run 的最终判定在 finalizeRun 里合并
+      if (result.mergedPartial === true) base.mergedPartial = true;
 
       // 引擎自带诊断（官方命令回显 / 编译产物路径 / 报告路径）：优先采用，不自行编造。
       // 注意：失败成员的 command 通常为 []，不得覆盖此前成功成员已回显的命令。
@@ -958,6 +1274,28 @@ export class RunService {
         // v4 R15：引擎级失败时 stats 不得全 0——未执行的用例计入 unexpected（skipped 保持 0）
         base.stats = { ...base.stats, unexpected: base.stats.unexpected + engineMissing.length };
         continue;
+      }
+      // v3（plan §4.4 / t23）：**真变更判定** —— 用 diffSnapshotFiles 对比「台账里的上一版」
+      // 与「本次工作区扫描」，产出 added / updated；内容未变（sha256 相同）不落台账。
+      // 原先一律记 'added'，覆盖既有基线时口径失真（t9 F4 / t10 F2：diffSnapshotFiles 无调用者）。
+      // 只登记磁盘上真实存在的文件（路径 + sha256 + 大小都从文件读，不按声明伪造）。
+      if (updateSnapshotsMode !== 'none') {
+        const currentFiles = scanSnapshotFiles(caseWorkspace);
+        const previousFiles = listLatestBaselineFilesForCase(this.db, caseSnapshot.caseId);
+        for (const change of diffSnapshotFiles(previousFiles, currentFiles)) {
+          // removed 的可达条件很窄：见 canProveBaselineRemoved 的注释（宁缺勿误报）
+          if (change.change === 'removed' && !this.canProveBaselineRemoved(stored.run.options, result)) continue;
+          const key = `${caseSnapshot.caseId}:${change.path}`;
+          if (seenBaselinePaths.has(key)) continue;
+          seenBaselinePaths.add(key);
+          base.baselineChanges.push({
+            caseId: caseSnapshot.caseId,
+            path: `case-${seq}/${change.path}`,
+            change: change.change,
+            sha256: change.sha256,
+            sizeBytes: change.sizeBytes,
+          });
+        }
       }
       // v4 R2：真正跑过引擎的成员入账（上面的引擎级 error 已 continue，不参与聚合）
       memberExitCodes.push(result.exitCode ?? 1);
@@ -1137,8 +1475,324 @@ export class RunService {
     return snapshot.suite?.cases ?? [];
   }
 
+  /**
+   * P1（plan §4.9）：把 Fact Base 的结构基线落成一条 aria 结构断言。
+   *
+   * 走**既有动作** expectAriaSnapshot（编译成官方 toMatchAriaSnapshot），不新增动作、不改编译器 ——
+   * api 只负责「拿事实 → 追加一步」。目标固定为 body（整页结构），与官方取证口径一致。
+   *
+   * 纪律：
+   * - 只在 case.structureBaseline=true 时动作；缺省 false = 快照与引擎请求都与 P0 逐字节一致；
+   * - 没事实 / 已过期 → **不追加**，并在运行诊断里写清原因（开了开关却没生效必须看得见）；
+   * - 不拿「最像的那条事实」：url 只能来自用例自己的首个 goto。
+   */
+  private applyStructureBaseline(caseSnapshot: RunCaseSnapshot): { snapshot: RunCaseSnapshot; note: string | null } {
+    if (caseSnapshot.structureBaseline !== true) return { snapshot: caseSnapshot, note: null };
+    const url = this.firstGotoUrlOf(caseSnapshot.steps);
+    const resolved = this.facts.freshFor(caseSnapshot.systemId ?? null, url);
+    if (resolved.fact === null) {
+      return {
+        snapshot: caseSnapshot,
+        note: `用例 ${caseSnapshot.caseId} 开启了 structureBaseline，但本次未追加结构断言：${resolved.reason}`,
+      };
+    }
+    const fact = resolved.fact;
+    const stepId = caseSnapshot.steps.some((step) => step.id === 'st_fact_baseline')
+      ? 'st_fact_baseline_2'
+      : 'st_fact_baseline';
+    const step: Step = {
+      id: stepId,
+      action: 'expectAriaSnapshot',
+      label: '结构基线（Fact Base）',
+      target: { by: 'css', selector: 'body' },
+      value: fact.ariaSnapshot,
+    };
+    return {
+      snapshot: { ...caseSnapshot, steps: [...caseSnapshot.steps, step] },
+      note:
+        `用例 ${caseSnapshot.caseId} 追加 aria 结构断言（Fact Base：${fact.url}，capturedAt=${fact.capturedAt}，` +
+        `domSignature=${fact.domSignature.slice(0, 12)}…）`,
+    };
+  }
+
+  /** 用例的首个 goto url（Fact Base 的索引键）；没有 goto 则为 null（结构断言无处可锚） */
+  private firstGotoUrlOf(steps: readonly Step[]): string | null {
+    for (const step of steps) {
+      if (step.action === 'goto' && typeof step.url === 'string' && step.url.trim() !== '') return step.url.trim();
+    }
+    return null;
+  }
+
+  /**
+   * 本次 run 所属的分片批：同目标 + 同 shard.total 的其它 run（不含自己）。
+   * 契约里没有「分片批 id」，target + shard.total 是唯一稳定可判的组合；
+   * 同 current 被重跑时的去重放在 shardViewsFor（后者覆盖前者）。
+   */
+  private shardBatch(run: Run): Run[] {
+    const shard = run.options.shard;
+    if (shard === undefined || shard === null || shard.total <= 1) return [];
+    const target =
+      run.kind === 'case' && run.caseId !== null
+        ? ({ kind: 'case', caseId: run.caseId } as const)
+        : run.suiteId !== null
+          ? ({ kind: 'suite', suiteId: run.suiteId } as const)
+          : null;
+    if (target === null) return [];
+    return runRepo.listShardBatchRuns(this.db, target, shard.total, run.id);
+  }
+
+  /**
+   * 某个 run 在本批里的 blob 目录候选（按它自己跑了几个用例推导：<ws>/case-<i>/blob-report）。
+   *
+   * 为什么不扫盘：分片成员由 api 切分决定，快照里的用例数就是权威口径；
+   * 目录不存在也照传 —— 缺分片的判定交给合并实现（scanBlobDirs），api 不提前「补全」。
+   */
+  private blobDirsFor(stored: runRepo.StoredRun): string[] {
+    // 用例目录名是「本分片子集内的序号」（case-0、case-1…），不是全局下标 ——
+    // 所以这里必须先按分片切出本 run 真正的成员数，再推目录。
+    const subset = this.splitMembersForShard(this.casesOf(stored.snapshot), stored.run.options.shard);
+    return subset.map((_, index) => join(stored.workspaceDir, `case-${index}`, 'blob-report'));
+  }
+
+  /**
+   * P1（plan §4.6）：分片批收口时合并各分片 blob → 统一 HTML（api 侧编排）。
+   *
+   * 触发条件（三条同时满足才动手）：
+   * 1) 本 run 是分片 run（shard.total > 1）；
+   * 2) 本批分片**齐了**（self + 其它分片的 current 覆盖 1..total）—— 否则留给最后收口的那一片；
+   * 3) 其它分片都已终态（还在跑的批不该提前合并）。
+   *
+   * 纪律：合并失败 / 缺分片 → 只把 mergedPartial 置 true 并写可读 warning，**绝不改判**各分片 run 状态；
+   * 合并产物落在本 run 工作区的 merged-report/ 下，复用既有产物端点下载。
+   */
+  private async mergeShardBatchIfLast(stored: runRepo.StoredRun, outcome: ExecuteOutcome): Promise<void> {
+    const shard = stored.run.options.shard;
+    if (shard === undefined || shard === null || shard.total <= 1) return;
+
+    const siblings = this.shardBatch(stored.run);
+    const covered = new Set<number>([shard.current]);
+    for (const sibling of siblings) {
+      const siblingShard = sibling.options.shard;
+      if (siblingShard === undefined || siblingShard === null) continue;
+      covered.add(siblingShard.current);
+    }
+    if (covered.size < shard.total) return; // 本批还没齐：留给最后一片
+    if (siblings.some((item) => !isTerminalRunStatus(item.status))) return; // 还有分片在跑
+
+    const batch: { stored: runRepo.StoredRun; blobDirs: string[] }[] = [];
+    for (const sibling of siblings) {
+      const siblingStored = runRepo.getStoredRun(this.db, sibling.id);
+      if (siblingStored === null) continue;
+      batch.push({ stored: siblingStored, blobDirs: this.blobDirsFor(siblingStored) });
+    }
+    batch.push({ stored, blobDirs: this.blobDirsFor(stored) });
+    batch.sort((left, right) => {
+      const leftCurrent = left.stored.run.options.shard?.current ?? 0;
+      const rightCurrent = right.stored.run.options.shard?.current ?? 0;
+      return leftCurrent - rightCurrent;
+    });
+
+    const blobDirs = batch.flatMap((item) => item.blobDirs);
+    if (blobDirs.length === 0) {
+      outcome.warnings.push('分片合并跳过：本批没有任何成员（没有可合并的 blob 目录）');
+      return;
+    }
+    // 缺分片只看**别的分片**：自己这一片此刻在库里还是 running（终态还没写），不能算缺失。
+    const missingShards = batch
+      .filter((item) => item.stored.run.id !== stored.run.id && item.stored.run.status !== 'passed')
+      .map((item) => `${item.stored.run.options.shard?.current ?? '?'}/${shard.total}`);
+
+    let result: ShardMergeOutcome;
+    try {
+      result = await this.mergeExecutor({
+        workspaceDir: stored.workspaceDir,
+        blobDirs,
+        cliPath: this.playwrightCliPath,
+        timeoutMs: Math.min(120_000, this.config.runTimeoutMs),
+        label: `merge-reports ${stored.run.id}`,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      result = {
+        status: 'failed',
+        partial: true,
+        partialReason: '分片合并执行器抛错：' + message,
+        reportDir: null,
+        files: 0,
+        warnings: [],
+      };
+    }
+
+    outcome.warnings.push(...result.warnings);
+    if (result.partial) outcome.mergedPartial = true;
+    if (missingShards.length > 0) {
+      outcome.mergedPartial = true;
+      outcome.warnings.push(
+        `分片合并不完整：分片 ${missingShards.join('、')} 未跑绿（没有可合并的完整 blob）。各分片自己的 json 与产物原样保留，不因此改判 run 状态`,
+      );
+    }
+
+    if (result.status === 'merged' && result.reportDir !== null) {
+      const collected = collectMergedReportArtifacts(stored.workspaceDir, result.reportDir);
+      outcome.artifacts = [...outcome.artifacts, ...collected.artifacts];
+      outcome.warnings.push(...collected.warnings);
+      if (collected.artifacts.length === 0) {
+        // 生成了但一个也登记不了 → 绝不能承诺「可下载」（t23/F3：文案与事实不许不一致）
+        outcome.mergedPartial = true;
+        outcome.warnings.push(
+          `分片合并：统一 HTML 报告已生成（${String(result.files)} 个文件）但**未登记任何产物**，当前不可下载；原因：` +
+            (collected.warnings.length === 0 ? '报告目录为空' : collected.warnings.join('；')),
+        );
+        return;
+      }
+      // 登记数就是用户能取到的数：文案给出可直接用的过滤查询，并说明分页口径
+      // （默认产物列表按 created_at 升序、limit=20，失败 run 的逐项产物多时报告会落在最后一页）。
+      outcome.warnings.push(
+        `分片合并完成：统一 HTML 报告 ${String(result.files)} 个文件，已登记 ${String(collected.artifacts.length)} 个产物（kind=merged-html-report）；` +
+          `可直接取：GET /api/v1/runs/${stored.run.id}/artifacts?kind=merged-html-report（默认产物列表按创建时间升序分页，产物多时合并报告在最后一页）`,
+      );
+      return;
+    }
+    outcome.warnings.push(
+      `分片合并未产出统一 HTML（status=${result.status}）` +
+        (result.partialReason === null ? '' : '：' + result.partialReason) +
+        '；各分片自己的 json 与产物原样保留',
+    );
+  }
+
+  /**
+   * api 层分片切分（plan §4.6 / F2）：按**稳定顺序**取模分配成员（用例）。
+   *
+   * 确定性：成员顺序就是快照里的顺序（套件按 seq 固定，单用例恒为 1 个成员），
+   * 因此同样的输入必得同样的切分 —— 不同分片的成员集合互不重叠，并集恰为全体。
+   * 成员数少于分片数时，后面的分片拿到空集（由调用方按「0 项通过」收口，不是错误）。
+   */
+  private splitMembersForShard<T>(
+    members: readonly T[],
+    shard: { current: number; total: number } | null | undefined,
+  ): T[] {
+    if (shard === undefined || shard === null || shard.total <= 1) return [...members];
+    return members.filter((_, index) => index % shard.total === shard.current - 1);
+  }
+
+  /**
+   * 单个 run → 分片描述（blobPath 取该 run 已入库的 blob 产物；没有则 null）。
+   * statusOverride 用于「自己的这一片」：收口时行里还是 running，必须用**刚算出的终态**，
+   * 否则会把本次运行记成 pending/running，进而把整批误判成 partial。
+   */
+  private shardViewOf(run: Run, statusOverride?: RunStatus): RunShard {
+    const shard = run.options.shard as { current: number; total: number };
+    const blobs = runRepo.listBlobArtifactPaths(this.db, run.id);
+    return {
+      current: shard.current,
+      total: shard.total,
+      blobPath: blobs[0] ?? null,
+      status: SHARD_STATUS_BY_RUN_STATUS[statusOverride ?? run.status],
+    };
+  }
+
+  /**
+   * run 级分片视图（plan §4.6）：自己 + 同批其它分片，按 current 升序。
+   * 同一 current 若被重跑过，保留最后创建的那条（listShardBatchRuns 按 requested_at ASC，后者覆盖前者）。
+   * 非分片 run 返回 null（不发射 shards 字段，响应与 P0 一致）。
+   */
+  private shardViewsFor(run: Run, selfStatus: RunStatus): RunShard[] | null {
+    const shard = run.options.shard;
+    if (shard === undefined || shard === null || shard.total <= 1) return null;
+    const byCurrent = new Map<number, RunShard>();
+    for (const sibling of this.shardBatch(run)) {
+      const siblingShard = sibling.options.shard;
+      if (siblingShard === undefined || siblingShard === null) continue;
+      byCurrent.set(siblingShard.current, this.shardViewOf(sibling));
+    }
+    byCurrent.set(shard.current, this.shardViewOf(run, selfStatus));
+    return [...byCurrent.values()].sort((left, right) => left.current - right.current);
+  }
+
+  /**
+   * run 级 mergedPartial = 引擎报的 partial **或** 同批分片里任一没跑绿。
+   * 后半句是 api 必须自己判的部分：某个分片直接在引擎里崩了，别的分片的引擎根本看不到它。
+   */
+  private resolveMergedPartial(enginePartial: boolean, shards: RunShard[] | null): boolean {
+    if (shards === null) return false;
+    return enginePartial || shards.some((shard) => shard.status !== 'passed');
+  }
+
+  /** lint 的 details 路径：单用例跑用 steps[i]，套件跑带用例前缀（与 serial 冲突的错误路径同风格） */
+  private lintDetailPath(snapshot: RunSnapshot, caseId: string, stepIndex: number): string {
+    return snapshot.kind === 'case' ? `steps[${stepIndex}]` : `cases[${caseId}].steps[${stepIndex}]`;
+  }
+
+  /**
+   * P1（plan §4.14）：定位策略 lint 门禁。
+   *
+   * - 档位只取 `options.validate.locatorLint`（contracts 的 resolveLocatorLint 单点，缺省 warn）；
+   * - **off**：连计算都跳过（不产诊断，也不留痕）；
+   * - **warn**：写进 run.diagnostics.warnings，绝不阻断；
+   * - **error**：422 阻断，details 里给 `文件:行` 式建议（NL 行号优先，可直接照着改）。
+   *
+   * 与 resolve-check 严格分工、互不覆盖：resolve-check 的结论写 options.validate.diagnostics（动态命中数），
+   * 本方法只写 warnings（静态写法）—— 两者都是「定位体检报告」的一部分，谁也不许顶掉谁。
+   * 策略来源：用例当前 locatorPolicy（lint 是建 run 时的前置建议，按最新策略判才有意义）。
+   */
+  private locatorLintGate(snapshot: RunSnapshot, options: RunOptions): string[] {
+    const mode = resolveLocatorLint(options.validate);
+    if (mode === 'off') return [];
+    const findings: { caseId: string; finding: LocatorLintFinding }[] = [];
+    for (const caseSnapshot of this.casesOf(snapshot)) {
+      const record = caseRepo.getCaseById(this.db, caseSnapshot.caseId);
+      const report = lintCaseLocators(
+        caseSnapshot.caseId,
+        caseSnapshot.steps,
+        record?.locatorPolicy ?? null,
+        record?.stepOrigin ?? null,
+      );
+      for (const finding of report.findings) findings.push({ caseId: caseSnapshot.caseId, finding });
+    }
+    if (findings.length === 0) return [];
+    const first = findings[0] as { caseId: string; finding: LocatorLintFinding };
+    // details 只带前 20 条：文案必须说清「仅列前 N 条」，否则「拦下 X 处」与明细条数对不上（t10 评审 S3）
+    const detailLimit = 20;
+    const truncationNote =
+      findings.length > detailLimit ? `（明细仅列前 ${detailLimit} 条，共 ${findings.length} 处）` : '';
+    if (mode === 'error') {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        `定位策略 lint（validate.locatorLint=error）拦下 ${findings.length} 处脆弱定位器${truncationNote}：${first.finding.message}。按 details 里的「文件:行」改写后重试，或把 validate.locatorLint 调到 warn/off`,
+        findings.slice(0, detailLimit).map(({ caseId, finding }) => ({
+          path: this.lintDetailPath(snapshot, caseId, finding.stepIndex),
+          message: `${finding.code}：${finding.message}；建议：${finding.suggestion}`,
+        })),
+      );
+    }
+    return [
+      `定位策略 lint（validate.locatorLint=warn，不阻断）产出 ${findings.length} 条建议${truncationNote}：`,
+      ...findings
+        .slice(0, detailLimit)
+        .map(({ caseId, finding }) => `${this.lintDetailPath(snapshot, caseId, finding.stepIndex)} ${finding.code}：${finding.message}；建议：${finding.suggestion}`),
+    ];
+  }
+
+  /**
+   * v3（t14）：run 请求选项 → 引擎选项的**全量**接线。
+   *
+   * 为什么要有这么长的注释：v2 时代这里是白名单，v3 契约扩了字段但接线没跟上，
+   * 而 TypeScript 的可选字段让「漏接」完全不报错 —— 后果是 updateSnapshots 门禁放行了、
+   * 引擎收不到值 → 基线永不更新、run_baseline_changes 恒空（**假门禁**）；expect 容差同理不生效。
+   *
+   * 口径（三条，别改）：
+   * 1) v2 的 9 个基础字段照旧必带（runOptionsSchema 已在解析期补默认值，行为与 v2 逐字节一致）；
+   * 2) v2/v3 增量字段**只在调用方真的传了才展开**：undefined 不得以 own-property 形式出现，
+   *    否则会把引擎侧的缺省值（repeatEach=1 / maxFailures=0 / updateSnapshots=none / use={} …）
+   *    覆盖成 undefined，等于把「没传」变成「传了非法值」；
+   * 3) `validate` / `allowStaleNl` / `authProfileId` 不是引擎字段，**绝不透传**
+   *    （预检结论留在 run 记录、登录态走 auth 计划），漏一个就会把契约字段泄进引擎配置；
+   * 4) serial 的强制值（retries=0/workers=1/repeatEach=1）在 create 期已写进 run.options，
+   *    这里读到的就是强制后的值，因此「门禁/校验按强制值、引擎收到原值」的分叉不会发生。
+   */
   private buildEngineOptions(options: RunOptions): EngineRunOptions {
     return {
+      // ── v1/v2 基础字段（schema 默认值保证非空）
       timeoutMs: this.config.runTimeoutMs,
       caseTimeoutMs: options.timeoutMs,
       retries: options.retries,
@@ -1149,6 +1803,21 @@ export class RunService {
       headed: options.headed || this.config.headed,
       browser: options.browser,
       failOnFlaky: options.failOnFlaky,
+      // ── v2 增量：显式传值才透传（undefined 不覆盖引擎缺省）
+      // 分片：**逐调用绝不传 shard**（官方按测试文件分片，逐调用会选空；见 BATCH_SHARD_MODE）。
+      ...(options.shard === undefined || !BATCH_SHARD_MODE ? {} : { shard: options.shard }),
+      // 分片 run 额外让引擎产官方 blob（供 api 侧 blob 归组与将来批模式合并）；单项目 run 不发射该键
+      ...(options.shard === undefined || options.shard === null || options.shard.total <= 1 ? {} : { blobReport: true }),
+      ...(options.repeatEach === undefined ? {} : { repeatEach: options.repeatEach }),
+      ...(options.maxFailures === undefined ? {} : { maxFailures: options.maxFailures }),
+      ...(options.forbidOnly === undefined ? {} : { forbidOnly: options.forbidOnly }),
+      ...(options.globalTimeout === undefined ? {} : { globalTimeout: options.globalTimeout }),
+      ...(options.use === undefined ? {} : { use: options.use }),
+      ...(options.projects === undefined ? {} : { projects: options.projects }),
+      ...(options.expect === undefined ? {} : { expect: options.expect }),
+      // ── v3 增量：updateSnapshots 是 428 门禁放行后的真实值，只有到这里才真的能改基线
+      ...(options.updateSnapshots === undefined ? {} : { updateSnapshots: options.updateSnapshots }),
+      ...(options.snapshotPathTemplate === undefined ? {} : { snapshotPathTemplate: options.snapshotPathTemplate }),
     };
   }
 
@@ -1384,18 +2053,87 @@ export class RunService {
       status = deriveRunStatus({ stats: outcome.stats, exitCode: outcome.exitCode, failOnFlaky });
     }
 
+    // P1（plan §4.8）：flaky 预算门禁 —— 显式 opt-in（不设 flakyBudget 时行为与 P0 完全一致）。
+    // 判定口径与 failOnFlaky 一致（「flaky 也算失败」），但判据不同：failOnFlaky 看「有没有 flaky」，
+    // 预算看「flaky 率是否超上限 / 是否连续 flaky」。只在 deriveRunStatus 判 passed 时上调为 failed，
+    // 绝不覆盖已有的 failed / error / cancelled。
+    let budgetWarning: string | null = null;
+    if (stored.run.options.flakyBudget !== undefined && status === 'passed') {
+      const flakyCaseIds = outcome.items.filter((item) => item.outcome === 'flaky').map((item) => item.caseId);
+      const evaluation = evaluateFlakyBudget({
+        budget: stored.run.options.flakyBudget,
+        items: outcome.items.length,
+        flakyItems: flakyCaseIds.length,
+        flakyCaseIds,
+        // 显式传「本次 flaky 的用例」：门禁跑在 finalize 之前，本次 items 尚未入库
+        previousFlakyCaseIds: this.flaky.previousFlakyCaseIdsForRun(runId, flakyCaseIds),
+      });
+      if (evaluation.violated) {
+        status = 'failed';
+        error = {
+          code: FLAKY_BUDGET_EXCEEDED_CODE,
+          message: 'flaky 预算超限：' + evaluation.reasons.join('；'),
+          detail: {
+            maxRate: evaluation.maxRate,
+            forbidRepeat: evaluation.forbidRepeat,
+            rate: evaluation.rate,
+            flakyItems: evaluation.flakyItems,
+            items: evaluation.items,
+            repeats: evaluation.repeats,
+            // reasons 也落进 detail：flaky-summary 直接复述门禁结论（同源），不再事后重算（t11 F1）
+            reasons: evaluation.reasons,
+          },
+        };
+        budgetWarning = 'flaky 预算超限，本次运行已判为 failed：' + evaluation.reasons.join('；');
+      } else {
+        budgetWarning =
+          'flaky 预算检查通过：本次 flaky ' +
+          evaluation.flakyItems +
+          '/' +
+          evaluation.items +
+          '（率 ' +
+          evaluation.rate +
+          '），maxRate=' +
+          String(evaluation.maxRate) +
+          '，forbidRepeat=' +
+          String(evaluation.forbidRepeat);
+      }
+    }
+
+    // P1（plan §4.6）：分片汇总的 run 级视图。shards 是「收口时刻」的快照；
+    // mergedPartial 必须跨 run 判定 —— 引擎只看得到自己那份 blob，缺分片由 api 合并判断。
+    const shards = this.shardViewsFor(stored.run, status);
+    const mergedPartial = this.resolveMergedPartial(outcome.mergedPartial, shards);
+    const shardWarnings: string[] = [];
+    if (shards !== null) {
+      const summary = shards.map((shard) => `${shard.current}/${shard.total}:${shard.status}`).join('、');
+      shardWarnings.push(
+        mergedPartial
+          ? `分片合并不完整（mergedPartial=true）：分片状态 ${summary}。各分片自己的 json 与其它产物原样保留，不因此改判 run 状态`
+          : `分片汇总完成：分片状态 ${summary}`,
+      );
+    }
+
     const diagnostics: RunDiagnostics = {
       playwrightCliPath: stored.run.diagnostics.playwrightCliPath || this.playwrightCliPath,
       command: outcome.command,
       specPath: outcome.specPath,
       reportPath: outcome.reportPath,
       workspaceDir: stored.workspaceDir,
-      warnings: [...stored.run.diagnostics.warnings, ...outcome.warnings],
+      warnings: [
+        ...stored.run.diagnostics.warnings,
+        ...outcome.warnings,
+        ...(budgetWarning === null ? [] : [budgetWarning]),
+        ...shardWarnings,
+      ],
     };
 
+    const baselineMode = stored.run.options.updateSnapshots ?? 'none';
     withTransaction(this.db, () => {
       runRepo.insertRunItems(this.db, runId, outcome.items);
       runRepo.insertArtifacts(this.db, runId, outcome.artifacts);
+      // v3（plan §4.4）：基线变更与终态同事务入库，避免「运行成了但变更没记」
+      insertBaselineChanges(this.db, runId, baselineMode, outcome.baselineChanges);
       runRepo.finishRun(this.db, runId, {
         status,
         finishedAt: isoNow(),
@@ -1404,8 +2142,23 @@ export class RunService {
         error,
         environment: outcome.environment ?? undefined,
         diagnostics,
+        ...(shards === null ? {} : { shards }),
+        ...(mergedPartial ? { mergedPartial: true } : {}),
       });
     });
+
+    if (outcome.baselineChanges.length > 0) {
+      writeAudit(this.db, {
+        actor: 'system',
+        action: 'run.baseline-change',
+        target: runId,
+        detail: {
+          mode: baselineMode,
+          files: outcome.baselineChanges.length,
+          paths: outcome.baselineChanges.slice(0, 10).map((item) => item.path),
+        },
+      });
+    }
 
     this.active.delete(runId);
     const run = runRepo.getRunById(this.db, runId);

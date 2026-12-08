@@ -10,7 +10,7 @@ export * from './engine.ts';
 export * from './playwrightCli.ts';
 export * from './capabilities.ts';
 
-export { compileCaseSnapshot, normalizeDatasetRows, sanitizeCaseId, buildSpecFileName, itemKeyFor, type CompileSpecOptions } from './compiler/specCompiler.ts';
+export { compileCaseSnapshot, collectSemanticChain, normalizeDatasetRows, resolveSerialChain, sanitizeCaseId, buildSpecFileName, itemKeyFor, type CompileSpecOptions } from './compiler/specCompiler.ts';
 export { compileValueExpression, compileTargetExpression, compileMatcher, globToRegExpSource, escapeRegExpSource } from './compiler/expressions.ts';
 export {
   applyStrictMode,
@@ -21,7 +21,7 @@ export {
   type LocatorReceiver,
 } from './compiler/locator.ts';
 export { ACTION_EMITTERS, STEP_FIXTURES, type EmitInput, type Emitter } from './compiler/actionEmitters.ts';
-export { buildPlaywrightConfig, buildAuthSetupConfig, mapBrowserSelection, PLAYWRIGHT_PROJECT_NAME, AUTH_SETUP_PROJECT_NAME, type AuthSetupConfigInput } from './runner/config.ts';
+export { buildPlaywrightConfig, buildAuthSetupConfig, mapBrowserSelection, shouldEmitBlobReport, PLAYWRIGHT_PROJECT_NAME, AUTH_SETUP_PROJECT_NAME, type AuthSetupConfigInput } from './runner/config.ts';
 export { resolvePlaywrightApi, PLAYWRIGHT_API_ENTRY_CANDIDATES, type PlaywrightApi, type PlaywrightApiBrowser, type PlaywrightApiChromium, type PlaywrightApiContext, type PlaywrightApiPage, type ResolvedPlaywrightApi } from './playwrightCli.ts';
 export {
   AUTH_SETUP_BLOCKED_MESSAGE,
@@ -59,7 +59,47 @@ export {
 } from './auth/setupSpec.ts';
 export { parseJsonReport, parseRowIndexFromTitle, normalizeErrorMessage, hashErrorMessage, truncateUtf8 } from './runner/jsonReport.ts';
 export { indexRunArtifacts, toPosixRelative, pathKey } from './runner/artifacts.ts';
+export { buildTestCliArgs, selectionCliArgs, type TestCliArgsInput } from './runner/cliArgs.ts';
+export {
+  MERGED_REPORT_DIR_NAME,
+  buildMergeReportsArgs,
+  mergeBlobReports,
+  mergeShardBlobDirs,
+  resolveBlobDirs,
+  scanBlobDirs,
+  shouldMergeReports,
+  stageBlobZips,
+  type BlobScan,
+  type MergeReportsInput,
+  type MergeReportsResult,
+  type MergeReportsRunner,
+  type MergeShardBlobDirsDeps,
+  type MergeShardBlobDirsResult,
+} from './runner/mergeReports.ts';
+export {
+  EVIDENCE_ATTACHMENT_NAMES,
+  EVIDENCE_ATTACHMENT_PREFIX,
+  EVIDENCE_BUNDLE_DIR_NAME,
+  EVIDENCE_BUNDLE_FILE_NAME,
+  EVIDENCE_FILE_NAMES,
+  EVIDENCE_FIXTURE_BLOCK_LINES,
+  EVIDENCE_FIXTURE_PREAMBLE_LINES,
+  buildEvidenceFixtureLines,
+} from './compiler/evidenceFixture.ts';
+export {
+  collectEvidenceFiles,
+  crc32,
+  createStoredZip,
+  packageEvidenceBundles,
+  sanitizeEvidenceItemKey,
+  type EvidenceBundle,
+  type EvidenceFile,
+  type PackageEvidenceOptions,
+  type PackageEvidenceResult,
+  type ZipEntryInput,
+} from './runner/evidence.ts';
 export { PlaywrightTestRunner, readEnvironmentFingerprint, type PlaywrightTestRunnerOptions } from './runner/testRunner.ts';
+export { interpretPlaywrightVersionProbe, rowIndexesFromItemKeys, type PlaywrightVersionProbe, type PlaywrightVersionProbeInput } from './runner/testRunner.ts';
 export { ProcessRegistry, isProcessAlive, killProcessTree, runProcess, type ProcessRunOptions, type ProcessRunResult, type ProcessRegistration } from './process/process-tree.ts';
 
 export { McpAdapter, createMcpAdapter, MCP_PROTOCOL_VERSION, type McpAdapterOptions, type McpCallOptions, type McpCallResult, type McpCreateSessionInput, type McpSessionInfo, type McpSessionStatus } from './mcp/client.ts';

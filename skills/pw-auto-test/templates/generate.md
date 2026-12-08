@@ -7,7 +7,7 @@ Generate tests for the test plan's bullet 1.1 Add item to card.
 
 Test plan: `specs/coverage.plan.md`
 
-> **动作与字段以 `references/action-catalog.md` 为准**（73 个动作的字段/官方 API/示例，由 contracts 生成）。
+> **动作与字段以 `references/action-catalog.md` 为准**（78 个动作的字段/官方 API/示例，由 contracts 生成）。
 > 生成后先自查：动作名在目录里、必填字段齐全、target 用官方定位族（role/testId/label/placeholder/text/alt/title/css/xpath/page/frame/pipeline）。
 
 > **业务语义（v5）**：计划里要复用的业务能力（如「登录」「下单」）应生成**一条** `semantic` 步骤，

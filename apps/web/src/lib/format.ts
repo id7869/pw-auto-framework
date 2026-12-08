@@ -74,6 +74,15 @@ export function formatRatio(numerator: number, denominator: number): string {
   return `${Number(ratio.toFixed(1))}%`;
 }
 
+/**
+ * 0..1 比率 → 百分比文本（flakyRate 等后端已算好的比率，直接格式化、不重算）。
+ * 与 formatRatio 的区别：那个是「分子/分母现场算」，这个只做显示。
+ */
+export function formatRate(rate: number | null | undefined): string {
+  if (rate === null || rate === undefined || !Number.isFinite(rate) || rate < 0) return '—';
+  return `${(rate * 100).toFixed(2)}%`;
+}
+
 /** 长 id 的表格展示形式 */
 export function shortId(id: string, head = 10): string {
   if (id.length <= head + 1) return id;

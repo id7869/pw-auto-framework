@@ -19,6 +19,7 @@ import {
   type EnvironmentFingerprint,
   type RunDiagnostics,
   type RunOptions,
+  type RunShard,
   type RunAuthCase,
 } from '@pw-auto/contracts';
 import { paginate } from '../db/paginate.ts';
@@ -26,6 +27,7 @@ import { all, get, run, type SqlValue } from '../db/sql.ts';
 import { AppError } from '../errors.ts';
 import type { RunSnapshot } from '../snapshot.ts';
 import { jsonText, safeJsonParse } from '../utils.ts';
+import { diagnoseRunItem } from '../diagnosis.ts';
 
 interface RunRow {
   id: string;
@@ -48,6 +50,10 @@ interface RunRow {
   diagnostics_json: string;
   idempotency_key: string | null;
   workspace_dir: string;
+  /** P1（迁移 v11）：分片状态快照 JSON（NULL = 非分片 run / 未收口） */
+  shards_json: string | null;
+  /** P1（迁移 v11）：分片合并不完整标注（NULL = 未标注；1 = partial） */
+  merged_partial: number | null;
   items_count?: number;
   artifacts_count?: number;
 }
@@ -123,6 +129,16 @@ function healableOf(status: RunStatus, error: RunError | null): Pick<Run, 'heala
   return { healable: (status === 'failed' || status === 'error') && !authBlocked };
 }
 
+/**
+ * 分片状态快照解析：NULL / 空数组都视为「没有分片视图」（返回 null），
+ * 避免给非分片 run 凭空发射 shards: []。
+ */
+function shardsOf(row: RunRow): RunShard[] | null {
+  if (row.shards_json === null || row.shards_json === '') return null;
+  const parsed = safeJsonParse<RunShard[]>(row.shards_json, []);
+  return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+}
+
 function mapRun(row: RunRow): Run {
   return {
     id: row.id,
@@ -156,13 +172,16 @@ function mapRun(row: RunRow): Run {
     error: safeJsonParse<RunError | null>(row.error_json, null),
     diagnostics: { ...DEFAULT_DIAGNOSTICS, ...safeJsonParse<RunDiagnostics>(row.diagnostics_json, DEFAULT_DIAGNOSTICS) },
     idempotencyKey: row.idempotency_key,
+    // P1（plan §4.6）：分片视图只在「真的记过」时回显（非分片 run 的响应对齐 P0）
+    ...(shardsOf(row) === null ? {} : { shards: shardsOf(row) as RunShard[] }),
+    ...(row.merged_partial === null ? {} : { mergedPartial: Number(row.merged_partial) === 1 }),
     ...authFieldsOf(row.case_snapshot_json),
     ...healableOf(row.status as RunStatus, safeJsonParse<RunError | null>(row.error_json, null)),
   };
 }
 
 function mapRunItem(row: RunItemRow): RunItem {
-  return {
+  const item: RunItem = {
     itemKey: row.item_key,
     caseId: row.case_id,
     rowIndex: row.row_index === null ? null : Number(row.row_index),
@@ -172,6 +191,10 @@ function mapRunItem(row: RunItemRow): RunItem {
     durationMs: Number(row.duration_ms),
     attempts: safeJsonParse<RunItem['attempts']>(row.attempts_json, []),
   };
+  // v3（plan §4.2）：失败分类器 v2 —— 读取时按确定性规则派生 diagnosis（通过项不发射该字段）。
+  // 为什么读取时派生而不是写库：历史运行也能立刻获得分类，且规则升级后口径自动一致。
+  const diagnosis = diagnoseRunItem(item);
+  return diagnosis === undefined ? item : { ...item, diagnosis };
 }
 
 function mapArtifact(row: ArtifactRow): Artifact {
@@ -250,6 +273,29 @@ export function getStoredRun(db: DatabaseSync, id: string): StoredRun | null {
   };
 }
 
+/**
+ * 近日标最近一次**已结束**运行（plan §4.5 的 lastFailed 数据源）。
+ *
+ * 为什么不读官方 last-run 缓存文件：那份缓存以「运行目录」为键，换机器/换工作区即失效，
+ * 而本框架的 run_item 结果就在自己的库里，跨重启、跨工作区都还在 —— 择跑必须建在自持数据上。
+ *
+ * 口径：只认终态（passed/failed/cancelled/error）；按 finished_at 倒序（终态必有 finished_at）。
+ */
+export function findLatestTerminalRunForTarget(
+  db: DatabaseSync,
+  target: { kind: 'case'; caseId: string } | { kind: 'suite'; suiteId: string },
+): Run | null {
+  const column = target.kind === 'case' ? 'runs.case_id' : 'runs.suite_id';
+  const value = target.kind === 'case' ? target.caseId : target.suiteId;
+  const row = get<RunRow>(
+    db,
+    `${RUN_SELECT} FROM runs WHERE runs.kind = ? AND ${column} = ? AND runs.status IN ('passed', 'failed', 'cancelled', 'error')
+       ORDER BY runs.finished_at DESC, runs.requested_at DESC, runs.id DESC LIMIT 1`,
+    [target.kind, value],
+  );
+  return row ? mapRun(row) : null;
+}
+
 export function listRuns(db: DatabaseSync, query: RunListQuery): Page<Run> {
   const where: string[] = [];
   const params: SqlValue[] = [];
@@ -326,13 +372,18 @@ export interface RunFinishPatch {
   error: RunError | null;
   environment?: EnvironmentFingerprint;
   diagnostics: RunDiagnostics;
+  /** P1（plan §4.6）：分片状态快照（不传 = 保持既有值/不写） */
+  shards?: RunShard[];
+  /** P1（plan §4.6）：分片合并不完整标注（不传 = 保持既有值） */
+  mergedPartial?: boolean;
 }
 
 export function finishRun(db: DatabaseSync, id: string, patch: RunFinishPatch): void {
   run(
     db,
     `UPDATE runs SET status = ?, finished_at = ?, exit_code = ?, stats_json = ?, error_json = ?, environment_json = COALESCE(?, environment_json),
-       diagnostics_json = ?, queue_position = NULL WHERE id = ?`,
+       diagnostics_json = ?, shards_json = COALESCE(?, shards_json), merged_partial = COALESCE(?, merged_partial),
+       queue_position = NULL WHERE id = ?`,
     [
       patch.status,
       patch.finishedAt,
@@ -341,9 +392,46 @@ export function finishRun(db: DatabaseSync, id: string, patch: RunFinishPatch): 
       patch.error === null ? null : jsonText(patch.error),
       patch.environment ? jsonText(patch.environment) : null,
       jsonText(patch.diagnostics),
+      patch.shards === undefined ? null : jsonText(patch.shards),
+      patch.mergedPartial === undefined ? null : (patch.mergedPartial ? 1 : 0),
       id,
     ],
   );
+}
+
+/**
+ * 同一次分片运行的其它分片（plan §4.6）。
+ *
+ * 相关键只能靠 options.shard：契约里没有「分片批 id」，而 target + shard.total 是唯一稳定可判的组合
+ * （同一目标下 total 相同的分片才可能属于同一批）。用 json_extract 在 SQL 侧过滤，避免把历史 run 全捞回来。
+ *
+ * 顺序：requested_at ASC —— 同一 current 若被重跑过，后面的覆盖前面（去重见服务层）。
+ */
+export function listShardBatchRuns(
+  db: DatabaseSync,
+  target: { kind: 'case'; caseId: string } | { kind: 'suite'; suiteId: string },
+  total: number,
+  excludeId: string,
+): Run[] {
+  const column = target.kind === 'case' ? 'case_id' : 'suite_id';
+  const value = target.kind === 'case' ? target.caseId : target.suiteId;
+  return all<RunRow>(
+    db,
+    `${RUN_SELECT} FROM runs
+     WHERE runs.kind = ? AND runs.${column} = ? AND runs.id != ?
+       AND json_extract(runs.options_json, '$.shard.total') = ?
+     ORDER BY runs.requested_at ASC, runs.id ASC LIMIT 64`,
+    [target.kind, value, excludeId, total],
+  ).map(mapRun);
+}
+
+/** 某 run 的 blob 产物路径（分片合并输入的证据；没有则空数组） */
+export function listBlobArtifactPaths(db: DatabaseSync, runId: string): string[] {
+  return all<{ rel_path: string }>(
+    db,
+    "SELECT rel_path FROM artifacts WHERE run_id = ? AND rel_path LIKE '%blob-report/%' AND lower(rel_path) LIKE '%.zip' ORDER BY rel_path ASC",
+    [runId],
+  ).map((row) => row.rel_path);
 }
 
 export function listQueuedRuns(db: DatabaseSync): { id: string; requestedAt: string }[] {

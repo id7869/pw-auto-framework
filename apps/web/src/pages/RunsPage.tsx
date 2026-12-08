@@ -14,6 +14,7 @@ import { RUN_STATUS_LABELS } from '../lib/labels.ts';
 import { hrefForRun } from '../lib/hash-router.ts';
 import { AuthBadges } from '../components/AuthBadges.tsx';
 import { RunDialog } from '../components/RunDialog.tsx';
+import { SelectionBadge, selectionIsSubset } from '../components/RunFlaky.tsx';
 import {
   ConfirmButton,
   EmptyState,
@@ -30,6 +31,73 @@ const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: '', label: '全部状态' },
   ...(Object.entries(RUN_STATUS_LABELS) as [RunStatus, string][]).map(([value, label]) => ({ value, label })),
 ];
+
+/**
+ * 列表行的择跑标记（t12 F1）：与运行详情共用同一个 SelectionBadge —— 口径一致，
+ * 避免「列表页看不出这次只跑了子集」。只有真子集才出现；全量运行保持安静（不加「全量」噪音）。
+ */
+export function RunSelectionTag({ run }: { run: Pick<Run, 'options'> }) {
+  return selectionIsSubset(run.options.selection) ? <SelectionBadge selection={run.options.selection} /> : null;
+}
+
+/**
+ * 运行记录表的一行。导出是为了让「列表页有择跑标记」可被渲染测试覆盖
+ * （页面级 SSR 只渲染加载/空态，拿不到数据行）。
+ */
+export function RunListRow({
+  run,
+  caseLabel,
+  suiteLabel,
+  onCancel,
+}: {
+  run: Run;
+  caseLabel: string;
+  suiteLabel: string;
+  onCancel: (run: Run) => void;
+}) {
+  const cancellable = run.status === 'queued' || run.status === 'running';
+  return (
+    <tr>
+      <td>
+        <a href={hrefForRun(run.id)} className="strong-link mono">
+          {shortId(run.id, 14)}
+        </a>
+        <div className="muted cell-sub">{run.kind === 'case' ? '用例运行' : '套件运行'}</div>
+      </td>
+      <td className="wrap">
+        {run.kind === 'case' ? caseLabel : suiteLabel}
+        {run.datasetId ? <div className="muted mono break-all cell-sub">数据集 {run.datasetId}</div> : null}
+      </td>
+      <td>
+        <StatusPill status={run.status} /> <RunSelectionTag run={run} />
+        <AuthBadges plan={run.auth} />
+        {run.queuePosition !== null ? <div className="muted">排队位次 {run.queuePosition}</div> : null}
+        {run.cancelRequestedAt && cancellable ? <div className="field-warning">已请求取消</div> : null}
+      </td>
+      <td>
+        通过 {run.stats?.expected ?? 0} · 失败 {run.stats?.unexpected ?? 0} · flaky {run.stats?.flaky ?? 0} · 跳过{' '}
+        {run.stats?.skipped ?? 0}
+      </td>
+      <td>{runDurationMs(run) > 0 ? `${String(Math.round(runDurationMs(run) / 1000))} 秒` : '—'}</td>
+      <td>{formatDateTime(run.requestedAt)}</td>
+      <td>
+        <div className="row-actions">
+          <a className="button button-small" href={hrefForRun(run.id)}>
+            详情
+          </a>
+          {cancellable && !run.cancelRequestedAt ? (
+            <ConfirmButton
+              label="取消"
+              question={`取消运行 ${shortId(run.id)}？已产出的结果会保留。`}
+              confirmLabel="确认取消"
+              onConfirm={() => onCancel(run)}
+            />
+          ) : null}
+        </div>
+      </td>
+    </tr>
+  );
+}
 
 export function RunsPage() {
   const api = useApi();
@@ -218,50 +286,15 @@ export function RunsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {runs.items.map((run) => {
-                    const cancellable = run.status === 'queued' || run.status === 'running';
-                    return (
-                      <tr key={run.id}>
-                        <td>
-                          <a href={hrefForRun(run.id)} className="strong-link mono">
-                            {shortId(run.id, 14)}
-                          </a>
-                          <div className="muted cell-sub">{run.kind === 'case' ? '用例运行' : '套件运行'}</div>
-                        </td>
-                        <td className="wrap">
-                          {run.kind === 'case' ? caseName(run.caseId) : suiteName(run.suiteId)}
-                          {run.datasetId ? <div className="muted mono break-all cell-sub">数据集 {run.datasetId}</div> : null}
-                        </td>
-                        <td>
-                          <StatusPill status={run.status} />{' '}
-                      <AuthBadges plan={run.auth} />
-                          {run.queuePosition !== null ? <div className="muted">排队位次 {run.queuePosition}</div> : null}
-                          {run.cancelRequestedAt && cancellable ? <div className="field-warning">已请求取消</div> : null}
-                        </td>
-                        <td>
-                          通过 {run.stats?.expected ?? 0} · 失败 {run.stats?.unexpected ?? 0} · flaky {run.stats?.flaky ?? 0} · 跳过{' '}
-                          {run.stats?.skipped ?? 0}
-                        </td>
-                        <td>{runDurationMs(run) > 0 ? `${String(Math.round(runDurationMs(run) / 1000))} 秒` : '—'}</td>
-                        <td>{formatDateTime(run.requestedAt)}</td>
-                        <td>
-                          <div className="row-actions">
-                            <a className="button button-small" href={hrefForRun(run.id)}>
-                              详情
-                            </a>
-                            {cancellable && !run.cancelRequestedAt ? (
-                              <ConfirmButton
-                                label="取消"
-                                question={`取消运行 ${shortId(run.id)}？已产出的结果会保留。`}
-                                confirmLabel="确认取消"
-                                onConfirm={() => cancelRun(run)}
-                              />
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {runs.items.map((run) => (
+                    <RunListRow
+                      key={run.id}
+                      run={run}
+                      caseLabel={caseName(run.caseId)}
+                      suiteLabel={suiteName(run.suiteId)}
+                      onCancel={(target) => void cancelRun(target)}
+                    />
+                  ))}
                 </tbody>
               </table>
             </TableWrap>

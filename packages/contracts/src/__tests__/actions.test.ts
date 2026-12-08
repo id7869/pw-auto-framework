@@ -52,8 +52,17 @@ describe('contracts/actions 动作表完整性', () => {
     expect(new Set(STEP_ACTIONS).size).toBe(STEP_ACTIONS.length);
   });
 
-  it('v2 新增动作只追加在尾部：末位是 elementScreenshot（v1 前缀与顺序不动）', () => {
-    expect(STEP_ACTIONS[STEP_ACTIONS.length - 1]).toBe('elementScreenshot');
+  it('新增动作只追加在尾部：v2 末位 elementScreenshot 之后是 P1 时钟族（v1 前缀与顺序不动）', () => {
+    // 追加顺序锁定：v1 18 → v2 增量（末位 elementScreenshot）→ P1 page.clock 动作族（末位 clockResume）
+    expect(STEP_ACTIONS[STEP_ACTIONS.length - 1]).toBe('clockResume');
+    expect(STEP_ACTIONS.slice(-6)).toEqual([
+      'elementScreenshot',
+      'clockInstall',
+      'clockFastForward',
+      'clockRunFor',
+      'clockPauseAt',
+      'clockResume',
+    ]);
     expect(STEP_ACTIONS_V1).toHaveLength(18);
     expect(STEP_ACTIONS.slice(0, 18)).toEqual([...STEP_ACTIONS_V1]);
     expect(ACTION_META.elementScreenshot).toMatchObject({ group: '取证', target: 'required', targetKind: 'locator' });

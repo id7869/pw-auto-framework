@@ -9,7 +9,7 @@
 export const STEP_META_GENERATED_FROM = "packages/contracts/src/actions.ts + target.ts";
 
 /** 元数据指纹（sha256）：contracts 动作/定位器元数据变化即变化 */
-export const STEP_META_FINGERPRINT = "sha256:66bfdaaebb4789be4441d7e51a6de3cc0b9d352ce1a640ead8183c4dd3c34475";
+export const STEP_META_FINGERPRINT = "sha256:7ea2e48d57f48bfcca6a4641e9fd95564605fd482bb270aacb6f6679a493341c";
 
 /** v1 的 18 个动作（顺序冻结，是 STEP_ACTIONS 的前缀） */
 export const STEP_ACTIONS_V1 = [
@@ -108,6 +108,11 @@ export const STEP_ACTIONS = [
   "pdf",
   "apiRequest",
   "elementScreenshot",
+  "clockInstall",
+  "clockFastForward",
+  "clockRunFor",
+  "clockPauseAt",
+  "clockResume",
 ] as const;
 
 /** 动作分组（与 contracts 一致） */
@@ -182,6 +187,9 @@ export const STEP_FIELD_NAMES = [
   "x",
   "y",
   "targetTo",
+  "isoTime",
+  "ms",
+  "fixed",
 ] as const;
 
 /** v1 的 8 个定位族 */
@@ -261,7 +269,7 @@ export interface WebActionFieldRule {
   readonly maxLength?: number;
   readonly min?: number;
   readonly max?: number;
-  readonly format?: 'absoluteUrl';
+  readonly format?: 'absoluteUrl' | 'isoDateTime';
   /** 对象字段的键名模式（正则源码；semantic.args 用） */
   readonly keyPattern?: string;
   readonly note?: string;
@@ -1157,5 +1165,60 @@ export const ACTION_META: Readonly<Record<WebStepAction, WebActionMeta>> = {
     fields: [
       { name: "fullPage", note: "官方 locator.screenshot 无此选项：automation 告警忽略" },
     ],
+  },
+  // ── 仿真 ────────────────────────
+  clockInstall: {
+    action: "clockInstall",
+    label: "安装页面时钟",
+    group: "仿真",
+    target: "none",
+    targetKind: "page",
+    official: "page.clock.install({ time }) / page.clock.setFixedTime(time)",
+    fields: [
+      { name: "isoTime", maxLength: 64, format: "isoDateTime", note: "可选：起算时间（ISO-8601，带 Z 或 ±HH:MM）；缺省=安装后从当前时间开始走" },
+      { name: "fixed", note: "true=时间冻结在 isoTime（等价官方 setFixedTime），此时 isoTime 必填" },
+    ],
+  },
+  clockFastForward: {
+    action: "clockFastForward",
+    label: "快进时钟",
+    group: "仿真",
+    target: "none",
+    targetKind: "page",
+    official: "page.clock.fastForward(ms)",
+    fields: [
+      { name: "ms", required: true, min: 0, max: 31536000000, note: "毫秒，0..365 天；只收数字，不收函数或 \"30:00\" 这类字符串时长" },
+    ],
+  },
+  clockRunFor: {
+    action: "clockRunFor",
+    label: "推进时钟（触发定时器）",
+    group: "仿真",
+    target: "none",
+    targetKind: "page",
+    official: "page.clock.runFor(ms)",
+    fields: [
+      { name: "ms", required: true, min: 0, max: 31536000000, note: "毫秒，0..365 天；推进并触发期间到点的定时器" },
+    ],
+  },
+  clockPauseAt: {
+    action: "clockPauseAt",
+    label: "暂停在指定时间",
+    group: "仿真",
+    target: "none",
+    targetKind: "page",
+    official: "page.clock.pauseAt(time)",
+    fields: [
+      { name: "isoTime", required: true, maxLength: 64, format: "isoDateTime", note: "ISO-8601，带 Z 或 ±HH:MM 偏移" },
+    ],
+  },
+  clockResume: {
+    action: "clockResume",
+    label: "恢复时钟",
+    group: "仿真",
+    target: "none",
+    targetKind: "page",
+    official: "page.clock.resume()",
+    fields: [],
   },
 };

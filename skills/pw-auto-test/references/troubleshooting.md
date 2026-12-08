@@ -91,3 +91,79 @@ node scripts/agent-loop.mjs --scenario=full --base-url=http://127.0.0.1:4174/
 | 语义改了但运行还是旧行为 | 接受新版本后**新 run** 才生效；历史 run 用快照复现 |
 | 语义内失败 vs 用例失败 | 首个失败步骤在语义内部（`attempts[].steps[]` 树）→改语义；`SEMANTIC_PARAM_MISSING`/断言值不符→改用例实参 |
 | `AUTH_*` 失败 | 不是断言问题：按 `references/auth-profiles.md §5` 处置（刷新档案/改 setup 策略），不要改断言 |
+
+## 9. 四个「看着像故障、其实是既定口径」的现象
+
+> 定位顺序固定：先读 `GET /api/v1/runs/{runId}` 的 `diagnostics.warnings` → 再看 `artifacts` 索引 → 最后才怀疑代码。
+> 下面四条都**不要**靠改断言/改代码去「修」：先确认它是口径还是缺陷。
+
+| # | 症状 | 定位（看什么） | 处置 |
+|---|---|---|---|
+| ① | 失败 run 有 `evidence.zip`，解包后 `console.txt` 只有 **19 字节** | 内容就是 `(no console output)` —— 本次页面**没有任何 console 输出**时写的是显式占位（产物契约要求 `sizeBytes > 0`，空文件本身才是缺陷） | **正常，不是截断**。证据包只在失败/超时用例产出，`aria.yml`/`console.txt`/`network.json`/`manifest.json` 四条恒非空；aria 抓不到访问树时同理写 `# (empty aria snapshot)` |
+| ② | 分片 run **没有** `merged-html-report` 产物，但 `run.mergedPartial = true` | `diagnostics.warnings` 里所有以「分片合并」开头的行：缺片 / 合并失败 / 未解析到官方 CLI / 报告文件未落在运行工作区 | 按 warning 逐条处理（§9.2）；**不要改判分片状态** —— 分片自己的 JSON 才是结果来源，统一报告只是汇总；缺片就补齐后**重跑收口片**触发合并 |
+| ③ | `shard 2/2` 的 run 出现「**0 项**」或 `ENGINE_ERROR` | 0 项：`warnings` 含「本分片（x/y）没有成员：用例数 N < 分片数 M，未调用引擎」；`ENGINE_ERROR`：把官方 `--shard` 透传给了「一次调用只含 1 个 test」的逐调用 | 官方 shard 是**按测试文件**分片，本框架是**逐用例/逐行一次引擎调用** → **不要给引擎传 shard**。成员少就减小 `shard.total`；切分一律走 api 层（§9.3） |
+| ④ | 验证命令接了 `tail`/`head` 管道（`cmd \| tail`），明明失败却退出 0（假绿） | 管道退出码取的是**最后一个命令**（`tail`/`head` 恒 0）；`$?` 看着是 0，真实命令其实已经失败 | 用 `PIPESTATUS` 取管道首段，或不用管道，或 `set -o pipefail`（§9.4） |
+
+### 9.1 证据包里的 `console.txt` 只有 19 字节（①）
+
+```bash
+RUN=run_xxx
+# 证据包只在失败 run 上出现；先确认是哪个条目、多大
+curl -s "$API/api/v1/runs/$RUN/artifacts?kind=evidence-bundle&limit=100" \
+  | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).data.items.map(a=>a.fileName+':'+a.sizeBytes).join('\\n')"
+```
+
+- 19 字节 == `(no console output)`（恰好 19 个 ASCII 字符）：说明该用例页面上**没有 console 输出**，不是采集失败。
+- 采不到 aria 时是 `# (empty aria snapshot)`，同样不是空文件；两个占位都由框架注入的证据 fixture 写入。
+- 真要排查「console 有没有输出」，就读这行文本 + 核对用例的 console 采集范围，而不是去改断言。
+
+### 9.2 分片没有统一报告但 `mergedPartial=true`（②）
+
+```bash
+RUN=run_xxx
+curl -s "$API/api/v1/runs/$RUN" \
+  | node -pe "const r=JSON.parse(require('fs').readFileSync(0,'utf8')).data; ['mergedPartial='+r.mergedPartial, 'shards='+(r.shards||[]).map(s=>s.current+'/'+s.total+':'+s.status).join(','), r.diagnostics.warnings.join('\\n')].join('\\n')"
+```
+
+常见 warning 与含义：
+
+| warning 片段 | 含义 / 处置 |
+|---|---|
+| 「分片合并不完整：分片 x/y 未跑绿（没有可合并的完整 blob）」 | 有分片没跑绿或根本没跑：补齐缺失分片后重跑**收口片**；各分片状态不变 |
+| 「分片合并跳过：未解析到官方 CLI 入口」 | `meta.versions.playwrightSource` 不是 `cli`：先修依赖（见 §2），再重跑收口片 |
+| 「分片合并：统一 HTML 报告已生成（N 个文件）但**未登记任何产物**，当前不可下载」 | 报告落在运行工作区之外或目录为空：登记与下载同源，登不上就不承诺可下载 |
+| 「分片合并未产出统一 HTML（status=…）」 | 合并器失败/超时：看同批 blob 是否齐全，必要时重跑收口片 |
+
+- 合并**在收口片终态之前同步执行**，所以「run 已终态但没报告」只会出现在**失败/缺片**场景，不会是「还在后台跑」。
+- 失败/跳过时框架会**清掉本次输出目录**（避免上一轮残留的 `index.html` 被当成这次的产物）；因此不要手工往 `merged-report/` 里塞文件。
+- 取统一报告：`GET /api/v1/runs/{runId}/artifacts?kind=merged-html-report&limit=100`（产物列表默认 20 条、按创建时间升序，产物多时报告在最后一页）。
+
+### 9.3 分片出现「0 项」或 `ENGINE_ERROR`（③）
+
+| 现象 | 真实原因 | 处置 |
+|---|---|---|
+| 该分片 `stats` 全 0、`status=passed`、`exitCode=0`，`warnings` 含「本分片（x/y）没有成员」 | 成员数 < 分片数：**合法空片**，按 0 项通过收口，不调引擎 | **不是故障**。减小 `shard.total` 或增加成员；空片不代表「全绿」 |
+| `status=error`、`error.code=ENGINE_ERROR` | 把官方 `--shard` 写进了**逐调用** config：官方按**测试文件**分片，一次调用只有 1 个 test，`2/2` 会选中 0 项（`run.diagnostics.command[]` 里能直接看到带的 `--shard` 参数） | 去掉官方 `--shard`：`options.shard` 只用于 **api 层切成员**（框架默认走这条路径），不要自建批模式硬透传 |
+
+- 判断口径：`run.shards[]` 里该片 `status=missing`/`failed` 才需要补跑；`passed` + 0 项属空片。
+- 一批怎么算：同 target + 同 `shard.total` + `current` 覆盖 `1..total`。
+
+### 9.4 退出码假绿：管道 `tail` 恒 0（④）
+
+```bash
+# ❌ 假绿：$? 取的是 tail 的退出码，永远 0
+pnpm -r run test:unit | tail -n 20
+
+# ✅ PIPESTATUS：取管道第一段的真实退出码（必须在管道后**紧接着**读，中间别插命令）
+pnpm -r run test:unit | tail -n 20; echo "exit=${PIPESTATUS[0]}"
+
+# ✅ 不用管道：日志落盘，退出码直接可得
+pnpm -r run test:unit >>/tmp/unit.log 2>&1; echo "exit=$?"
+
+# ✅ 既要屏幕输出又要真退出码
+set -o pipefail
+pnpm -r run test:unit 2>&1 | tee /tmp/unit.log; echo "exit=$?"
+```
+
+- 门禁（类型检查 / 单测 / 构建 / 生成物 `--check` / e2e）的 **0 必须这样取**；管道 `tail` 得到的 0 **不能**当放行证据。
+- 本 skill 的命令都在 bash（Windows 上是 MSYS bash）下跑，`PIPESTATUS` 与 `pipefail` 都可用；PowerShell 里对应的是 `$LASTEXITCODE`（不是 `$?`）。

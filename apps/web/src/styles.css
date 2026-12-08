@@ -2021,3 +2021,99 @@ textarea.input {
 .step-group-badge {
   margin-left: 0.5rem;
 }
+
+/* ── v3：失败诊断 / 证据包 / 基线变更呈现 ─────────────────────────── */
+.diagnosis-cell {
+  min-width: 150px;
+}
+
+.diagnosis-box > summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.diagnosis-detail {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.diagnosis-actions {
+  margin: 0.2em 0;
+  padding-left: 1.3em;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.diagnosis-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diagnosis-counts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.evidence-groups,
+.baseline-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.evidence-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.evidence-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.evidence-part {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.evidence-part h4 {
+  margin: 0;
+  font-size: 0.86rem;
+}
+
+.evidence-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+

@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { ARTIFACT_CONTENT_TYPES } from '@pw-auto/contracts';
 import { AutomationError } from '../errors.ts';
 import { ProcessRegistry, runProcess } from '../process/process-tree.ts';
 import { resolvePlaywrightCli } from '../playwrightCli.ts';
@@ -123,7 +124,8 @@ function contentTypeForExt(ext: string): string {
       return 'application/json';
     case '.yml':
     case '.yaml':
-      return 'application/yaml';
+      // t8-F2：YAML 类产物同样以 contracts 为唯一来源（text/yaml），不另立 application/yaml
+      return ARTIFACT_CONTENT_TYPES['snapshot'];
     case '.md':
       return 'text/markdown';
     case '.html':

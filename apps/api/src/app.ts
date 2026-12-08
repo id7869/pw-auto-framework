@@ -26,6 +26,9 @@ import { registerSurfaceRoutes } from './routes/surfaces.ts';
 import { registerSuiteRoutes } from './routes/suites.ts';
 import { registerSystemRoutes } from './routes/systems.ts';
 import { createConsoleLogger, createServices, type AppServices, type Logger } from './services/container.ts';
+import type { ResolveProbe } from './services/resolve-check.ts';
+import type { ResolveCheckCache } from './services/resolve-cache.ts';
+import type { ShardMergeExecutor } from './services/shard-merge.ts';
 
 export interface AppOptions {
   /** 显式配置（测试用临时 dataDir）；缺省按环境变量加载 */
@@ -41,6 +44,12 @@ export interface AppOptions {
   playwrightCliPath?: string;
   /** 覆盖 CORS 白名单（默认取 config.corsOrigins） */
   corsOrigins?: readonly string[];
+  /** v3：注入定位预检探针（单测用；缺省按 PW_RESOLVE_CHECK_BROWSER 装配，默认开启） */
+  resolveProbe?: ResolveProbe;
+  /** t13：注入预检结果缓存（单测用 TTL/时钟覆盖；缺省 10 分钟） */
+  resolveCache?: ResolveCheckCache;
+  /** P1（plan §4.6）：注入分片合并执行器（单测注入 fake，不 spawn 官方 CLI） */
+  mergeExecutor?: ShardMergeExecutor;
 }
 
 export interface Application {
@@ -78,6 +87,9 @@ export function createApplication(options: AppOptions = {}): Application {
     surfaces: options.surfaces,
     logger,
     ...(options.playwrightCliPath === undefined ? {} : { playwrightCliPath: options.playwrightCliPath }),
+    ...(options.resolveProbe === undefined ? {} : { resolveProbe: options.resolveProbe }),
+    ...(options.resolveCache === undefined ? {} : { resolveCache: options.resolveCache }),
+    ...(options.mergeExecutor === undefined ? {} : { mergeExecutor: options.mergeExecutor }),
   });
 
   const router = new Router();

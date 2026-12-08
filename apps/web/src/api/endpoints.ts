@@ -30,6 +30,7 @@ import type {
   DatasetCreateInput,
   DatasetRow,
   DatasetRowInput,
+  FlakySummary,
   Health,
   ItemOutcomeValue,
   McpCallResult,
@@ -44,6 +45,7 @@ import type {
   PageResult,
   ParityReport,
   Run,
+  RunBaselineChangeList,
   RunCreateRequest,
   RunItem,
   RunStatus,
@@ -497,6 +499,25 @@ export class Api {
   /** 产物内容地址：只能按已登记产物 id 访问（§5.5），禁止拼路径 */
   artifactContentUrl(runId: string, artifactId: string): string {
     return this.client.buildUrl(`/api/v1/runs/${seg(runId)}/artifacts/${seg(artifactId)}/content`);
+  }
+
+  /**
+   * v3：基线变更台账（只读）。契约包未把该字段并入 Run，后端以独立端点暴露；
+   * 旧后端没有该路由时返回 404，面板据此给空态而不是报错。
+   */
+  listRunBaselineChanges(runId: string): Promise<ApiResult<RunBaselineChangeList>> {
+    return this.client.get<RunBaselineChangeList>(`/api/v1/runs/${seg(runId)}/baseline-changes`);
+  }
+
+  /**
+   * P1（§4.8）：flaky 台账读视图 —— 本次 flaky 明细 + 近 N 次 run 的用例榜/步骤榜 + 预算判定。
+   * 与 run 契约分离（Run 是 .strict()，不装台账）；旧后端没有该路由时返回 404，
+   * 面板据此给中性空态而不是报错。window 缺省不传，交给后端默认值（10）。
+   */
+  getRunFlakySummary(runId: string, window?: number): Promise<ApiResult<FlakySummary>> {
+    return this.client.get<FlakySummary>(`/api/v1/runs/${seg(runId)}/flaky-summary`, {
+      query: window === undefined ? {} : { window },
+    });
   }
 
   /** SSE 可选端点；未实现时后端返回 501，前端退回轮询（§0.4） */

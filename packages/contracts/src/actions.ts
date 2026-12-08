@@ -109,6 +109,13 @@ export const STEP_ACTIONS = [
   'apiRequest',
   // v2 增量：元素截图（target 必填；整页截图仍是 screenshot，见 t9 的语义裁定）
   'elementScreenshot',
+  // P1 增量（plan §4.10）：page.clock 动作族 —— 安装 / 快进 / 推进 / 暂停到指定时间 / 恢复；
+  // 参数只收 ISO 时间或毫秒，**不收函数**（官方 clock API 收回调的那部分刻意不开结构化入口）
+  'clockInstall',
+  'clockFastForward',
+  'clockRunFor',
+  'clockPauseAt',
+  'clockResume',
 ] as const;
 
 export type StepAction = (typeof STEP_ACTIONS)[number];
@@ -138,6 +145,13 @@ export type ActionGroup = (typeof ACTION_GROUPS)[number];
 /** strictMode：显式声明 strict mode 处理方式（严格 / 取首个 / 取最后一个） */
 export const STRICT_MODES = ['strict', 'first', 'last'] as const;
 export type StrictMode = (typeof STRICT_MODES)[number];
+
+/**
+ * 时钟毫秒参数上限（plan §4.10）：365 天。
+ * 为什么设上限：官方 fastForward/runFor 收 number（毫秒），但没人会「快进十年」；
+ * 给一个明确上界既是契约边界，也能挡住把秒当毫秒传的常见误用（如 86400 想说 1 天，实际 86.4 秒）。
+ */
+export const CLOCK_MAX_MS = 31536000000;
 
 /** 步骤可携带的字段名（与 step.ts 的 stepSchema 一一对应，单测会断言二者不漏） */
 export const STEP_FIELD_NAMES = [
@@ -188,6 +202,10 @@ export const STEP_FIELD_NAMES = [
   'x',
   'y',
   'targetTo',
+  // P1 增量（plan §4.10 时钟族）：ISO 时间 / 毫秒 / 冻结开关
+  'isoTime',
+  'ms',
+  'fixed',
 ] as const;
 
 export type StepFieldName = (typeof STEP_FIELD_NAMES)[number];
@@ -201,8 +219,11 @@ export interface ActionFieldRule {
   readonly maxLength?: number;
   readonly min?: number;
   readonly max?: number;
-  /** absoluteUrl：必须是 http/https 绝对地址（含 {{列}} 变量时延到运行时校验） */
-  readonly format?: 'absoluteUrl';
+  /**
+   * absoluteUrl：必须是 http/https 绝对地址（含 {{列}} 变量时延到运行时校验）；
+   * isoDateTime：必须是带时区偏移的 ISO-8601 时间（plan §4.10 时钟族）
+   */
+  readonly format?: 'absoluteUrl' | 'isoDateTime';
   /** 对象字段的键名模式（semantic.args 用） */
   readonly keyPattern?: RegExp;
   /** 中文提示，用于错误信息补充 */
@@ -223,10 +244,24 @@ export interface ActionMeta {
   readonly fields: readonly ActionFieldRule[];
   /** 「至少给一个」的字段组（如 expectURL 的 url 或 value） */
   readonly requireAny?: readonly (readonly StepFieldName[])[];
+  /** 条件必填（如 clockInstall 的 fixed=true 时必须给 isoTime）；缺省 = 无条件必填 */
+  readonly requireWhen?: readonly ActionConditionalRequirement[];
   /** 官方 API 签名（必须真实存在，见 packages/contracts/src/parity.ts） */
   readonly official: string;
   /** 是否为断言动作（断言动作一律支持 soft） */
   readonly soft?: boolean;
+}
+
+/**
+ * 条件必填规则（元数据驱动，不在 step.ts 里写动作专属 if）：
+ * 当 `when` 字段等于 `equals` 时，`require` 里的字段必填。
+ */
+export interface ActionConditionalRequirement {
+  readonly when: StepFieldName;
+  readonly equals: string | number | boolean;
+  readonly require: readonly StepFieldName[];
+  /** 中文提示，用于错误信息补充 */
+  readonly note?: string;
 }
 
 const f = (name: StepFieldName, extra: Omit<ActionFieldRule, 'name'> = {}): ActionFieldRule => ({ name, ...extra });
@@ -246,7 +281,7 @@ function meta(
   targetKind: ActionMeta['targetKind'],
   official: string,
   fields: readonly ActionFieldRule[] = [],
-  extra: Pick<ActionMeta, 'requireAny'> = {},
+  extra: Pick<ActionMeta, 'requireAny' | 'requireWhen'> = {},
 ): ActionMeta {
   return { action, label, group, target, targetKind, official, fields, ...extra };
 }
@@ -506,6 +541,22 @@ export const ACTION_META: Readonly<Record<StepAction, ActionMeta>> = {
     f('semanticId', { required: true, minLength: 1, maxLength: 160 }),
     f('args', { keyPattern: /^[A-Za-z_][A-Za-z0-9_]{0,63}$/, note: '实参映射：键为安全标识符，值可含 {{列}}' }),
   ]),
+  // ------------------------------------------------------- 时钟（plan §4.10）
+  // 官方 page.clock 只收 ISO 时间 / 毫秒；这里刻意不开放收函数的那部分 API（clock.setSystemTime(Date) 之类）。
+  clockInstall: meta('clockInstall', '安装页面时钟', '仿真', 'none', 'page', 'page.clock.install({ time }) / page.clock.setFixedTime(time)', [
+    f('isoTime', { maxLength: 64, format: 'isoDateTime', note: '可选：起算时间（ISO-8601，带 Z 或 ±HH:MM）；缺省=安装后从当前时间开始走' }),
+    f('fixed', { note: 'true=时间冻结在 isoTime（等价官方 setFixedTime），此时 isoTime 必填' }),
+  ], { requireWhen: [{ when: 'fixed', equals: true, require: ['isoTime'], note: '固定时间必须给 isoTime' }] }),
+  clockFastForward: meta('clockFastForward', '快进时钟', '仿真', 'none', 'page', 'page.clock.fastForward(ms)', [
+    f('ms', { required: true, min: 0, max: CLOCK_MAX_MS, note: '毫秒，0..365 天；只收数字，不收函数或 "30:00" 这类字符串时长' }),
+  ]),
+  clockRunFor: meta('clockRunFor', '推进时钟（触发定时器）', '仿真', 'none', 'page', 'page.clock.runFor(ms)', [
+    f('ms', { required: true, min: 0, max: CLOCK_MAX_MS, note: '毫秒，0..365 天；推进并触发期间到点的定时器' }),
+  ]),
+  clockPauseAt: meta('clockPauseAt', '暂停在指定时间', '仿真', 'none', 'page', 'page.clock.pauseAt(time)', [
+    f('isoTime', { required: true, maxLength: 64, format: 'isoDateTime', note: 'ISO-8601，带 Z 或 ±HH:MM 偏移' }),
+  ]),
+  clockResume: meta('clockResume', '恢复时钟', '仿真', 'none', 'page', 'page.clock.resume()'),
 };
 
 /** 22 条断言动作（顺序与 STEP_ACTIONS 内一致；单测断言恰好 22 条且都支持 soft） */

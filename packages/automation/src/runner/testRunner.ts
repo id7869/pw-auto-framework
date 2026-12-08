@@ -16,6 +16,7 @@ import path from 'node:path';
 import type {
   CaseSnapshot,
   CompileResult,
+  EngineErrorLocation,
   EngineRunContext,
   EngineRunItem,
   EngineRunOptions,
@@ -23,6 +24,7 @@ import type {
   EngineRunResult,
   EngineRunStats,
   EngineRunStatus,
+  EngineRunStep,
   EnvironmentFingerprint,
   PlaywrightInfo,
   ResolvedEngineRunOptions,
@@ -39,8 +41,21 @@ import {
   resolvePlaywrightCli,
 } from '../playwrightCli.ts';
 import { ProcessRegistry, runProcess } from '../process/process-tree.ts';
-import { AUTH_SETUP_PROJECT_NAME, buildAuthSetupConfig, buildPlaywrightConfig } from './config.ts';
+import {
+  AUTH_SETUP_PROJECT_NAME,
+  buildAuthSetupConfig,
+  buildPlaywrightConfig,
+  shouldEmitBlobReport,
+} from './config.ts';
+import { buildTestCliArgs } from './cliArgs.ts';
+import {
+  mergeBlobReports,
+  resolveBlobDirs,
+  shouldMergeReports,
+  type MergeReportsResult,
+} from './mergeReports.ts';
 import { indexRunArtifacts, toPosixRelative } from './artifacts.ts';
+import { packageEvidenceBundles } from './evidence.ts';
 import { parseJsonReport, type ParsedJsonReport } from './jsonReport.ts';
 
 export interface PlaywrightTestRunnerOptions {
@@ -52,6 +67,36 @@ export interface PlaywrightTestRunnerOptions {
   repoNodeModules?: string | null;
   /** 默认 false；PW_HTML_REPORT=1 时额外生成 html 报告（官方 reporter）。 */
   htmlReport?: boolean;
+}
+
+/**
+ * P1（plan §4.6）：分片合并结果的暂存位。
+ * 合并发生在 run 的深层分支里，但结果要在**所有**后续出口统一补上，
+ * 所以用一个小对象当 sink，不逐个分支改 return（少碰一处就少一处回归面）。
+ */
+interface MergedResultSink {
+  fields?: Pick<EngineRunResult, 'mergedHtmlReport' | 'mergedPartial'>;
+}
+
+/** v3：spec 行号上下文（把运行期行号换算回 preview 行号） */
+interface SpecLocationContext {
+  specPath: string | null;
+  specSource: string | null;
+  /** 证据包 preamble 行数（0 = 未注入 → 不改动既有行为） */
+  lineOffset: number;
+}
+
+/**
+ * 最外层「失败且内部也有失败子步骤」的步骤标题（语义父步骤的稳定标识）。
+ * 与 apps/api glue 层（caseRunItems → attachEnclosingStepLocations）同一口径，
+ * 用于在官方报告缺 location 时补位；此处补出的行号已是 preview 坐标。
+ */
+function enclosingFailedStepTitle(steps: readonly EngineRunStep[] | undefined): string | null {
+  for (const step of steps ?? []) {
+    const children = step.steps ?? [];
+    if (step.error !== null && children.some((child) => child.error !== null)) return step.title;
+  }
+  return null;
 }
 
 /** 编译期 row 上下文：只有编译器确实生成的数据行才允许被 JSON 解析器识别为 row。 */
@@ -284,6 +329,18 @@ export class PlaywrightTestRunner {
    * 不向上抛异常（除非调用方参数完全非法导致无法构造 result，本实现也做了兜底）。
    */
   async run(request: EngineRunRequest, ctx: EngineRunContext): Promise<EngineRunResult> {
+    // P1（plan §4.6）：分片合并信息在深层分支里产生，这里统一补到最终结果上（不改任何既有分支语义）。
+    const mergedSink: MergedResultSink = {};
+    const result = await this.executeRun(request, ctx, mergedSink);
+    return mergedSink.fields === undefined ? result : { ...result, ...mergedSink.fields };
+  }
+
+  /** run 的实际执行体（P1 起由 run 包一层，只负责把分片合并结果补到出口）。 */
+  private async executeRun(
+    request: EngineRunRequest,
+    ctx: EngineRunContext,
+    mergedSink: MergedResultSink,
+  ): Promise<EngineRunResult> {
     const startedAt = Date.now();
     const warnings: string[] = [];
     let options: ResolvedEngineRunOptions;
@@ -365,6 +422,9 @@ export class PlaywrightTestRunner {
     const stdoutLogPath = path.join(logsDir, 'stdout.log');
     const stderrLogPath = path.join(logsDir, 'stderr.log');
     const htmlReportDir = this.options.htmlReport === true ? path.join(workspaceDir, 'playwright-report') : undefined;
+    // v3/t8-F6：blob reporter 只在分片（shard.total > 1）或显式要求时开；
+    // 单项目 run 不产 blob-report/report.zip，产物清单与 v2 保持一致。
+    const blobReportDir = shouldEmitBlobReport(options) ? path.join(workspaceDir, 'blob-report') : undefined;
 
     let cliPath = '';
     let command: string[] = [];
@@ -455,8 +515,9 @@ export class PlaywrightTestRunner {
       }
 
       // 1) 编译（纯内存） → 2) 落盘 spec/config
+      // v3：证据包 fixture 由编译器内联到业务规格（失败用例才采集；code 模式/setup 不注入）
       ctx.onPhase('compile');
-      const compiled = await compileCaseSnapshot(request.caseSnapshot);
+      const compiled = await compileCaseSnapshot(request.caseSnapshot, { evidence: options.evidence });
       if (!compiled.ok || compiled.specSource === null || compiled.specFileName === null) {
         const first = compiled.errors[0];
         return buildError(first?.code ?? 'INVALID_STEP', first?.message ?? '用例编译失败', {
@@ -465,6 +526,8 @@ export class PlaywrightTestRunner {
       }
       warnings.push(...compiled.warnings.map((warning) => warning.message));
       if (compiled.errors.length > 0) warnings.push(...compiled.errors.map((error) => error.message));
+      // v3：证据包 preamble 行数（0 = 未注入）；运行期行号回填时统一减掉该偏移，与 preview 对齐。
+      const specLineOffset = compiled.specLineOffset ?? 0;
       // 把编译期 itemKeys/行号传入 JSON 解析器：只认编译器确实生成的数据行标记，
       // 避免 case 名或 code 模式标题里自带 [row:N] 时被误判为 row。
       const expectedRows: ExpectedRowContext = {
@@ -484,12 +547,18 @@ export class PlaywrightTestRunner {
         outputDir: testResultsDir,
         reportPath,
         ...(htmlReportDir === undefined ? {} : { htmlReportDir }),
+        ...(blobReportDir === undefined ? {} : { blobReportDir }),
         ...(options.auth === undefined ? {} : { auth: options.auth }),
         options,
       });
       await fs.writeFile(generated.configPath, generated.content, 'utf8');
       await this.ensurePlaywrightResolvable(workspaceDir, warnings);
-      command = [process.execPath, cliPath, 'test', '--config', generated.configPath];
+      // P1（plan §4.5）：择跑只在这里落到官方 CLI —— all/lastFailed 不产生任何参数（子集由 api 生成）。
+      command = [
+        process.execPath,
+        cliPath,
+        ...buildTestCliArgs({ configPath: generated.configPath, selection: options.selection }),
+      ];
 
       // 3) 执行官方 test
       ctx.onPhase('execute');
@@ -499,7 +568,8 @@ export class PlaywrightTestRunner {
         return buildError('RUN_TIMEOUT', `运行级超时（${options.timeoutMs}ms）在启动前已耗尽`);
       }
       ctx.logger(`执行官方 Playwright Test：${command.join(' ')}`);
-      const processResult = await runProcess(process.execPath, [cliPath, 'test', '--config', generated.configPath], {
+      // 用 command.slice(1) 执行：diagnostics.command 与实际 argv 必须逐字一致，不能各写一份。
+      const processResult = await runProcess(process.execPath, command.slice(1), {
         cwd: workspaceDir,
         timeoutMs: remaining,
         signal: ctx.signal,
@@ -522,6 +592,7 @@ export class PlaywrightTestRunner {
         command,
         specPath,
         reportPath: null as string | null,
+        specLineOffset,
         workspaceDir,
         warnings,
         playwrightVersion,
@@ -531,7 +602,11 @@ export class PlaywrightTestRunner {
       };
 
       if (processResult.aborted) {
-        const partial = await this.tryParseReport(reportPath, workspaceDir, request.caseSnapshot, warnings, expectedRows);
+        const partial = await this.tryParseReport(reportPath, workspaceDir, request.caseSnapshot, warnings, expectedRows, {
+          specPath,
+          specSource: compiled.specSource,
+          lineOffset: specLineOffset,
+        });
         return this.buildResult({
           request,
           status: 'cancelled',
@@ -545,6 +620,7 @@ export class PlaywrightTestRunner {
             stderrLogPath,
             specsDir,
             htmlReportDir,
+            warnings,
             parsed: partial,
           }),
           environment,
@@ -553,7 +629,11 @@ export class PlaywrightTestRunner {
         });
       }
       if (processResult.timedOut) {
-        const partial = await this.tryParseReport(reportPath, workspaceDir, request.caseSnapshot, warnings, expectedRows);
+        const partial = await this.tryParseReport(reportPath, workspaceDir, request.caseSnapshot, warnings, expectedRows, {
+          specPath,
+          specSource: compiled.specSource,
+          lineOffset: specLineOffset,
+        });
         return this.buildResult({
           request,
           status: 'error',
@@ -567,6 +647,7 @@ export class PlaywrightTestRunner {
             stderrLogPath,
             specsDir,
             htmlReportDir,
+            warnings,
             parsed: partial,
           }),
           environment,
@@ -583,9 +664,47 @@ export class PlaywrightTestRunner {
         return buildError('SUBPROCESS_ERROR', `官方 Playwright Test 启动失败：${processResult.spawnError}`);
       }
 
+      // P1（plan §4.6）：分片 blob → 官方 merge-reports 合并出统一 HTML（产物 kind=merged-html-report）。
+      // 合并失败/缺分片只做标注（mergedPartial），绝不改判 run 状态，也绝不动各分片自己的 json。
+      if (shouldMergeReports(options)) {
+        const remainingForMerge = options.timeoutMs - (Date.now() - startedAt);
+        if (remainingForMerge <= 0) {
+          warnings.push('分片合并跳过：运行级超时预算已耗尽（各分片 blob/json 原样保留，未生成统一 HTML）');
+          mergedSink.fields = { mergedPartial: true };
+        } else {
+          const merged: MergeReportsResult = await mergeBlobReports({
+            workspaceDir,
+            cliPath,
+            blobDirs: resolveBlobDirs(workspaceDir, options.mergeBlobDirs),
+            timeoutMs: Math.min(120_000, remainingForMerge),
+            label: `merge-reports:${request.runId}`,
+            registry: this.registry,
+            signal: ctx.signal,
+          });
+          warnings.push(...merged.warnings);
+          if (merged.status === 'merged' && merged.reportDir !== null) {
+            mergedSink.fields = {
+              mergedHtmlReport: {
+                dir: merged.reportDir,
+                files: merged.files,
+                blobCount: merged.blobCount,
+                partial: merged.partial,
+              },
+              ...(merged.partial ? { mergedPartial: true } : {}),
+            };
+          } else if (merged.partial) {
+            mergedSink.fields = { mergedPartial: true };
+          }
+        }
+      }
+
       // 4) 解析官方 JSON 报告（唯一结果来源）
       ctx.onPhase('parse');
-      const parsed = await this.tryParseReport(reportPath, workspaceDir, request.caseSnapshot, warnings, expectedRows);
+      const parsed = await this.tryParseReport(reportPath, workspaceDir, request.caseSnapshot, warnings, expectedRows, {
+        specPath,
+        specSource: compiled.specSource,
+        lineOffset: specLineOffset,
+      });
       if (parsed === null) {
         const artifacts = await this.indexArtifacts({
           workspaceDir,
@@ -594,6 +713,7 @@ export class PlaywrightTestRunner {
           stderrLogPath,
           specsDir,
           htmlReportDir,
+          warnings,
           parsed: null,
         });
         return this.buildResult({
@@ -625,6 +745,7 @@ export class PlaywrightTestRunner {
           stderrLogPath,
           specsDir,
           htmlReportDir,
+          warnings,
           parsed,
         });
         const error =
@@ -660,8 +781,30 @@ export class PlaywrightTestRunner {
           stderrLogPath,
           specsDir,
           htmlReportDir,
+          warnings,
           parsed,
         });
+        // P1 §4.6（repair-round-2）：「本分片没分到 test」是官方 shard 的正常结果 ——
+        // shard=2/2 且只有 1 个 test 时，官方退出码 0、照写 report.json 与 blob，报告里就是 0 项。
+        // 这种空分片必须记 passed，否则整次分片运行会被一个空分片拖红（分片成员由 api 切分）。
+        // 非分片 run 的 0 项守卫一个字都不放宽：仍然 ENGINE_ERROR，拒绝伪造通过。
+        const shard = options.shard;
+        if (shard !== null && shard.total > 1) {
+          const shardLabel = String(shard.current) + '/' + String(shard.total);
+          warnings.push('分片 ' + shardLabel + ' 未分到任何 test（官方 shard 语义）：本次 run 记 passed、0 项');
+          ctx.onPhase('done');
+          return this.buildResult({
+            request,
+            status: 'passed',
+            exitCode: processResult.exitCode,
+            stats: parsed.stats,
+            items: [],
+            artifacts,
+            environment,
+            reportPath,
+            diagnostics: { ...baseDiagnostics, reportPath, durationMs: Date.now() - startedAt },
+          });
+        }
         return this.buildResult({
           request,
           status: 'error',
@@ -691,6 +834,7 @@ export class PlaywrightTestRunner {
         stderrLogPath,
         specsDir,
         htmlReportDir,
+        warnings,
         parsed,
       });
 
@@ -840,6 +984,7 @@ export class PlaywrightTestRunner {
     snapshot: CaseSnapshot,
     warnings: string[],
     expectedRows: ExpectedRowContext,
+    specContext: SpecLocationContext,
   ): Promise<ParsedJsonReport | null> {
     let content: string;
     try {
@@ -864,10 +1009,56 @@ export class PlaywrightTestRunner {
         expectedRowIndexes: expectedRows.rowIndexes,
       });
       warnings.push(...parsed.warnings);
+      // v3：行号换算（减证据包 preamble）+ 缺失 location 补位，均在解析后一次性收口
+      this.alignSpecLocations(parsed.items, specContext);
       return parsed;
     } catch (error) {
       warnings.push(`JSON 报告结构不符合官方 schema：${(error as Error).message}`);
       return null;
+    }
+  }
+
+  /**
+   * v3：把「真正执行的 spec 行号」换算成 preview 行号。
+   *
+   * 证据包 fixture 会在规格顶部注入固定 preamble（EVIDENCE_FIXTURE_PREAMBLE_LINES 行），
+   * 而 /spec?preview=1 编译时不注入，两者行号正好相差 lineOffset。这里做两件事：
+   * 1) 官方报告给出的 location：行号 -= lineOffset；
+   * 2) 官方报告缺 location（expect 断言失败实测无 location/stack）：用外层 test.step 调用行补位，
+   *    口径与 apps/api glue 层一致，补出的同样是 preview 行号。
+   * lineOffset === 0（未注入证据包）时完全不动，保持既有行为。
+   */
+  private alignSpecLocations(items: readonly EngineRunItem[], context: SpecLocationContext): void {
+    if (context.lineOffset <= 0) return;
+    const lines = context.specSource === null ? null : context.specSource.split('\n');
+    const shift = (location: EngineErrorLocation): EngineErrorLocation => ({
+      ...location,
+      line: Math.max(1, location.line - context.lineOffset),
+    });
+    for (const item of items) {
+      for (const attempt of item.attempts) {
+        if (attempt.error !== null) {
+          if (attempt.error.location !== undefined) {
+            attempt.error.location = shift(attempt.error.location);
+          } else if (lines !== null && context.specPath !== null) {
+            const title = enclosingFailedStepTitle(attempt.steps);
+            if (title !== null) {
+              const needle = `test.step(${JSON.stringify(title)}`;
+              const index = lines.findIndex((line) => line.includes(needle));
+              if (index >= 0) {
+                attempt.error.location = {
+                  file: context.specPath,
+                  line: Math.max(1, index + 1 - context.lineOffset),
+                  column: 0,
+                };
+              }
+            }
+          }
+        }
+        for (const extra of attempt.errors ?? []) {
+          if (extra.location !== undefined) extra.location = shift(extra.location);
+        }
+      }
     }
   }
 
@@ -878,8 +1069,18 @@ export class PlaywrightTestRunner {
     stderrLogPath: string;
     specsDir: string;
     htmlReportDir?: string;
+    warnings: string[];
     parsed: ParsedJsonReport | null;
   }): Promise<EngineRunResult['artifacts']> {
+    // v3：先把失败用例的证据附件打包成 <workspace>/evidence/<itemKey>/evidence.zip，
+    // 再索引产物 —— 保证 evidence.zip / aria-failure 都进本次 run 的产物清单。
+    if (input.parsed !== null) {
+      const packaged = await packageEvidenceBundles({
+        workspaceDir: input.workspaceDir,
+        items: input.parsed.items,
+      });
+      input.warnings.push(...packaged.warnings);
+    }
     const indexed = await indexRunArtifacts({
       workspaceDir: input.workspaceDir,
       reportPath: input.reportPath,

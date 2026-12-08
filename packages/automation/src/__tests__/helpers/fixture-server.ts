@@ -154,6 +154,17 @@ const COOKIE_PAGE = htmlDocument(
 );
 
 /**
+ * P1 §4.10（R4）时钟页：点按钮把「当前日期」写进 #clock-out。
+ * 用官方 page.clock 安装假时钟后，这里读到的是被操纵的日期 —— 真跑回归用它断言「时间被推到未来」。
+ */
+const CLOCK_PAGE = htmlDocument(
+  '时钟页',
+  `<h1>时钟页</h1>
+<button type="button" data-testid="read-clock" onclick="document.querySelector('#clock-out').textContent = new Date().toISOString().slice(0, 10)">读取日期</button>
+<div data-testid="clock-out" id="clock-out"></div>`,
+);
+
+/**
  * Chromium 的「不安全端口」黑名单（net::ERR_UNSAFE_PORT）。
  * 随机端口一旦落在这里 page.goto 会直接失败 → 夹具必须避开，否则一致性用例会假失败。
  */
@@ -247,6 +258,9 @@ export async function startFixtureServer(): Promise<FixtureServer> {
           res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
           res.end('{"slow":true}');
         }, 300);
+        return;
+      case '/clock':
+        sendHtml(200, CLOCK_PAGE);
         return;
       case '/cookie-view':
         sendHtml(200, COOKIE_PAGE);

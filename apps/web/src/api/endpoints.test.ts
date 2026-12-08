@@ -273,4 +273,16 @@ describe('api/endpoints：路径、方法与合同字段', () => {
     expect(calls[0]?.url).toContain('limit=100');
     expect(calls[1]?.url).toContain('cursor=cursor-2');
   });
+
+  // P1（plan §4.8）：flaky 台账读视图；window 只在显式给定时出现，缺省交给后端默认值
+  it('flaky 台账端点：路径与 window 参数', async () => {
+    const { api, calls } = makeApi(() => ok({ runId: 'run_1', cases: [], steps: [], runFlakyItems: [] }));
+    await api.getRunFlakySummary('run_1', 20);
+    await api.getRunFlakySummary('run_1');
+    expect(calls[0]?.method).toBe('GET');
+    expect(calls[0]?.url).toContain('/api/v1/runs/run_1/flaky-summary');
+    expect(calls[0]?.url).toContain('window=20');
+    expect(calls[1]?.url).toContain('/api/v1/runs/run_1/flaky-summary');
+    expect(calls[1]?.url).not.toContain('window=');
+  });
 });

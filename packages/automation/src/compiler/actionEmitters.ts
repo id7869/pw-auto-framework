@@ -15,7 +15,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import type { ActionMeta, StepAction } from '@pw-auto/contracts';
+import { CLOCK_MAX_MS, isIsoDateTime, type ActionMeta, type StepAction } from '@pw-auto/contracts';
 
 import {
   compileMatcher,
@@ -144,6 +144,24 @@ function num(input: EmitInput, field: string, options: NumberOptions = {}): numb
 function boolOf(input: EmitInput, field: string): boolean | undefined {
   const raw = input.step[field];
   return typeof raw === 'boolean' ? raw : undefined;
+}
+
+/**
+ * ISO 时间字段（plan §4.10 时钟族）：先按契约口径静态校验（带偏移的 ISO-8601），再交给变量编译。
+ * 含 {{列}} 变量的值延到运行时校验（与 url 的 absoluteUrl 同口径）；非法值一律 INVALID_STEP，不做静默兜底。
+ */
+function isoTimeOf(input: EmitInput, field: string, required = false): string | null {
+  const raw = rawString(input, field);
+  if (raw !== null && !raw.includes('{{') && !isIsoDateTime(raw)) {
+    pushIssue(
+      input.ctx,
+      'INVALID_STEP',
+      input.meta.action + ' 的 ' + field + ' 不是合法 ISO-8601 时间（必须带 Z 或 ±HH:MM 偏移）',
+      field,
+    );
+    return null;
+  }
+  return str(input, field, { required, maxLength: 64 });
 }
 
 function hasTarget(input: EmitInput): boolean {
@@ -281,6 +299,46 @@ export const elementScreenshotEmitter: Emitter = (input) => {
   entries.push(...timeoutEntries(input));
   return ['await ' + input.target.expr + '.screenshot(' + callArgs(entries) + ');'];
 };
+
+/**
+ * page.clock 动作族（plan §4.10；contracts 的 clockInstall/clockFastForward/clockRunFor/clockPauseAt/clockResume）：
+ * 严格映射官方 page.clock.install({ time }) / setFixedTime(time) / fastForward(ms) / runFor(ms) / pauseAt(time) / resume()。
+ * 参数只收 ISO 时间或毫秒 —— 官方时钟 API 里收回调 / 任意脚本的部分不在结构化面里开放。
+ */
+export const clockInstallEmitter: Emitter = (input) => {
+  const fixed = boolOf(input, 'fixed') === true;
+  const isoTime = isoTimeOf(input, 'isoTime', fixed);
+  if (fixed) {
+    if (isoTime === null) {
+      pushIssue(input.ctx, 'INVALID_STEP', 'clockInstall 的 fixed=true 时必须给 isoTime', 'isoTime');
+      return [];
+    }
+    // 官方 setFixedTime：时间冻结在指定瞬间（等价 install + 永不推进）
+    return ['await page.clock.setFixedTime(' + isoTime + ');'];
+  }
+  if (isoTime === null) return ['await page.clock.install();'];
+  return ['await page.clock.install({ time: ' + isoTime + ' });'];
+};
+
+export const clockFastForwardEmitter: Emitter = (input) => {
+  const ms = num(input, 'ms', { min: 0, max: CLOCK_MAX_MS, required: true });
+  if (ms === null) return [];
+  return ['await page.clock.fastForward(' + String(ms) + ');'];
+};
+
+export const clockRunForEmitter: Emitter = (input) => {
+  const ms = num(input, 'ms', { min: 0, max: CLOCK_MAX_MS, required: true });
+  if (ms === null) return [];
+  return ['await page.clock.runFor(' + String(ms) + ');'];
+};
+
+export const clockPauseAtEmitter: Emitter = (input) => {
+  const isoTime = isoTimeOf(input, 'isoTime', true);
+  if (isoTime === null) return [];
+  return ['await page.clock.pauseAt(' + isoTime + ');'];
+};
+
+export const clockResumeEmitter: Emitter = () => ['await page.clock.resume();'];
 
 export const ACTION_EMITTERS: Record<StepAction, Emitter> = {
   // ------------------------------------------------------------------ 导航
@@ -675,6 +733,14 @@ export const ACTION_EMITTERS: Record<StepAction, Emitter> = {
     }
     return ['await context.setOffline(' + (offline ? 'true' : 'false') + ');'];
   },
+
+  // ------------------------------------------------------------- 时钟（plan §4.10）
+  // page.clock 动作族：只发官方 install/setFixedTime/fastForward/runFor/pauseAt/resume，参数只收 ISO/毫秒
+  clockInstall: clockInstallEmitter,
+  clockFastForward: clockFastForwardEmitter,
+  clockRunFor: clockRunForEmitter,
+  clockPauseAt: clockPauseAtEmitter,
+  clockResume: clockResumeEmitter,
 
   // ------------------------------------------------------------------ 取证
   screenshot: (input) => {

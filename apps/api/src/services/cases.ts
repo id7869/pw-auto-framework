@@ -25,7 +25,10 @@ import {
   type RowData,
   type Step,
   type StepIssue,
+  type LocatorLintMode,
   type ValidateCaseResponse,
+  RUN_VALIDATE_DEFAULTS,
+  resolveLocatorLint,
 } from '@pw-auto/contracts';
 import type { EngineHandle } from '../engine.ts';
 import { AppError } from '../errors.ts';
@@ -33,13 +36,24 @@ import * as caseRepo from '../repositories/cases.ts';
 import * as datasetRepo from '../repositories/datasets.ts';
 import { writeAudit } from '../repositories/audit.ts';
 import type { NlService } from './nl.ts';
+import { ResolveCheckCache } from './resolve-cache.ts';
+import { UNAVAILABLE_PROBE, runResolveCheck, targetUrlOf, type ResolveProbe } from './resolve-check.ts';
+import { lintLocatorSteps, locatorLintWarnings } from './locator-lint.ts';
 import { assertSemanticRefsRunnable, collectSemanticClosure, collectSemanticWarnings } from './semantic-closure.ts';
+import { isoNow, jsonText, sha256Hex } from '../utils.ts';
 
 export interface CaseServiceDeps {
   db: DatabaseSync;
   engine: EngineHandle;
   /** NL 门禁（无 nl 的旧用例完全不受影响） */
   nl: NlService;
+  /**
+   * v3：定位预检探针（plan §4.1）。缺省 = 不可用探针（预检跳过、不产诊断、不阻断）；
+   * 生产装配由容器按环境注入，单测注入 FakeProbe。
+   */
+  resolveProbe?: ResolveProbe;
+  /** 定位预检结果缓存（缺省新建；TTL 10 分钟，见 ResolveCheckCache） */
+  resolveCache?: ResolveCheckCache;
   // 注意：case.config 不设「非受信配置」门禁 —— use / projects 属于普通官方测试配置
   // （键受 contracts 的 CASE_CONFIG_USE_KEYS 白名单约束，值只允许标量/字符串数组），默认即可用。
   // PW_ENABLE_UNTRUSTED_CONFIG 只作用于 run 级 webServer / globalSetup / globalTeardown（见 config.ts）。
@@ -79,6 +93,23 @@ export function normalizeCaseConfig(config: unknown): CaseConfig | null {
     );
   }
   return Object.keys(parsed.data).length === 0 ? null : parsed.data;
+}
+
+/**
+ * v3：把顶层 serial 收口进 config.serial（唯一存储位）。
+ * 为什么合并：cases 表没有 serial 列，config_json 是唯一持久位；合并后
+ * resolveCaseSerial({ config }) 与编译器 / 运行门禁读到的口径完全一致，
+ * 避免出现「请求里写了 serial、库里却没生效」这类静默丢失。
+ */
+function withCaseSerial(config: CaseConfig | null, serial: boolean | null | undefined): CaseConfig | null {
+  if (serial === undefined) return config;
+  const base: CaseConfig = config ?? {};
+  if (serial === null) {
+    const rest: CaseConfig = { ...base };
+    delete rest.serial;
+    return Object.keys(rest).length === 0 ? null : rest;
+  }
+  return { ...base, serial };
 }
 
 /** If-Match: "3" / 3 / W/"3" → 3 */
@@ -159,11 +190,15 @@ export class CaseService {
   private readonly db: DatabaseSync;
   private readonly engine: EngineHandle;
   private readonly nl: NlService;
+  private readonly resolveProbe: ResolveProbe;
+  private readonly resolveCache: ResolveCheckCache;
 
   constructor(deps: CaseServiceDeps) {
     this.db = deps.db;
     this.engine = deps.engine;
     this.nl = deps.nl;
+    this.resolveProbe = deps.resolveProbe ?? UNAVAILABLE_PROBE;
+    this.resolveCache = deps.resolveCache ?? new ResolveCheckCache();
   }
 
   list(query: CaseListQuery): Page<CaseListItem> {
@@ -179,7 +214,7 @@ export class CaseService {
   create(input: CreateCaseRequest, actor: string): Case {
     // v2：契约已收录 config —— 有则按 caseConfigSchema 校验，缺省/null = 不覆盖任何配置。
     // use / projects 属普通官方测试配置，默认即可用（不做非受信门禁）。
-    const config = normalizeCaseConfig(input.config);
+    const config = withCaseSerial(normalizeCaseConfig(input.config), input.serial);
     const normalized = normalizeShape(
       {
         name: input.name,
@@ -205,6 +240,9 @@ export class CaseService {
       ...(input.systemId === undefined ? {} : { systemId: input.systemId }),
       ...(input.authMode === undefined ? {} : { authMode: input.authMode }),
       ...(input.authProfileId === undefined ? {} : { authProfileId: input.authProfileId }),
+      // P1（plan §4.14 / §4.9）：两个开关真的落库（此前「可写但静默忽略」= 偏差 B1/B2）
+      locatorPolicy: input.locatorPolicy ?? null,
+      structureBaseline: input.structureBaseline === true,
       ...(input.nl === undefined ? {} : { nl: this.nl.buildInitialRecord(input.nl.text) }),
     });
     writeAudit(this.db, {
@@ -224,7 +262,14 @@ export class CaseService {
   patch(id: string, expectedVersion: number, patch: PatchCaseRequest, actor: string): Case {
     const current = this.get(id);
     // 同 create：config 由服务层「有则校验」，缺省 = 保持既有值、null = 清空（If-Match 语义不变）
-    const patchConfig = patch.config === undefined ? undefined : normalizeCaseConfig(patch.config);
+    // v3：顶层 serial 与 config 一起收敛（只给 serial 时基于当前 config 改写，不丢既有配置）
+    const patchConfig =
+      patch.config === undefined && patch.serial === undefined
+        ? undefined
+        : withCaseSerial(
+            patch.config === undefined ? (current.config ?? null) : normalizeCaseConfig(patch.config),
+            patch.serial,
+          );
     const merged: CaseWriteInput = {
       name: patch.name ?? current.name,
       description: patch.description ?? current.description,
@@ -249,6 +294,9 @@ export class CaseService {
       ...(patch.systemId === undefined ? {} : { systemId: patch.systemId }),
       ...(patch.authMode === undefined ? {} : { authMode: patch.authMode }),
       ...(patch.authProfileId === undefined ? {} : { authProfileId: patch.authProfileId }),
+      // P1：undefined = 保持原值，null = 清空回缺省策略（与 config/serial 的 nullish 语义一致）
+      ...(patch.locatorPolicy === undefined ? {} : { locatorPolicy: patch.locatorPolicy }),
+      ...(patch.structureBaseline === undefined ? {} : { structureBaseline: patch.structureBaseline === true }),
     });
     writeAudit(this.db, {
       actor,
@@ -268,7 +316,11 @@ export class CaseService {
    * 编译校验（不执行）：api-contract §2.8。
    * 若引擎提供 compile 则委托官方编译校验；否则做本地语义校验并显式标注「未接入官方编译」。
    */
-  async validate(id: string, datasetId: string | undefined): Promise<ValidateCaseResponse> {
+  async validate(
+    id: string,
+    datasetId: string | undefined,
+    options: { resolveCheck?: boolean; locatorLint?: LocatorLintMode } = {},
+  ): Promise<ValidateCaseResponse> {
     const found = this.get(id);
     // NL 门禁（§12.4）：draft/generating/invalid → 422 NL_NOT_GENERATED；stale → 校验继续并带 warning
     const nlWarnings = this.nl.gate(found.id, 'validate', false).map((warning) => ({
@@ -326,6 +378,51 @@ export class CaseService {
       ...(issue.stepId === undefined ? {} : { stepId: issue.stepId }),
     }));
 
+    // P1（plan §4.14）：定位策略 lint（静态写法检查，不打开页面）。
+    // 与下面的 resolve-check（动态命中数）**并存**：lint 结论只进 warnings，diagnostics 字段仍归 resolve-check，
+    // 两边各用各的 code（LOCATOR_LINT_* / RESOLVE_CHECK_*），合并只做数组拼接 —— 谁也不覆盖谁。
+    const lintMode = resolveLocatorLint({ locatorLint: options.locatorLint });
+    const lintWarnings =
+      lintMode === 'off'
+        ? []
+        : locatorLintWarnings(
+            lintLocatorSteps(found.steps, found.locatorPolicy ?? null, {
+              caseId: found.id,
+              stepOrigin: found.stepOrigin ?? null,
+            }),
+          );
+
+    // v3（plan §4.1）：定位预检（resolve-check）。默认开（RUN_VALIDATE_DEFAULTS 单点取值）；
+    // 探针不可用 → 不产诊断、不阻断，只回一条 warning（绝不伪造「通过」或「失败」）。
+    const resolveCheckEnabled = options.resolveCheck ?? RUN_VALIDATE_DEFAULTS.resolveCheck;
+    // 预检结果缓存（t13）：键 = systemId + 目标URL + steps 指纹；命中时连浏览器都不启。
+    // 只缓存「真的测到了」的结果（probed > 0），避免把一次浏览器起不来固化成 10 分钟假结论。
+    const stepsHash = sha256Hex(jsonText(found.steps));
+    const cacheKey = this.resolveCache.keyOf({
+      systemId: found.systemId ?? null,
+      url: targetUrlOf(found.steps),
+      stepsHash,
+    });
+    const cachedOutcome = resolveCheckEnabled ? this.resolveCache.get(cacheKey) : null;
+    const freshOutcome =
+      resolveCheckEnabled && cachedOutcome === null
+        ? await runResolveCheck(found.steps, this.resolveProbe, { stepOrigin: found.stepOrigin ?? null })
+        : null;
+    const resolveOutcome = freshOutcome ?? cachedOutcome ?? { diagnostics: [], warnings: [], probed: 0 };
+    if (freshOutcome !== null && freshOutcome.probed > 0) {
+      this.resolveCache.set(cacheKey, {
+        diagnostics: freshOutcome.diagnostics,
+        warnings: freshOutcome.warnings,
+        probed: freshOutcome.probed,
+      });
+    }
+    const diagnostics = resolveOutcome.diagnostics;
+    // 契约里 diagnostics 是可选字段：无诊断时不发射，保持与 v2 响应逐字节兼容
+    const diagnosticsField = diagnostics.length > 0 ? { diagnostics } : {};
+    const resolveWarnings = resolveOutcome.warnings;
+    // 落库：run 建单时据此阻断；stepsHash 用于判过期（步骤一改，旧诊断自动失效）
+    caseRepo.saveCaseValidation(this.db, found.id, { diagnostics, stepsHash, validatedAt: isoNow() });
+
     if (this.engine.engine) {
       try {
         const result = await this.engine.engine.compile({
@@ -358,7 +455,16 @@ export class CaseService {
           compiledSpecPath: null,
           stepsCount: result.stepsCount,
           rowsCount,
-          warnings: [...nlWarnings, ...semanticWarnings, ...warnings, ...engineWarnings, ...engineErrors],
+          warnings: [
+            ...nlWarnings,
+            ...semanticWarnings,
+            ...warnings,
+            ...lintWarnings,
+            ...resolveWarnings,
+            ...engineWarnings,
+            ...engineErrors,
+          ],
+          ...diagnosticsField,
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -367,7 +473,15 @@ export class CaseService {
           compiledSpecPath: null,
           stepsCount: found.steps.length,
           rowsCount,
-          warnings: [...nlWarnings, ...semanticWarnings, ...warnings, { code: 'ENGINE_ERROR', message: `官方编译校验失败：${message}` }],
+          warnings: [
+            ...nlWarnings,
+            ...semanticWarnings,
+            ...warnings,
+            ...lintWarnings,
+            ...resolveWarnings,
+            { code: 'ENGINE_ERROR', message: `官方编译校验失败：${message}` },
+          ],
+          ...diagnosticsField,
         };
       }
     }
@@ -381,11 +495,14 @@ export class CaseService {
         ...nlWarnings,
         ...semanticWarnings,
         ...warnings,
+        ...lintWarnings,
+        ...resolveWarnings,
         {
           code: 'ENGINE_UNAVAILABLE',
           message: this.engine.reason ?? '执行引擎不可用：已跳过官方编译校验（仅做本地语义校验）',
         },
       ],
+      ...diagnosticsField,
     };
   }
 }
