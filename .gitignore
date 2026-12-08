@@ -7,9 +7,9 @@ coverage/
 
 # 运行时数据（后端与执行引擎写入）
 .data/
-agents/
-runs/
-data/
+/agents/
+/runs/
+/data/
 *.db
 *.db-wal
 *.db-shm
