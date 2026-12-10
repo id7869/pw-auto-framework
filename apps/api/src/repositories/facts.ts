@@ -184,3 +184,153 @@ export function listFactHistory(db: DatabaseSync, systemId: string, url?: string
         );
   return rows.map(mapFactHistory);
 }
+
+// ── 控件能力档案（P2 / plan §10；t32） ──────────────────────────────────────
+//
+// 与 facts 表的区别（刻意分表）：
+// - facts 是「页面结构基线」（人工/结构指纹驱动），本表是「这个控件在哪个通道上能通」；
+// - 两表分开后，矩阵回写**不可能覆盖人工录入**，也不需要给 facts 加开关；
+// - 写入方只允许 source='matrix-probe'；读到 source='manual' 的行一律不覆盖（原样返回）。
+
+/** 单通道的观测累计 */
+export interface ControlChannelStat {
+  pass: number;
+  fail: number;
+  /** 最后一次观测时间（UTC ISO 毫秒） */
+  lastObservedAt: string;
+  /** 来源 run（可回溯到那张通道矩阵） */
+  sourceRunId: string;
+}
+
+/** 控件能力档案（键 = systemId + locator 指纹） */
+export interface ControlProfileRecord {
+  systemId: string;
+  fingerprint: string;
+  locatorText: string;
+  channels: Record<string, ControlChannelStat>;
+  /** 建议通道：通过最多且没有失败的那一档；没有则 null（不猜） */
+  suggestChannel: string | null;
+  /** matrix-probe = 矩阵回写；manual = 人工录入（永远不被覆盖） */
+  source: string;
+  observations: number;
+  firstSeenAt: string;
+  updatedAt: string;
+  revision: number;
+}
+
+interface ControlProfileRow {
+  system_id: string;
+  fingerprint: string;
+  locator_text: string;
+  channels_json: string;
+  suggest_channel: string | null;
+  source: string;
+  observations: number;
+  first_seen_at: string;
+  updated_at: string;
+  revision: number;
+}
+
+function mapControlProfile(row: ControlProfileRow): ControlProfileRecord {
+  return {
+    systemId: row.system_id,
+    fingerprint: row.fingerprint,
+    locatorText: row.locator_text,
+    channels: safeJsonParse<Record<string, ControlChannelStat>>(row.channels_json, {}),
+    suggestChannel: row.suggest_channel,
+    source: row.source,
+    observations: Number(row.observations),
+    firstSeenAt: row.first_seen_at,
+    updatedAt: row.updated_at,
+    revision: Number(row.revision),
+  };
+}
+
+/** 读档（没有 → null；调用方负责给空态文案，不报错） */
+export function getControlProfile(db: DatabaseSync, systemId: string, fingerprint: string): ControlProfileRecord | null {
+  const row = get<ControlProfileRow>(
+    db,
+    'SELECT * FROM control_profiles WHERE system_id = ? AND fingerprint = ?',
+    [systemId, fingerprint],
+  );
+  return row === null || row === undefined ? null : mapControlProfile(row);
+}
+
+/** 列出某系统的全部控件档案（按最近观测排序） */
+export function listControlProfiles(db: DatabaseSync, systemId: string): ControlProfileRecord[] {
+  return all<ControlProfileRow>(
+    db,
+    'SELECT * FROM control_profiles WHERE system_id = ? ORDER BY updated_at DESC, fingerprint ASC',
+    [systemId],
+  ).map(mapControlProfile);
+}
+
+export interface RecordControlProfileInput {
+  systemId: string;
+  fingerprint: string;
+  locatorText: string;
+  /** 本次观测（按通道累计） */
+  channels: Record<string, { pass: number; fail: number; sourceRunId: string }>;
+  suggestChannel: string | null;
+  observedAt: string;
+}
+
+/**
+ * 矩阵回写（t32）：累计各通道 pass/fail，并记住最近一次观测时间与来源 runId。
+ *
+ * 覆盖策略：
+ * - 同一控件多次观测 → **累计**（pass/fail 相加）+ 更新 lastObservedAt / sourceRunId；
+ * - 已有人工条目（source='manual'）→ **不覆盖**，原样返回并标记 skippedManual；
+ * - 只有 matrix-probe 行会被更新，revision 单调 +1。
+ */
+export function recordControlProfile(db: DatabaseSync, input: RecordControlProfileInput): {
+  profile: ControlProfileRecord;
+  skippedManual: boolean;
+} {
+  const existing = getControlProfile(db, input.systemId, input.fingerprint);
+  if (existing !== null && existing.source === 'manual') {
+    return { profile: existing, skippedManual: true };
+  }
+  const channels: Record<string, ControlChannelStat> = {};
+  for (const [channel, stat] of Object.entries(existing?.channels ?? {})) channels[channel] = { ...stat };
+  for (const [channel, observed] of Object.entries(input.channels)) {
+    const current = channels[channel] ?? {
+      pass: 0,
+      fail: 0,
+      lastObservedAt: input.observedAt,
+      sourceRunId: observed.sourceRunId,
+    };
+    channels[channel] = {
+      pass: current.pass + observed.pass,
+      fail: current.fail + observed.fail,
+      lastObservedAt: input.observedAt,
+      sourceRunId: observed.sourceRunId,
+    };
+  }
+  const revision = existing === null ? 1 : existing.revision + 1;
+  run(
+    db,
+    'INSERT INTO control_profiles(system_id, fingerprint, locator_text, channels_json, suggest_channel, source, observations, first_seen_at, updated_at, revision) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT(system_id, fingerprint) DO UPDATE SET ' +
+      'locator_text = excluded.locator_text, channels_json = excluded.channels_json, ' +
+      'suggest_channel = excluded.suggest_channel, observations = excluded.observations, ' +
+      'updated_at = excluded.updated_at, revision = excluded.revision',
+    [
+      input.systemId,
+      input.fingerprint,
+      input.locatorText,
+      jsonText(channels),
+      input.suggestChannel,
+      'matrix-probe',
+      (existing?.observations ?? 0) + 1,
+      existing?.firstSeenAt ?? input.observedAt,
+      input.observedAt,
+      revision,
+    ],
+  );
+  const written = getControlProfile(db, input.systemId, input.fingerprint);
+  if (written === null) throw new Error('控件档案写入后读取失败（control_profiles UPSERT 异常）');
+  return { profile: written, skippedManual: false };
+}
+

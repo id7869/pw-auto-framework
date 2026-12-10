@@ -115,12 +115,17 @@ describe('PRD R3.5 失败原因分类（failureCategory）', () => {
   it('8 类官方证据模式均得到正确 failureCategory + confidence + evidence，change 仍为回归变化', async () => {
     const engine: FakeEngine = createFakeEngine();
     api = await startApi({ engine });
-    const caseId = await createCase();
-    const baseRun = await runCase(caseId);
-    expect(baseRun.status).toBe('passed');
-    const baseline = await createBaseline(caseId, baseRun.id, '基线');
 
     for (const scenario of cases) {
+      // 每个场景用**独立用例 + 独立基线**：同一用例在同一通道连续失败 2 次后，
+      // POST /runs 会被升级门禁 409（t20 / 评审 F3 的预期行为）。这里要测的是失败分类，
+      // 不该被门禁干扰，所以按场景隔离数据而不是放宽门禁。
+      engine.state.outcome = 'expected';
+      const caseId = await createCase(`repair2 用例-${scenario.label}`);
+      const baseRun = await runCase(caseId);
+      expect(baseRun.status).toBe('passed');
+      const baseline = await createBaseline(caseId, baseRun.id, '基线');
+
       engine.state.outcome = 'unexpected';
       engine.state.failMessage = scenario.message;
       const run = await runCase(caseId);

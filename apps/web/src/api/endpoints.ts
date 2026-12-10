@@ -37,6 +37,7 @@ import type {
   McpSession,
   McpSessionCreateInput,
   Meta,
+  MetricsReport,
   NlGeneration,
   NlGenerationStatus,
   NlSource,
@@ -171,6 +172,14 @@ export class Api {
 
   meta(): Promise<ApiResult<Meta>> {
     return this.client.get<Meta>('/api/v1/meta');
+  }
+
+  /**
+   * B2：看板自动闭环率读这个只读端点（用例链路口径、全库；分母 0 → rate=null）。
+   * 旧后端没有该路由时返回 404，页面按「未采集」降级，不退回本地 run 级公式。
+   */
+  metrics(): Promise<ApiResult<MetricsReport>> {
+    return this.client.get<MetricsReport>('/api/v1/metrics');
   }
 
   // ── v4 被测系统与登录态 ──────────────────────────────────────────

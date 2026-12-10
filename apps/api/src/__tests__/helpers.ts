@@ -15,6 +15,9 @@ import type { AppConfig } from '../config.ts';
 import type { Logger } from '../services/container.ts';
 import { UNAVAILABLE_PROBE, type ResolveProbe } from '../services/resolve-check.ts';
 import type { ResolveCheckCache } from '../services/resolve-cache.ts';
+import type { ContrastProbeExecutor } from '@pw-auto/automation';
+import type { ContrastProbeFactory } from '../services/contrast-probe-playwright.ts';
+import type { BrowserChannelProbe } from '../services/preflight.ts';
 import type { ShardMergeExecutor } from '../services/shard-merge.ts';
 
 export const silentLogger: Logger = () => {};
@@ -71,6 +74,11 @@ export interface StartApiOptions {
   resolveCache?: ResolveCheckCache;
   /** P1（plan §4.6）：分片合并执行器（单测注入 fake，不 spawn 官方 merge-reports） */
   mergeExecutor?: ShardMergeExecutor;
+  /** P1-2（plan §5 N2）：通道探针执行器（单测注入 fake，不启动真浏览器） */
+  /** P1-2：假执行器（两参）或真执行器工厂（t36 起生产缺省为工厂） */
+  contrastProbe?: ContrastProbeExecutor | ContrastProbeFactory;
+  /** P1-3 余项（t29）：预检 browser 腿探针（单测注入 fake，不启动真浏览器） */
+  preflightBrowserProbe?: BrowserChannelProbe;
 }
 
 export interface TestApi {
@@ -157,6 +165,9 @@ export async function startApiIn(dataDir: string, options: StartApiOptions = {})
     resolveProbe: options.resolveProbe ?? UNAVAILABLE_PROBE,
     ...(options.resolveCache === undefined ? {} : { resolveCache: options.resolveCache }),
     ...(options.mergeExecutor === undefined ? {} : { mergeExecutor: options.mergeExecutor }),
+    // P1-2：通道探针执行器（单测注入 fake；不注入时 POST /probe 返回 501，不假装跑过）
+    ...(options.contrastProbe === undefined ? {} : { contrastProbe: options.contrastProbe }),
+    ...(options.preflightBrowserProbe === undefined ? {} : { preflightBrowserProbe: options.preflightBrowserProbe }),
   });
   const port = await listenOnEphemeralPort(app.server);
   return {

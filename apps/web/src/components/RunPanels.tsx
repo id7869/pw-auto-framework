@@ -12,7 +12,7 @@ import { formatNlLines } from '../lib/nl.ts';
 import { formatBytes, formatDateTime, formatDeltaMs, formatDuration, shortId, truncateText } from '../lib/format.ts';
 import { buildHref, hrefForRun } from '../lib/hash-router.ts';
 import { Card, CodeText, CopyButton, EmptyState, KeyValueList, Notice, OutcomePill, PlainText, TableWrap } from './ui.tsx';
-import { ItemDiagnosisCell } from './RunDiagnosis.tsx';
+import { ItemAttributionCell, ItemDiagnosisCell } from './RunDiagnosis.tsx';
 import { SelectionBadge } from './RunFlaky.tsx';
 
 export function RunStatsGrid({ stats, exitCode }: { stats: RunStats | undefined; exitCode?: number | null }) {
@@ -138,6 +138,7 @@ export function RunItemsTable({
             <th scope="col">耗时</th>
             <th scope="col">错误摘要</th>
             <th scope="col">诊断</th>
+            <th scope="col">归因</th>
             <th scope="col">证据</th>
             <th scope="col">详情</th>
           </tr>
@@ -206,6 +207,9 @@ function ItemRows({
         <td className="diagnosis-cell">
           <ItemDiagnosisCell diagnosis={item.diagnosis} />
         </td>
+        <td className="attribution-column">
+          <ItemAttributionCell attribution={item.attribution} />
+        </td>
         <td>
           {evidence.length === 0 ? (
             <span className="muted">—</span>
@@ -227,7 +231,7 @@ function ItemRows({
       </tr>
       {isOpen ? (
         <tr className="detail-row">
-          <td colSpan={11}>
+          <td colSpan={12}>
             <div className="attempt-list">
               {item.attempts.length === 0 ? <p className="muted">该结果项没有 attempt 记录。</p> : null}
               {item.attempts.map((attempt) => (

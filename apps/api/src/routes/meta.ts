@@ -91,6 +91,9 @@ export function registerMetaRoutes(router: Router, services: AppServices): void 
         // v2 增量：结构化动作/目标算子计数 + 官方对齐摘要（与 /api/v1/parity 同源）。
         // contracts 的 metaResponseSchema 已收录这两个键（capabilities.steps / capabilities.parity），
         // 因此这里不再需要 as 断言，整包由 MetaResponse 类型 + 单测的 strict 契约双重校验。
+        // P0-5 补口（t15）：parity 摘要现在并列透出两条指标（classificationRate / declarableCoverageRate
+        // + declarable 分子分母 + gateOk），数值全部来自 paritySummary() 对同一 parityReportCore() 的投影，
+        // meta 侧不重算；coverage 保留为 classificationRate 的兼容别名。
         steps: { actions: STEP_ACTIONS.length, targetOps: TARGET_OPS.length },
         parity: paritySummary(),
       },

@@ -15,6 +15,10 @@ import { basename, isAbsolute, join } from 'node:path';
 import {
   ARTIFACT_CONTENT_TYPES,
   EMPTY_RUN_STATS,
+  CHANNEL_EXHAUSTED_MESSAGE,
+  EVIDENCE_GATE_UNMET_MESSAGE,
+  HEAL_ESCALATION_REQUIRED_MESSAGE,
+  PREFLIGHT_FAILED_MESSAGE,
   STREAM_TRUNCATE_BYTES,
   buildItemKey,
   caseIdFromItemKey,
@@ -37,14 +41,22 @@ import {
   type RunItemAttempt,
   type RunItemListQuery,
   type RunListQuery,
+  type EvidenceGate,
   type RunOptions,
   type RunStats,
   type RunStatus,
   type RunShard,
   type RunAuthCase,
   type RunAuthSnapshot,
+  type ContrastMatrix,
   type AuthResolution,
   resolveAuthProfileId,
+  resolveEvidenceGateMode,
+  resolvePreflightMode,
+  resolvePreflightProxyMode,
+  resolveEscalationOptions,
+  escalationRoundOf,
+  type Preflight,
   type Step,
   type StepTrace,
   type ErrorDetail,
@@ -63,8 +75,30 @@ import type {
   EngineRunResult,
   ExecutionEngine,
 } from '@pw-auto/automation';
+import { findRepoRoot } from '../config.ts';
 import { withTransaction } from '../db/sql.ts';
-import { AppError, serialConflict } from '../errors.ts';
+// P0-2（plan §5 N1）：归因是纯规则（无 IO / 无 LLM / 无网络），判定在 diagnosis.ts，这里只负责在收口时调用与入库
+import { aggregateRunAttribution, sideEffectSourcesFromMatrix, withRunItemAttribution } from '../diagnosis.ts';
+// P0-3（plan §5 N5）：证据门同样是纯函数（无 IO / 无 LLM / 无网络），本文件只负责在建 run 与 finalize 两个时机调用
+import { evaluateEvidenceClaim, evaluateEvidenceGate, probeRequestIssues } from './evidence-gate.ts';
+// P1-3（plan §5 N6）：预检同样是确定性检查（同步、可注入探针），本文件只负责在建 run 前调用与留痕
+import { failingPreflightLegs, runPreflight, type BrowserChannelProbe } from './preflight.ts';
+import { controlFingerprintOf } from './facts.ts';
+// P0-4 补口（F3）：重跑前的同层升级门禁与 POST /escalations 共用同一套计数（evaluateEscalationGate）
+import { escalationRefusalDetails, escalationStateForCase, requestEscalation, escalationBudgetForCase } from './regression.ts';
+// P1-4（plan §5 C1）：自动升级控制器（纯判定 + 编排；预算走 t22 口径，不接受请求侧放宽）
+import { runEscalationRound, type EscalationRoundResult } from './escalation.ts';
+// P1-2（plan §5 N2）：通道矩阵探针（执行器注入，本服务只负责触发、落库与回读）
+import { runChannelProbe, type ContrastCellSpec, type ContrastProbeExecutor } from '@pw-auto/automation';
+// P1-2（t36）：真实通道探针（工厂形态）+ 计划构造 + 不可用信号
+import {
+  ContrastProbeUnavailableError,
+  buildContrastProbePlan,
+  isContrastProbeFactory,
+  isGuardedContrastProbe,
+  type ContrastProbeFactory,
+} from './contrast-probe-playwright.ts';
+import { AppError, evidenceGateUnmet, serialConflict } from '../errors.ts';
 import type { EngineHandle } from '../engine.ts';
 import type { AuthPlan, AuthService, CaseAuthInput } from './auth.ts';
 import type { NlService } from './nl.ts';
@@ -103,6 +137,12 @@ import { RunEventBus, type RunEventListener } from './events.ts';
 import { collectSemanticClosure, collectSemanticWarnings } from './semantic-closure.ts';
 
 export interface RunServiceConfig {
+  /**
+   * P1-3（plan §5 N6）：仓库根（预检的 repo/deps 腿检查这里）。
+   * 可选：装配层（container）不传时由 findRepoRoot() 兜底（源码就在仓库内，必然能定位），
+   * 这样既不改容器装配，又能让预检真正查对目录。
+   */
+  repoRoot?: string;
   dataDir: string;
   runTimeoutMs: number;
   caseTimeoutMs: number;
@@ -128,6 +168,18 @@ export interface RunServiceDeps {
   flaky: FlakyService;
   /** P1（plan §4.6）：分片批合并执行器（缺省走 automation；单测注入 fake） */
   mergeExecutor?: ShardMergeExecutor;
+  /**
+   * P1-2（plan §5 N2）：通道矩阵探针执行器。
+   * - 工厂（ContrastProbeFactory，t36 生产缺省）：每次矩阵用 run 的 plan 现造执行器；
+   * - 两参执行器（单测注入的 fake）：行为与 t27 完全一致，不需要真浏览器；
+   * - undefined = 未接入（PW_CONTRAST_PROBE=off）→ POST /probe 返回 501 并说明原因，不假装跑过。
+   */
+  contrastProbe?: ContrastProbeExecutor | ContrastProbeFactory;
+  /**
+   * P1-3 余项（t29）：预检 browser 腿探针（单测注入 fake；不传则用 preflight 的生产探针，
+   * 开关是 PW_PREFLIGHT_BROWSER=1，默认关闭 → 只 warn 不误杀）。
+   */
+  preflightBrowserProbe?: BrowserChannelProbe;
 }
 
 interface ActiveState {
@@ -221,6 +273,64 @@ function authInputOf(record: {
   };
 }
 
+/**
+ * 从预检 browser 矩阵派生「直连对照」（t40 / F1）。
+ *
+ * 判定口径（只在两项都探测过时才给结论，否则返回 null = 未采集）：
+ * - 绕过代理的档（proxy='direct'）探测通过，且经过系统代理的档（proxy='system'）探测失败
+ *   → 直连可达、浏览器（走代理）不可达 → { httpStatus: 200, browserOk: false, proxyConfigured: true }；
+ * - 其它组合一律 null：探不了、只探了一档、两档结论一致 —— 都不构成「代理拦截」的对照。
+ *
+ * 说明：httpStatus 在这里用「绕过代理探测可达 = 200」代换（预检是真浏览器 goto，不是 curl）；
+ * binaryMismatch 未采集 → null（不臆造）。
+ */
+/** C1 循环等待新 run 终态的上限（毫秒）：超时按 stopped 收尾，不把请求挂死 */
+const ESCALATION_WAIT_TIMEOUT_MS = 120_000;
+/** 轮询间隔（毫秒）：run 由 pump 在同一个事件循环里推进，25ms 足够且不占 CPU */
+const ESCALATION_WAIT_INTERVAL_MS = 25;
+/** case:<caseId> 解析矩阵时最多翻几页（每页 100 份运行）；只是防御性上限，正常一两页就命中 */
+const CASE_MATRIX_SCAN_MAX_PAGES = 50;
+
+export function directProbeFromPreflight(
+  preflight: Preflight | undefined,
+): import('../diagnosis.ts').AttributionDirectProbe | null {
+  if (preflight === undefined) return null;
+  const cells = preflight.browser?.matrix ?? [];
+  const direct = cells.find((cell) => cell.proxy === 'direct' && cell.probed);
+  const system = cells.find((cell) => cell.proxy === 'system' && cell.probed);
+  if (direct === undefined || system === undefined) return null;
+  if (direct.ok !== true || system.ok !== false) return null;
+  return { httpStatus: 200, browserOk: false, proxyConfigured: true, binaryMismatch: null };
+}
+
+/** finalize 归因的证据来源（纯函数，便于单测）：缺什么就留空，不补假数据 */
+export function attributionSourcesForRun(run: {
+  contrastMatrix?:
+    | {
+        cells: readonly {
+          channel: string;
+          input: string;
+          pass: number;
+          fail: number;
+          netRequests: number;
+        }[];
+      }
+    | undefined;
+  preflight?: Preflight | undefined;
+}): import('../diagnosis.ts').AttributionEvidenceSources {
+  const sources: import('../diagnosis.ts').AttributionEvidenceSources = {};
+  if (run.contrastMatrix !== undefined) {
+    sources.matrix = run.contrastMatrix.cells;
+    // t48（评审 H1）：探针采到的副作用观测（业务请求数 / DOM 是否变化）已随矩阵落库，
+    // 这里回灌成归因的 network / state —— 反推不出来的那一半仍然保持缺省（= null），不填 0/false。
+    Object.assign(sources, sideEffectSourcesFromMatrix(run.contrastMatrix.cells));
+  }
+  const directProbe = directProbeFromPreflight(run.preflight);
+  if (directProbe !== null) sources.directProbe = directProbe;
+  // network / state 的其余情形保持缺省（= null 未采集）：引擎还没采，绝不填 0/false
+  return sources;
+}
+
 export class RunService {
   private readonly db: DatabaseSync;
   private readonly engine: EngineHandle;
@@ -240,6 +350,10 @@ export class RunService {
   private readonly facts: FactsService;
   private readonly flaky: FlakyService;
   private readonly mergeExecutor: ShardMergeExecutor;
+  /** P1-2：通道探针执行器（工厂或 fake；undefined = 未接入，POST /probe 给 501） */
+  private readonly contrastProbe: ContrastProbeExecutor | ContrastProbeFactory | undefined;
+  /** P1-3 余项（t29）：预检 browser 腿探针（undefined = 用 preflight 的缺省生产探针） */
+  private readonly preflightBrowserProbe: BrowserChannelProbe | undefined;
 
   constructor(deps: RunServiceDeps) {
     this.db = deps.db;
@@ -251,6 +365,8 @@ export class RunService {
     this.facts = deps.facts;
     this.flaky = deps.flaky;
     this.mergeExecutor = deps.mergeExecutor ?? defaultShardMergeExecutor;
+    this.contrastProbe = deps.contrastProbe;
+    this.preflightBrowserProbe = deps.preflightBrowserProbe;
     ensureDir(join(this.config.dataDir, 'runs'));
   }
 
@@ -338,6 +454,12 @@ export class RunService {
       datasetId: input.datasetId ?? null,
     });
     const snapshot = applySelection(rawSnapshot, selectionPlan);
+    // P1-3（plan §5 N6 / §7 预检门禁）：在建工作区、占排队名额之前过五条腿。
+    // enforce（缺省）红灯 → 422 PREFLIGHT_FAILED；warn/off → 放行但留痕（run.preflight 可回读）。
+    const preflightOutcome = this.preflightGate(snapshot, normalizedOptions, { actor, target: input.target });
+    // P0-4 补口（评审 F3 / 方案 §7）：升级门禁必须在**重跑入口**（POST /runs）也生效。
+    // 位置刻意排在预检之后：环境/装配红灯优先报（那是「跑不起来」），升级门禁报的是「不该再用同一通道跑」。
+    this.assertEscalationRunnable(snapshot);
     // P1（plan §4.14）：定位策略 lint。warn 只留痕，error 在建工作区之前 422 拒绝（可执行建议见 details）。
     const lintWarnings = this.locatorLintGate(snapshot, normalizedOptions);
     const overrideProfileId = resolveAuthProfileId(normalizedOptions);
@@ -350,6 +472,10 @@ export class RunService {
     // v3（plan §4.4）：基线更新门禁 —— updateSnapshots 非 none 必须显式 confirm（428），且在建工作区之前拒绝
     const confirmBaseline = (input as CreateRunRequest & { confirm?: boolean }).confirm === true;
     assertSnapshotUpdateConfirmed(normalizedOptions.updateSnapshots, confirmBaseline);
+    // P0-3（plan §5 N5 / §7 证据门禁）：在**建工作区/入队之前**判一次申报（结构规则）。
+    // enforce（缺省）违规 → 422 EVIDENCE_GATE_UNMET，不消耗排队名额、不留一条「假运行」；
+    // warn → 放行但把违规写进 warnings（finalize 还会把完整结论落库，可回读）。
+    const evidenceGateWarnings = this.evidenceGateClaimGate(normalizedOptions);
     // v3（plan §4.7）：serial 用例强制 retries=0/workers=1/repeatEach=1；显式冲突 → 422 SERIAL_CONFLICT
     const serialCaseIds = this.assertSerialRunnable(snapshot, input.options);
     // v3（plan §4.1）：定位预检结论命中即阻断 run（validate.resolveCheck=false 可回退）
@@ -421,7 +547,13 @@ export class RunService {
           ...(resolveGate.diagnostics.length === 0
             ? []
             : [`定位预检产出 ${resolveGate.diagnostics.length} 条诊断（详见 options.validate.diagnostics）`]),
+          // P0-3：证据门 warn 档的留痕（enforce 档在这里已经 422，走不到下面）
+          ...evidenceGateWarnings,
+          // P1-3：预检 warn/off 档的留痕（enforce 红灯在这里已经 422）
+          ...preflightOutcome.warnings,
         ],
+        // P1-3：预检结论随运行落库（落库载体，对外投影成 run.preflight）
+        preflight: preflightOutcome.preflight,
       },
       idempotencyKey,
       };
@@ -439,6 +571,21 @@ export class RunService {
         });
       }
     });
+
+    // P1-3（plan §5 N6）：预检被降级（off/warn）且确实有红灯 → 审计留痕。
+    // enforce 档在 preflightGate 里已经 422，走不到这里；能到这里的 fail 一定是 override。
+    if (preflightOutcome.preflight.verdict === 'fail') {
+      writeAudit(this.db, {
+        actor,
+        action: 'run.preflight-override',
+        target: runId,
+        detail: {
+          mode: preflightOutcome.preflight.mode,
+          legs: failingPreflightLegs(preflightOutcome.preflight),
+          fixHints: preflightOutcome.preflight.fixHints.map((hint) => hint.leg),
+        },
+      });
+    }
 
     writeAudit(this.db, {
       actor,
@@ -471,6 +618,221 @@ export class RunService {
 
     this.pump();
     return { run: this.requireRun(runId), replayed: false };
+  }
+
+  // ── 升级门禁（P0-4 / plan §5 C1、§7；F3 补口：重跑路径） ────────────────
+
+  /**
+   * 重跑前的同层升级门禁（方案 §7「升级门禁：heal / 重跑前」）。
+   *
+   * 以前只有 POST /runs/{runId}/escalations 查这个门禁，走 POST /runs 重跑同一用例完全不查 ——
+   * 于是同一通道可以无限重跑、永远见不到 409。现在建 run 之前按用例逐个判：
+   * 同层连续失败达到「单轮上限 - 1」次就必须先升级（409 HEAL_ESCALATION_REQUIRED，details 给 nextChannel）；
+   * 已在阶梯末端还给 409 CHANNEL_EXHAUSTED（带通道诊断报告）。
+   * 计数与通道来源全部复用 escalationStateForCase()（内部走 evaluateEscalationGate），不复制第二套规则；
+   * 预算（maxAttemptsPerRound）也由它按「该用例最近一次失败 run」取，**不看本次请求的 options**（评审 R5）。
+   */
+  private assertEscalationRunnable(snapshot: RunSnapshot): void {
+    for (const item of this.casesOf(snapshot)) {
+      // R5：预算由 escalationStateForCase 内部按「该用例最近一次失败 run」取，
+      // 这里刻意**不传**本次请求的 options —— 请求方不能把同层上限调大来给自己放额度
+      const state = escalationStateForCase(this.db, item.caseId);
+      if (!state.upgradeRequired) continue;
+      const details = escalationRefusalDetails(state);
+      if (state.exhausted) {
+        throw new AppError(
+          'CHANNEL_EXHAUSTED',
+          `${CHANNEL_EXHAUSTED_MESSAGE}（用例 ${item.caseId} / 通道 ${state.channel}）`,
+          details,
+        );
+      }
+      throw new AppError(
+        'HEAL_ESCALATION_REQUIRED',
+        `${HEAL_ESCALATION_REQUIRED_MESSAGE}（用例 ${item.caseId} / 通道 ${state.channel} → ${state.nextChannel}）`,
+        details,
+      );
+    }
+  }
+
+  /** 预检 browser 腿的目标 origin：取用例首个 goto 的绝对地址（含 {{变量}} 的跳过） */
+  private preflightTargetOrigin(snapshot: RunSnapshot): string | null {
+    for (const item of this.casesOf(snapshot)) {
+      for (const step of item.steps) {
+        if (step.action !== 'goto') continue;
+        const url = (step as { url?: unknown }).url;
+        if (typeof url !== 'string' || url === '' || url.includes('{{')) continue;
+        try {
+          return new URL(url).origin;
+        } catch {
+          continue;
+        }
+      }
+    }
+    return null;
+  }
+
+  // ── 预检门禁（P1-3 / plan §5 N6、§7） ────────────────────────────────────
+
+  /**
+   * 五条腿的预检门禁：repo/deps/browser 由 preflight 服务判，dataset 由本次快照算；
+   * auth 交给既有 AuthService（这里传 null=skip，避免与 authExpiryPolicy 出现两套口径）。
+   * off/warn/enforce 只决定**拦不拦**，检查本身照跑 —— 否则 override 的留痕就是空话。
+   */
+  private preflightGate(
+    snapshot: RunSnapshot,
+    options: RunOptions,
+    context: { actor: string; target: CreateRunRequest['target'] },
+  ): { preflight: Preflight; warnings: string[] } {
+    const mode = resolvePreflightMode(options.preflight);
+    const targetOrigin = this.preflightTargetOrigin(snapshot);
+    const preflight = runPreflight({
+      // 三档来源交给预检自己判定并留痕（config = 显式配置；env = PW_PREFLIGHT_REPO_ROOT；auto = 按仓库定位）。
+      // 以前这里先把三档合成一个 repoRoot 再传下去，结果是「预检说 pass」可能只是因为它扫了另一个目录，
+      // 而结果里看不出这件事 —— 现在来源与路径都进结果，非 auto 还要写审计。
+      configuredRoot: this.config.repoRoot ?? null,
+      autoRoot: () => {
+        try {
+          return findRepoRoot();
+        } catch {
+          return process.cwd();
+        }
+      },
+      mode,
+      // 运行时数据目录（run 工作区）若在检查根内，由预检按相对前缀排除：
+      // 那些是生成物（playwright.config.ts / *.spec.ts），当成「被 ignore 的源码」会天天红灯
+      dataDir: this.config.dataDir,
+      dataset: this.datasetPreflight(snapshot),
+      // t29：browser 腿 —— proxyMode 来自 runOptions.preflight（缺省 system，direct 时绕代理探），
+      // targetOrigin 取自用例首个 goto（真探针据此做直连 vs 浏览器对照）；
+      // 探针缺省用 preflight 的生产探针（PW_PREFLIGHT_BROWSER=1 才真探），单测可注入 fake。
+      proxyMode: resolvePreflightProxyMode(options.preflight),
+      ...(targetOrigin === null ? {} : { targetOrigin }),
+      ...(this.preflightBrowserProbe === undefined ? {} : { browserProbe: this.preflightBrowserProbe }),
+      audit: (event) => {
+        writeAudit(this.db, {
+          actor: context.actor,
+          action: 'run.preflight-root',
+          target: context.target.kind === 'case' ? context.target.caseId : context.target.suiteId,
+          detail: { ...event },
+        });
+      },
+    });
+    const legs = failingPreflightLegs(preflight);
+    if (mode === 'enforce' && preflight.verdict === 'fail') {
+      throw new AppError(
+        'PREFLIGHT_FAILED',
+        `${PREFLIGHT_FAILED_MESSAGE}（红灯腿：${legs.join('、')}）`,
+        preflight.fixHints.map((hint) => ({ path: `preflight.${hint.leg}`, message: hint.message })),
+      );
+    }
+    return {
+      preflight,
+      warnings:
+        preflight.verdict === 'fail'
+          ? [`预检(${mode}) 存在红灯：${legs.join('、')} —— 已按 ${mode} 放行并留痕（详见 run.preflight）`]
+          : [],
+    };
+  }
+
+  /** 本次快照的数据集列检查（无数据集 → null=skip）；口径与 UNKNOWN_COLUMN 同源 */
+  private datasetPreflight(snapshot: RunSnapshot): { columnsOk: boolean; missingColumns?: string[] } | null {
+    const cases =
+      snapshot.kind === 'suite' ? (snapshot.suite?.cases ?? []) : snapshot.case === null ? [] : [snapshot.case];
+    const missing = new Set<string>();
+    let checked = false;
+    for (const item of cases) {
+      if (item.dataset === null) continue;
+      checked = true;
+      for (const issue of validateStepColumns(item.steps, item.dataset.columns)) missing.add(issue.path);
+    }
+    if (!checked) return null;
+    return missing.size === 0 ? { columnsOk: true } : { columnsOk: false, missingColumns: [...missing] };
+  }
+
+  // ── 证据门（P0-3 / plan §5 N5、§7） ──────────────────────────────────────
+
+  /**
+   * 建 run 时的证据门：只看申报本身（结构规则），不依赖还没产生的运行结果。
+   * 返回要追加进 diagnostics.warnings 的提示；enforce 违规直接 422（不建工作区、不占排队名额）。
+   */
+  private evidenceGateClaimGate(options: RunOptions): string[] {
+    const claim = options.evidenceGate;
+    if (claim === undefined) return [];
+    const violations = evaluateEvidenceClaim(claim);
+    if (violations.length === 0) return [];
+    if (resolveEvidenceGateMode(claim) === 'enforce') {
+      throw evidenceGateUnmet(
+        `${EVIDENCE_GATE_UNMET_MESSAGE}（结论 ${claim.conclusion}）`,
+        violations.map((item) => ({ path: item.rule, message: item.message })),
+      );
+    }
+    return [
+      `证据门(warn) 未通过：结论 ${claim.conclusion} 有 ${violations.length} 条违规——${violations
+        .map((item) => item.message)
+        .join('；')}`,
+    ];
+  }
+
+  /**
+   * 该用例最近一份通道矩阵（case:<caseId> 的解析口径）。
+   *
+   * t48（M1）：不再只看「最近 20 个 run」—— 那会把更早的合法矩阵挡在窗外；
+   * 这里按 requested_at 倒序翻页，直到找到带矩阵的那一份或翻完为止。
+   */
+  private latestCaseContrastMatrix(caseId: string): ContrastMatrix | null {
+    let cursor: string | undefined;
+    for (let page = 0; page < CASE_MATRIX_SCAN_MAX_PAGES; page += 1) {
+      const listed = runRepo.listRuns(this.db, {
+        caseId,
+        limit: 100,
+        order: 'desc',
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const run of listed.items) {
+        if (run.contrastMatrix !== undefined) return run.contrastMatrix;
+      }
+      if (listed.nextCursor === null) return null;
+      cursor = listed.nextCursor;
+    }
+    return null;
+  }
+
+  /** finalize 时的证据门：带上运行最终状态再判一次（结论与结果矛盾会被抓出来） */
+  private evidenceGateAtFinalize(options: RunOptions, status: RunStatus): EvidenceGate | undefined {
+    const claim = options.evidenceGate;
+    if (claim === undefined) return undefined;
+    // t48（评审 M1）：按 ref **精确**解析矩阵 —— 引用哪份就校验哪份，
+    // 不再拿「最近 20 个 run 里的第一份矩阵」去凑（会误拒更早的合法 ref，也会拿 A 的矩阵校验 B 的 ref）。
+    // 解析不到时由 evaluateMatrixEvidence 判 EVIDENCE_MATRIX_REF_UNRESOLVED 并提示先跑 probe。
+    // t54（第二轮评审）：解到矩阵后先判**完整性**（cells 非空 / 覆盖 ESCALATION_CHANNELS / 每格 ≥3 次）——
+    // 空矩阵或单通道矩阵给 EVIDENCE_MATRIX_INCOMPLETE，不进入「全通道失败 / 存在可通过通道」的方向判定。
+    return evaluateEvidenceGate(claim, {
+      runStatus: status,
+      contrastMatrixOf: (target) =>
+        target.kind === 'run'
+          ? (runRepo.getRunById(this.db, target.value)?.contrastMatrix ?? null)
+          : this.latestCaseContrastMatrix(target.value),
+    });
+  }
+
+  /**
+   * 结论类字段的呈现口径：证据门与预检都落库在 diagnostics（复用既有 runs.diagnostics_json，
+   * 不新增表/列），对外只以 run.evidenceGate / run.preflight 一处出现 ——
+   * 从 diagnostics 摘掉，避免同一事实在响应里出现两遍。
+   */
+  private projectRunEnhancements(run: Run): Run {
+    const gate = run.diagnostics.evidenceGate;
+    const preflight = run.diagnostics.preflight;
+    if (gate === undefined && preflight === undefined) return run;
+    const diagnostics = { ...run.diagnostics };
+    delete diagnostics.evidenceGate;
+    delete diagnostics.preflight;
+    return {
+      ...run,
+      diagnostics,
+      ...(gate === undefined ? {} : { evidenceGate: gate }),
+      ...(preflight === undefined ? {} : { preflight }),
+    };
   }
 
   /** 固化运行快照：用例 + 数据集 enabled 行（套件运行逐 case 取默认数据集） */
@@ -788,13 +1150,310 @@ export class RunService {
   // ── 查询 ────────────────────────────────────────────────────────────────
 
   list(query: RunListQuery): Page<Run> {
-    return runRepo.listRuns(this.db, query);
+    const page = runRepo.listRuns(this.db, query);
+    return { ...page, items: page.items.map((run) => this.projectRunEnhancements(run)) };
   }
 
   requireRun(runId: string): Run {
     const found = runRepo.getRunById(this.db, runId);
     if (!found) throw new AppError('NOT_FOUND', `运行不存在：${runId}`);
-    return found;
+    return this.projectRunEnhancements(found);
+  }
+
+  // ── 自动升级控制器（P1-4 / plan §5 C1；t30） ────────────────────────────
+
+  /**
+   * 触发一轮自动升级（POST /api/v1/runs/{runId}/escalate）。
+   *
+   * 流程：取失败 run 的归因与矩阵可用性 → 判定下一通道 →（可用时）登记升级记录 + 按新通道重跑。
+   * - frozen（阶梯末端/超预算）→ 抛 409 CHANNEL_EXHAUSTED，details 带通道诊断报告；
+   * - stopped（产品维度/归因未知）→ 正常返回 decision，说明缺什么证据，绝不自己下产品结论；
+   * - 预算只用「该用例最近一次失败 run」的 options.escalation（t22），请求侧传什么都放宽不了。
+   */
+  async escalateRound(runId: string, actor: string): Promise<EscalationRoundResult> {
+    const run = this.requireRun(runId);
+    if (!['passed', 'failed', 'cancelled', 'error'].includes(run.status)) {
+      throw new AppError('RUN_NOT_TERMINAL', `运行尚未结束（当前状态：${run.status}），无法触发自动升级`);
+    }
+    if (run.caseId === null) {
+      throw new AppError('VALIDATION_FAILED', '套件运行需要按成员用例单独触发自动升级');
+    }
+    const caseId = run.caseId;
+    const result = await runEscalationRound(
+      {
+        recordEscalation: (id, channel) => {
+          const decision = requestEscalation(this.db, id, { channel }, actor);
+          return { channel: decision.channel, round: decision.round };
+        },
+        rerun: (targetCaseId) => this.create({ target: { kind: 'case', caseId: targetCaseId } }, null, actor, []).run.id,
+        stateOf: (targetCaseId) => {
+          const state = escalationStateForCase(this.db, targetCaseId);
+          return {
+            channel: state.channel,
+            attemptsAtChannel: state.attemptsAtChannel,
+            trail: state.trail,
+            budget: resolveEscalationOptions(escalationBudgetForCase(this.db, targetCaseId)),
+            // t20 的 report 用 total/failed；控制器口径是 attempts/failed（同一事实，改个名字）
+            report: state.report.map((entry) => ({ channel: entry.channel, attempts: entry.total, failed: entry.failed })),
+          };
+        },
+        // t42（F2）：一次调用跑完 R0→R3 —— 每轮重跑后等新 run 到终态，再据新证据继续判
+        waitForTerminal: async (id) => {
+          const deadline = Date.now() + ESCALATION_WAIT_TIMEOUT_MS;
+          for (;;) {
+            const current = runRepo.getRunById(this.db, id);
+            if (current === null) return 'failed';
+            if (current.status === 'passed') return 'passed';
+            if (current.status === 'failed' || current.status === 'cancelled' || current.status === 'error') return 'failed';
+            if (Date.now() >= deadline) return 'stopped';
+            await new Promise((resolve) => setTimeout(resolve, ESCALATION_WAIT_INTERVAL_MS));
+          }
+        },
+        matrixAvailableOf: (id) => runRepo.getRunById(this.db, id)?.contrastMatrix !== undefined,
+        // t36：矩阵缺失时 C1 自己取证 —— 触发一次 probe（同一 run 幂等：probe() 已有矩阵直接回放）。
+        // 执行器不可用（PW_CONTRAST_PROBE=off / 浏览器起不来 → 501）时返回 false，判定口径与 t30 一致。
+        probeMatrixOf: async (id) => {
+          try {
+            await this.probe(id);
+          } catch {
+            return false;
+          }
+          return runRepo.getRunById(this.db, id)?.contrastMatrix !== undefined;
+        },
+        attributionOf: (id) => runRepo.getRunById(this.db, id)?.attribution ?? null,
+      },
+      { runId, caseId },
+    );
+
+    if (result.status === 'frozen') {
+      const decision = result.decision;
+      const details = [
+        ...decision.report.map((entry) => ({
+          path: `channel:${entry.channel}`,
+          message: `第 ${escalationRoundOf(entry.channel)} 轮 ${entry.channel}：${entry.attempts} 次尝试 / ${entry.failed} 次失败`,
+        })),
+        {
+          path: 'budget',
+          message: `预算：maxRounds=${decision.budget.maxRounds} / maxAttemptsPerRound=${decision.budget.maxAttemptsPerRound}（取自该用例最近一次失败 run，不可由请求放宽）`,
+        },
+        ...(decision.nextAction === null ? [] : [{ path: 'nextAction', message: decision.nextAction }]),
+        ...decision.missingEvidence.map((item) => ({ path: 'missingEvidence', message: item })),
+      ];
+      throw new AppError('CHANNEL_EXHAUSTED', `${CHANNEL_EXHAUSTED_MESSAGE}（用例 ${caseId}）`, details);
+    }
+    return result;
+  }
+
+  // ── 通道矩阵探针（P1-2 / plan §5 N2、§6.5） ─────────────────────────────
+
+  /**
+   * 触发通道矩阵（POST /api/v1/runs/{runId}/probe）。
+   *
+   * 幂等：已经有矩阵就直接回放（不重跑、不覆盖）——矩阵是常驻证据，重复触发不该改历史结论
+   *（所以「矩阵不完整想补跑」必须**另建 run**，同一 run 的 probe 永远回放旧矩阵）。
+   * 执行器未接入（生产默认）→ 501 NOT_IMPLEMENTED，绝不用假数据凑一张矩阵。
+   * t58 / 第四轮评审：请求本身不完整（空 cells / 缺定位通道 / repeat<3）→ 422 VALIDATION_FAILED，
+   * 且**不落库**（不写 matrix、不写 control_profile）—— 判据与证据门同一套（probeRequestIssues）。
+   */
+  async probe(
+    runId: string,
+    input: { repeat?: number; cells?: readonly ContrastCellSpec[] } = {},
+  ): Promise<{ runId: string; status: 'done'; matrix: ContrastMatrix }> {
+    const run = this.requireRun(runId);
+    // 先判请求：不完整的请求不该先跑一遍再让证据门拒（也避免落一张注定无效的矩阵）
+    const issues = probeRequestIssues({
+      ...(input.repeat === undefined ? {} : { repeat: input.repeat }),
+      ...(input.cells === undefined ? {} : { cells: input.cells }),
+    });
+    if (issues.length > 0) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        `通道矩阵请求不完整：${issues.join('；')}`,
+        issues.map((message) => ({ path: 'probe', message })),
+      );
+    }
+    if (run.contrastMatrix !== undefined) {
+      return { runId, status: 'done', matrix: run.contrastMatrix };
+    }
+    if (this.contrastProbe === undefined) {
+      throw new AppError(
+        'NOT_IMPLEMENTED',
+        '通道探针执行器未接入：当前环境无法驱动浏览器，暂不能产出通道矩阵（单测可注入假执行器验证链路）',
+      );
+    }
+    if (run.caseId === null) {
+      throw new AppError('VALIDATION_FAILED', '通道矩阵目前只支持用例运行（套件运行请按成员用例单独触发）');
+    }
+    const caseId = run.caseId;
+    // t36：生产缺省是「工厂」——每次矩阵按该 run 的快照造一个绑定目标的执行器。
+    // 计划取不到（无 goto / 无 target / URL 含变量）→ 明确 422 拒绝，不猜目标去跑假矩阵。
+    let execute: ContrastProbeExecutor = this.contrastProbe as ContrastProbeExecutor;
+    if (isContrastProbeFactory(this.contrastProbe)) {
+      const probeSnapshot = runRepo.getStoredRun(this.db, run.id)?.snapshot.case ?? null;
+      const plan = buildContrastProbePlan(probeSnapshot);
+      if (plan === null) {
+        throw new AppError(
+          'VALIDATION_FAILED',
+          '通道探针无法确定驱动目标：用例需要可静态求值的 goto URL 与带 target 的交互步骤（含 {{列}} 变量或套件运行暂不支持）',
+        );
+      }
+      execute = this.contrastProbe(plan);
+    }
+    // 可用性守卫（t36）：真执行器在矩阵开跑前预热浏览器；起不来 → 501，且不写任何矩阵列。
+    if (isGuardedContrastProbe(execute)) {
+      try {
+        await execute.ensureAvailable();
+      } catch (error) {
+        if (error instanceof ContrastProbeUnavailableError) {
+          throw new AppError('NOT_IMPLEMENTED', '通道探针不可用：' + error.message);
+        }
+        throw error;
+      }
+    }
+    let matrix: Awaited<ReturnType<typeof runChannelProbe>>;
+    try {
+      matrix = await runChannelProbe({
+        runId: run.id,
+        caseId,
+        ...(input.repeat === undefined ? {} : { repeat: input.repeat }),
+        ...(input.cells === undefined ? {} : { cells: input.cells }),
+        execute,
+        now: isoNow,
+      });
+    } catch (error) {
+      if (error instanceof ContrastProbeUnavailableError) {
+        // 探针不可用（浏览器起不来/目标页打不开）：回 501，且**不落任何半成品矩阵**
+        //（下面这行 setRunContrastMatrix 走不到，矩阵列保持 NULL）
+        throw new AppError('NOT_IMPLEMENTED', '通道探针不可用：' + error.message);
+      }
+      throw error;
+    }
+    // 运行中浏览器崩了：runChannelProbe 会把每格计成失败，那种矩阵是假结论 → 丢弃并回 501。
+    if (isGuardedContrastProbe(execute)) {
+      const unavailable = execute.unavailableReason();
+      if (unavailable !== null) {
+        throw new AppError('NOT_IMPLEMENTED', '通道探针不可用：' + unavailable);
+      }
+    }
+    runRepo.setRunContrastMatrix(this.db, run.id, matrix);
+    // P0-2（t40 / 评审 t35 第 1 项）：矩阵一到手就**重算并落库**失败项的归因。
+    // 为什么不是 finalize 时算：矩阵是 run 结束后才由 probe 产出的，finalize 那一刻证据还不存在，
+    // 于是真实 run 的 attribution 永远是 unknown（这正是上一轮被点名的缺口）。
+    // 现在 probe 拿到矩阵后，用同一份 cells 重算 run_items.attribution，并把 run 级归因一起刷新。
+    this.recomputeAttributionFromMatrix(run.id, matrix);
+
+    // P2（plan §10；t32）：矩阵沉淀进「控件能力档案」——下次同一控件可直接复用「哪个通道能通」。
+    // 归档键 = systemId + 用例首个 target 的指纹；没有 systemId/target 就跳过（不编键）。
+    const stored = runRepo.getStoredRun(this.db, run.id);
+    const caseSnapshot = stored?.snapshot.case ?? null;
+    const systemId = caseSnapshot?.systemId ?? null;
+    if (systemId !== null) {
+      this.facts.recordControlProfileFromMatrix({
+        systemId,
+        steps: caseSnapshot?.steps ?? [],
+        matrix,
+      });
+    }
+    const after = runRepo.getRunById(this.db, run.id);
+    if (after) this.bus.publish(run.id, 'run.updated', this.projectRunEnhancements(after));
+    return { runId, status: 'done', matrix };
+  }
+
+  /**
+   * 用通道矩阵重算失败项归因并落库（t40 补口）。
+   *
+   * 口径：
+   * - 证据来源 = 本 run 的 contrastMatrix（t48 / H1 起探针的业务请求数 / DOM 变化随矩阵落库，
+   *   经 attributionSourcesForRun 回灌成 network / state；采不到的那一半仍是 null，绝不臆造）；
+   * - 只改 run_items.attribution_json 与 run.attribution，终态其它列不动；
+   * - 通过项不落归因（withRunItemAttribution 同口径）。
+   */
+  private recomputeAttributionFromMatrix(runId: string, matrix: ContrastMatrix): void {
+    const stored = runRepo.getStoredRun(this.db, runId);
+    if (stored === null) return;
+    const items = runRepo.listRunItems(this.db, runId, { limit: 1000, order: 'asc' }).items;
+    if (items.length === 0) return;
+    // t48（H1）：矩阵不只是通道对照，还带回探针采到的副作用观测（network / state）
+    const sources = attributionSourcesForRun({ contrastMatrix: matrix });
+    const attributed = withRunItemAttribution(items, sources);
+    runRepo.insertRunItems(this.db, runId, attributed);
+    const runAttribution = aggregateRunAttribution(attributed);
+    if (runAttribution === undefined) return;
+    runRepo.finishRun(this.db, runId, {
+      status: stored.run.status as Run['status'],
+      finishedAt: stored.run.finishedAt ?? isoNow(),
+      exitCode: stored.run.exitCode,
+      stats: stored.run.stats,
+      error: stored.run.error,
+      environment: stored.run.environment,
+      diagnostics: stored.run.diagnostics,
+      ...(stored.run.shards === undefined ? {} : { shards: stored.run.shards }),
+      ...(stored.run.mergedPartial === undefined ? {} : { mergedPartial: stored.run.mergedPartial }),
+      attribution: runAttribution,
+    });
+  }
+
+  /**
+   * 读控件能力档案（GET /api/v1/runs/{runId}/control-profile；t32）。
+   * 空态也返回 200：区分「运行不存在」（404）与「这个控件还没有档案」（available=false + 原因）。
+   */
+  controlProfileOf(runId: string, fingerprintOverride?: string): {
+    runId: string;
+    systemId: string | null;
+    fingerprint: string | null;
+    locatorText: string | null;
+    available: boolean;
+    profile: import('../repositories/facts.ts').ControlProfileRecord | null;
+    reason: string | null;
+  } {
+    const run = this.requireRun(runId);
+    const stored = runRepo.getStoredRun(this.db, run.id);
+    const caseSnapshot = stored?.snapshot.case ?? null;
+    const systemId = caseSnapshot?.systemId ?? null;
+    const key = fingerprintOverride === undefined ? controlFingerprintOf(caseSnapshot?.steps ?? []) : null;
+    const fingerprint = fingerprintOverride ?? key?.fingerprint ?? null;
+    if (systemId === null) {
+      return { runId, systemId, fingerprint, locatorText: null, available: false, profile: null, reason: '该用例未绑定被测系统（systemId 为空），无法归档控件能力' };
+    }
+    if (fingerprint === null) {
+      return { runId, systemId, fingerprint: null, locatorText: null, available: false, profile: null, reason: '用例首个步骤没有定位目标，无法生成控件指纹' };
+    }
+    const profile = this.facts.getControlProfile(systemId, fingerprint);
+    if (profile === null) {
+      return {
+        runId,
+        systemId,
+        fingerprint,
+        locatorText: key?.locatorText ?? null,
+        available: false,
+        profile: null,
+        reason: '该控件还没有能力档案：先 POST /api/v1/runs/{runId}/probe 跑一次通道矩阵，矩阵会自动沉淀',
+      };
+    }
+    return { runId, systemId, fingerprint, locatorText: profile.locatorText, available: true, profile, reason: null };
+  }
+
+  /**
+   * 读取通道矩阵（GET /api/v1/runs/{runId}/contrast-matrix）。
+   * 没有矩阵时给**明确空态**（available=false + 中文原因），而不是 404 —— 消费方要能区分
+   * 「运行不存在」（404）与「运行存在但还没跑过探针」。
+   */
+  contrastMatrixOf(runId: string): {
+    runId: string;
+    available: boolean;
+    matrix: ContrastMatrix | null;
+    reason: string | null;
+  } {
+    const run = this.requireRun(runId);
+    if (run.contrastMatrix === undefined) {
+      return {
+        runId,
+        available: false,
+        matrix: null,
+        reason: '该运行还没有通道矩阵：先 POST /api/v1/runs/{runId}/probe 触发探针（矩阵会常驻，不会被保留策略清理）',
+      };
+    }
+    return { runId, available: true, matrix: run.contrastMatrix, reason: null };
   }
 
   items(runId: string, query: RunItemListQuery): Page<RunItem> {
@@ -2114,6 +2773,28 @@ export class RunService {
       );
     }
 
+    // P0-3（plan §5 N5 / §7 证据门禁）：finalize 处带上「运行最终状态」再判一次。
+    // 这一次不是为了重复校验，而是抓「运行已经全绿 / 被取消，却声明了失败类结论」这种自相矛盾。
+    // 判定结果随 diagnostics 落库（既有列），对外以 run.evidenceGate 呈现；enforce 违规 → 结论无效，运行置 error。
+    const evidenceGate = this.evidenceGateAtFinalize(stored.run.options, status);
+    let evidenceGateWarning: string | null = null;
+    if (evidenceGate !== undefined) {
+      evidenceGateWarning =
+        evidenceGate.verdict === 'pass'
+          ? `证据门通过：结论 ${evidenceGate.conclusion}（证据 ${evidenceGate.evidence.length} 条）`
+          : `证据门未通过（${evidenceGate.mode}）：结论 ${evidenceGate.conclusion} 有 ${evidenceGate.violations.length} 条违规（${evidenceGate.violations
+              .map((item) => item.rule)
+              .join('、')}）`;
+      if (evidenceGate.verdict === 'fail' && evidenceGate.mode === 'enforce') {
+        status = 'error';
+        error = {
+          code: 'EVIDENCE_GATE_UNMET',
+          message: `${EVIDENCE_GATE_UNMET_MESSAGE}（结论 ${evidenceGate.conclusion}）`,
+          detail: { violations: evidenceGate.violations },
+        };
+      }
+    }
+
     const diagnostics: RunDiagnostics = {
       playwrightCliPath: stored.run.diagnostics.playwrightCliPath || this.playwrightCliPath,
       command: outcome.command,
@@ -2125,12 +2806,39 @@ export class RunService {
         ...outcome.warnings,
         ...(budgetWarning === null ? [] : [budgetWarning]),
         ...shardWarnings,
+        ...(evidenceGateWarning === null ? [] : [evidenceGateWarning]),
       ],
+      // 证据门结论随运行一并落库（唯一载体，read 侧摘出来做 run.evidenceGate）
+      ...(evidenceGate === undefined ? {} : { evidenceGate }),
+      // 预检结论是建 run 时写进 diagnostics 的，finalize 重建 diagnostics 时必须带上，否则会丢
+      ...(stored.run.diagnostics.preflight === undefined ? {} : { preflight: stored.run.diagnostics.preflight }),
     };
 
     const baselineMode = stored.run.options.updateSnapshots ?? 'none';
+    /**
+     * P0-2（plan §5 N1 / §6.3）：归因两维入库。
+     * 口径：
+     * - 逐项归因只给**失败项**（通过项不落字段，与 diagnosis 同规矩）；
+     * - 运行级归因是对失败项的归纳（主维度取多数），没有失败项 → 不发射该字段；
+     * - 两级与终态同事务写入，保证「回读到的 run.attribution」与「items[].attribution」同源同批，
+     *   不会出现「run 说通道、item 说时序」这种时序错位。
+     * 证据缺口会让归因落成 unknown + 「证据不足」——这是刻意的：
+     * 宁可明说证据不足，也不编一个看起来合理的维度。
+     */
+    // P0-2 补口（t40 / 评审 F1）：finalize 路径必须把**已采到的证据**传进去，
+    // 否则矩阵/直连对照永远进不了归因（三条通道规则在生产永不命中）。
+    // t48 / H1 后已采到的证据（都经 attributionSourcesForRun 汇入）：
+    // (a) 本 run 的 contrastMatrix（若 probe 先跑过）→ 通道对照 + 探针采到的业务请求数 / DOM 变化；
+    // (b) 重复执行结果由 attributeRunItem 内部从 attempts 序列派生（diagnosis.ts attributeRunItem）；
+    // (c) 由 run.preflight 的 browser 矩阵派生的直连对照。
+    // 仍未采到的（预检未探测 / probe 未跑）→ 显式留空（null），note 据此列出缺项，绝不用 0/false 冒充。
+    // 注意：preflight 是**服务层投影**（落库载体在 diagnostics 里），stored.run 上没有；
+    // 先投影再取来源，否则直连对照永远进不了归因（这正是 F1 的坑）。
+    const attributionSources = attributionSourcesForRun(this.projectRunEnhancements(stored.run));
+    const attributedItems = withRunItemAttribution(outcome.items, attributionSources);
+    const runAttribution = aggregateRunAttribution(attributedItems);
     withTransaction(this.db, () => {
-      runRepo.insertRunItems(this.db, runId, outcome.items);
+      runRepo.insertRunItems(this.db, runId, attributedItems);
       runRepo.insertArtifacts(this.db, runId, outcome.artifacts);
       // v3（plan §4.4）：基线变更与终态同事务入库，避免「运行成了但变更没记」
       insertBaselineChanges(this.db, runId, baselineMode, outcome.baselineChanges);
@@ -2144,6 +2852,7 @@ export class RunService {
         diagnostics,
         ...(shards === null ? {} : { shards }),
         ...(mergedPartial ? { mergedPartial: true } : {}),
+        ...(runAttribution === undefined ? {} : { attribution: runAttribution }),
       });
     });
 
@@ -2162,7 +2871,7 @@ export class RunService {
 
     this.active.delete(runId);
     const run = runRepo.getRunById(this.db, runId);
-    if (run) this.bus.publish(runId, 'run.updated', run);
+    if (run) this.bus.publish(runId, 'run.updated', this.projectRunEnhancements(run));
     this.log(`[runs] 运行结束 ${runId} status=${status}`);
     this.pump();
   }
@@ -2192,7 +2901,7 @@ export class RunService {
       });
     });
     const run = runRepo.getRunById(this.db, runId);
-    if (run) this.bus.publish(runId, 'run.updated', run);
+    if (run) this.bus.publish(runId, 'run.updated', this.projectRunEnhancements(run));
     this.log(`[runs] 运行结束 ${runId} status=${patch.status}（无引擎收尾）`);
     this.pump();
   }

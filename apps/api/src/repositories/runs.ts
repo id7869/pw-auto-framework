@@ -6,6 +6,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   EMPTY_RUN_STATS,
+  attributionSchema,
+  contrastMatrixSchema,
   type Artifact,
   type ArtifactListQuery,
   type Page,
@@ -21,6 +23,8 @@ import {
   type RunOptions,
   type RunShard,
   type RunAuthCase,
+  type RunAttribution,
+  type RunEscalation,
 } from '@pw-auto/contracts';
 import { paginate } from '../db/paginate.ts';
 import { all, get, run, type SqlValue } from '../db/sql.ts';
@@ -54,6 +58,12 @@ interface RunRow {
   shards_json: string | null;
   /** P1（迁移 v11）：分片合并不完整标注（NULL = 未标注；1 = partial） */
   merged_partial: number | null;
+  /** P0-2（迁移 v12）：运行级归因 JSON（NULL = 无归因，历史运行天然如此） */
+  attribution_json: string | null;
+  /** P0-4（迁移 v13）：升级轨迹 JSON（NULL = 没升级过） */
+  escalations_json: string | null;
+  /** P1-2（迁移 v14）：通道矩阵 JSON（NULL = 还没跑过探针） */
+  contrast_matrix_json: string | null;
   items_count?: number;
   artifacts_count?: number;
 }
@@ -68,6 +78,8 @@ interface RunItemRow {
   outcome: string;
   duration_ms: number;
   attempts_json: string;
+  /** P0-2（迁移 v12）：逐项归因 JSON（NULL = 无归因，历史运行天然如此） */
+  attribution_json: string | null;
 }
 
 interface ArtifactRow {
@@ -139,7 +151,44 @@ function shardsOf(row: RunRow): RunShard[] | null {
   return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
 }
 
+/**
+ * 归因列的读取口径（P0-2 / 迁移 v12）。
+ * - NULL / 空串 → 无归因：历史运行本来就没有这份数据，是事实而不是错误；
+ * - JSON 形状不合契约（手改库 / 降级写入）→ 同样按「无归因」处理且**不抛**：
+ *   GET run / GET run items 不能因为一个附加字段就让整条记录读不出来。
+ */
+function attributionOf(json: string | null): RunAttribution | null {
+  if (json === null || json === '') return null;
+  const parsed = attributionSchema.safeParse(safeJsonParse<unknown>(json, null));
+  return parsed.success ? parsed.data : null;
+}
+
+/** 有归因才发射该字段（缺省 = 无归因，旧读取方完全不受影响） */
+function attributionField(json: string | null): Pick<Run, 'attribution'> | Pick<RunItem, 'attribution'> {
+  const attribution = attributionOf(json);
+  return attribution === null ? {} : { attribution };
+}
+
+/**
+ * 升级轨迹解析（P0-4 / 迁移 v13）：NULL / 空数组都视为「没升级过」（返回 null），
+ * 避免给普通运行凭空发射 escalations: []。
+ */
+function escalationsOf(row: RunRow): RunEscalation[] | null {
+  if (row.escalations_json === null || row.escalations_json === '') return null;
+  const parsed = safeJsonParse<RunEscalation[]>(row.escalations_json, []);
+  return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+}
+
+/** 通道矩阵解析（P1-2 / 迁移 v14）：NULL 或形状不合契约都按「没有矩阵」处理，读接口不抛错 */
+function contrastMatrixOf(row: RunRow): Run['contrastMatrix'] {
+  if (row.contrast_matrix_json === null || row.contrast_matrix_json === '') return undefined;
+  const parsed = contrastMatrixSchema.safeParse(safeJsonParse<unknown>(row.contrast_matrix_json, null));
+  return parsed.success ? parsed.data : undefined;
+}
+
 function mapRun(row: RunRow): Run {
+  const escalations = escalationsOf(row);
+  const contrastMatrix = contrastMatrixOf(row);
   return {
     id: row.id,
     kind: row.kind as Run['kind'],
@@ -175,6 +224,12 @@ function mapRun(row: RunRow): Run {
     // P1（plan §4.6）：分片视图只在「真的记过」时回显（非分片 run 的响应对齐 P0）
     ...(shardsOf(row) === null ? {} : { shards: shardsOf(row) as RunShard[] }),
     ...(row.merged_partial === null ? {} : { mergedPartial: Number(row.merged_partial) === 1 }),
+    // P0-2（plan §6.3）：运行级归因（迁移 v12 之前的老行没有这一列的值 → 不发射该字段）
+    ...attributionField(row.attribution_json),
+    // P0-4（plan §6.3）：升级轨迹只在真的记过时回显（非升级 run 的响应对齐 P0）
+    ...(escalations === null ? {} : { escalations }),
+    // P1-2（plan §5 N2）：通道矩阵常驻回读（没跑过探针就不发射该字段）
+    ...(contrastMatrix === undefined ? {} : { contrastMatrix }),
     ...authFieldsOf(row.case_snapshot_json),
     ...healableOf(row.status as RunStatus, safeJsonParse<RunError | null>(row.error_json, null)),
   };
@@ -194,7 +249,9 @@ function mapRunItem(row: RunItemRow): RunItem {
   // v3（plan §4.2）：失败分类器 v2 —— 读取时按确定性规则派生 diagnosis（通过项不发射该字段）。
   // 为什么读取时派生而不是写库：历史运行也能立刻获得分类，且规则升级后口径自动一致。
   const diagnosis = diagnoseRunItem(item);
-  return diagnosis === undefined ? item : { ...item, diagnosis };
+  const withDiagnosis: RunItem = diagnosis === undefined ? item : { ...item, diagnosis };
+  // P0-2（plan §6.3）：逐项归因随 run_item 持久化后原样回读；老行（NULL）不发射该字段
+  return { ...withDiagnosis, ...attributionField(row.attribution_json) };
 }
 
 function mapArtifact(row: ArtifactRow): Artifact {
@@ -230,8 +287,8 @@ export function insertRun(
     db,
     `INSERT INTO runs(id, kind, case_id, suite_id, dataset_id, options_json, case_snapshot_json, status, queue_position,
        requested_at, started_at, finished_at, cancel_requested_at, exit_code, stats_json, environment_json, error_json,
-       diagnostics_json, idempotency_key, workspace_dir)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       diagnostics_json, idempotency_key, workspace_dir, attribution_json, escalations_json, contrast_matrix_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       record.id,
       record.kind,
@@ -253,6 +310,10 @@ export function insertRun(
       jsonText(record.diagnostics),
       input.idempotencyKey,
       input.workspaceDir,
+      // 建 run 时通常还没有归因（要等跑完才有）；这里照样接住，避免调用方传了被静默丢弃
+      record.attribution === undefined ? null : jsonText(record.attribution),
+      record.escalations === undefined ? null : jsonText(record.escalations),
+      record.contrastMatrix === undefined ? null : jsonText(record.contrastMatrix),
     ],
   );
 }
@@ -326,6 +387,26 @@ export function listRuns(db: DatabaseSync, query: RunListQuery): Page<Run> {
   });
 }
 
+/**
+ * P0-4：整表写入某次运行的升级轨迹（调用方负责 append 语义）。
+ * 为什么单独一个写函数而不是塞进 finishRun：升级请求发生在运行**结束之后**（失败才升级），
+ * 那时终态已经落库，再改终态字段会让「完成态不可变」这条纪律破口，所以只动这一列。
+ */
+export function setRunEscalations(db: DatabaseSync, id: string, escalations: readonly RunEscalation[]): void {
+  run(db, 'UPDATE runs SET escalations_json = ? WHERE id = ?', [jsonText([...escalations]), id]);
+}
+
+/**
+ * P1-2：写入/覆盖该运行的通道矩阵（常驻）。
+ * 只动这一列：矩阵是运行**结束后**由探针产出的附加证据，改别的列会破「终态不可变」。
+ */
+export function setRunContrastMatrix(db: DatabaseSync, id: string, matrix: Run['contrastMatrix']): void {
+  run(db, 'UPDATE runs SET contrast_matrix_json = ? WHERE id = ?', [
+    matrix === undefined ? null : jsonText(matrix),
+    id,
+  ]);
+}
+
 export function markRunRunning(db: DatabaseSync, id: string, startedAt: string): void {
   run(db, `UPDATE runs SET status = 'running', started_at = ?, queue_position = NULL WHERE id = ?`, [startedAt, id]);
 }
@@ -376,6 +457,8 @@ export interface RunFinishPatch {
   shards?: RunShard[];
   /** P1（plan §4.6）：分片合并不完整标注（不传 = 保持既有值） */
   mergedPartial?: boolean;
+  /** P0-2（plan §6.3）：运行级归因（不传 = 保持既有值/NULL） */
+  attribution?: RunAttribution;
 }
 
 export function finishRun(db: DatabaseSync, id: string, patch: RunFinishPatch): void {
@@ -383,7 +466,7 @@ export function finishRun(db: DatabaseSync, id: string, patch: RunFinishPatch): 
     db,
     `UPDATE runs SET status = ?, finished_at = ?, exit_code = ?, stats_json = ?, error_json = ?, environment_json = COALESCE(?, environment_json),
        diagnostics_json = ?, shards_json = COALESCE(?, shards_json), merged_partial = COALESCE(?, merged_partial),
-       queue_position = NULL WHERE id = ?`,
+       attribution_json = COALESCE(?, attribution_json), queue_position = NULL WHERE id = ?`,
     [
       patch.status,
       patch.finishedAt,
@@ -394,6 +477,7 @@ export function finishRun(db: DatabaseSync, id: string, patch: RunFinishPatch): 
       jsonText(patch.diagnostics),
       patch.shards === undefined ? null : jsonText(patch.shards),
       patch.mergedPartial === undefined ? null : (patch.mergedPartial ? 1 : 0),
+      patch.attribution === undefined ? null : jsonText(patch.attribution),
       id,
     ],
   );
@@ -477,8 +561,8 @@ export function insertRunItems(db: DatabaseSync, runId: string, items: readonly 
   for (const item of items) {
     run(
       db,
-      `INSERT OR REPLACE INTO run_items(run_id, item_key, case_id, row_index, title, project_name, outcome, duration_ms, attempts_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO run_items(run_id, item_key, case_id, row_index, title, project_name, outcome, duration_ms, attempts_json, attribution_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         runId,
         item.itemKey,
@@ -489,6 +573,8 @@ export function insertRunItems(db: DatabaseSync, runId: string, items: readonly 
         item.outcome,
         item.durationMs,
         jsonText(item.attempts),
+        // P0-2（plan §6.3）：逐项归因（无归因 → NULL，与「通过项不落字段」一致）
+        item.attribution === undefined ? null : jsonText(item.attribution),
       ],
     );
   }
@@ -611,13 +697,19 @@ export function artifactKindsByItem(db: DatabaseSync, runId: string): Map<string
   return map;
 }
 
-/** 保留策略：超出 PW_KEEP_RUNS 的最旧终态运行（跳过基线引用的运行） */
+/**
+ * 保留策略：超出 PW_KEEP_RUNS 的最旧终态运行（跳过基线引用的运行）。
+ *
+ * P1-2 追加：通道矩阵是**常驻证据**（tags 含 probe），带矩阵的运行不参与清理 ——
+ * 它是 N1 归因 LOCATOR_CHANNEL_MISMATCH 与证据门 E1 的回放依据，删了就没法复核「当时到底是哪条通道过的」。
+ */
 export function listRunIdsForRetention(db: DatabaseSync, keep: number): string[] {
   const rows = all<{ id: string }>(
     db,
     `SELECT runs.id FROM runs
      WHERE runs.status IN ('passed','failed','cancelled','error')
        AND runs.id NOT IN (SELECT run_id FROM baselines)
+       AND runs.contrast_matrix_json IS NULL
      ORDER BY runs.requested_at DESC, runs.id DESC`,
   );
   return rows.slice(Math.max(0, keep)).map((row) => row.id);

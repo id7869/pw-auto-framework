@@ -34,12 +34,17 @@ import {
   TARGET_OPS,
 } from '../packages/contracts/src/target.ts';
 import {
+  EQUIVALENCE_KINDS,
+  FALLBACK_CLASS_LABELS,
   OFFICIAL_PARITY,
   PARITY_KINDS,
+  STRUCTURED_PARITY_KINDS,
   STEP_FAMILY_OFFICIAL_CARRIERS,
   computeParity,
   countParityByKind,
   findStepFamilyCarrier,
+  isCarrierCompilable,
+  lintParityNeighborhoods,
 } from '../packages/contracts/src/parity.ts';
 import {
   OFFICIAL_CLASS_MEMBERS,
@@ -90,6 +95,53 @@ function flattenRows() {
 const ROWS = flattenRows();
 const REPORT = computeParity();
 const BY_KIND = countParityByKind();
+const NEIGHBORHOOD_VIOLATIONS = lintParityNeighborhoods();
+
+/** 等价性分布：exact / partial / tool-only / none 各多少条（plan §5 N0） */
+function equivalenceCounts() {
+  const counts = Object.fromEntries(EQUIVALENCE_KINDS.map((kind) => [kind, 0]));
+  for (const row of ROWS) counts[row.entry.equivalence] += 1;
+  return counts;
+}
+
+/** 按官方类聚合成「每族」视图（成员数 / step / 其它结构化 / code-only / 工具面 / 缺口清单） */
+function familyGroups() {
+  const byClass = new Map();
+  const push = (className, row) => {
+    const list = byClass.get(className) ?? [];
+    list.push(row);
+    byClass.set(className, list);
+  };
+  for (const row of ROWS) push(row.className, row);
+  const groups = [];
+  for (const [className, rows] of byClass) {
+    const stepRows = rows.filter((row) => row.entry.kind === 'step');
+    const otherStructured = rows.filter((row) => row.entry.kind !== 'step' && STRUCTURED_PARITY_KINDS.includes(row.entry.kind));
+    // 缺口 = 族内已有 step 承载时，仍退回 code-only / 工具面（mcp / cli）的成员
+    const gaps = stepRows.length === 0 ? [] : rows.filter((row) => row.entry.kind === 'code-only' || row.entry.kind === 'mcp' || row.entry.kind === 'cli');
+    groups.push({ className, rows, stepCount: stepRows.length, otherStructured, gaps });
+  }
+  return groups;
+}
+
+/** 备注列：code-only 显示「fallbackClass 中文标签：why」，policy-excluded 显示 reason，工具面显示 why */
+function entryNote(entry) {
+  if (entry.kind === 'policy-excluded') return cell(entry.reason);
+  if (entry.kind === 'code-only') {
+    return cell((FALLBACK_CLASS_LABELS[entry.fallbackClass] ?? entry.fallbackClass) + '：' + entry.why);
+  }
+  if (entry.kind === 'mcp' || entry.kind === 'cli') return cell(entry.why);
+  return entry.why === undefined ? '' : cell(entry.why);
+}
+
+/** 缺口成员的一行摘要：成员名 + 承载类型 + fallbackClass 中文标签 / why */
+function gapSummary(row) {
+  const entry = row.entry;
+  if (entry.kind === 'code-only') {
+    return tick(row.member) + '（' + (FALLBACK_CLASS_LABELS[entry.fallbackClass] ?? entry.fallbackClass) + '）';
+  }
+  return tick(row.member) + '（' + entry.kind + '）';
+}
 
 /** step/target 值 -> 承载它的官方成员（Class.member） */
 function carriersByValue(kind) {
@@ -134,33 +186,119 @@ function renderParityDoc() {
   lines.push('');
   lines.push('事实来源：' + tick('packages/contracts/src/official-surface.generated.ts') + '（官方类型清单）与 ' + tick('packages/contracts/src/parity.ts') + '（逐条显式映射）。');
   lines.push('');
-  lines.push('## 1. 覆盖率');
+  lines.push('## 1. 双指标（归类率 + 可声明化覆盖率）');
+  lines.push('');
+  lines.push(
+    '口径纪律（plan §5 N0）：**禁止只报一个 100%**。归类只说「归给了谁」，等价性说「等价到什么程度」；' +
+      '案例 E 就是靠单一归类率掩盖了「Mouse.click 归给 locator 右击、坐标点击不可声明」的失真，所以两个数必须并列。',
+  );
   lines.push('');
   lines.push(
     table(
-      ['指标', '值'],
+      ['指标', '分子 / 分母', '值', '目标'],
+      [
+        [
+          '归类率',
+          '已归类官方成员 ' + String(ROWS.length - REPORT.unclassified.length) + ' / 官方成员总数 ' + String(ROWS.length),
+          REPORT.classificationRate.toFixed(2) + '%',
+          '100%',
+        ],
+        [
+          '可声明化覆盖率',
+          'equivalence=exact 且可编译 ' +
+            String(REPORT.declarable.exactDeclarableMembers) +
+            ' / 可声明化成员 ' +
+            String(REPORT.declarable.declarableMembers),
+          REPORT.declarableCoverageRate.toFixed(2) + '%',
+          '100%',
+        ],
+      ],
+    ),
+  );
+  lines.push('');
+  lines.push(
+    table(
+      ['其他口径', '值'],
       [
         ['官方包', OFFICIAL_PACKAGE_NAME + '@' + OFFICIAL_PACKAGE_VERSION],
         ['官方成员（含 PlaywrightTestConfig 键）', String(ROWS.length)],
-        ['已归类', String(ROWS.length - REPORT.unclassified.length)],
         ['未归类', String(REPORT.unclassified.length)],
         ['陈旧映射', String(REPORT.staleEntries.length)],
-        ['覆盖率', REPORT.coverage.toFixed(2) + '%'],
+        ['坏载体（承载值不在契约词表）', String(REPORT.declarable.brokenCarriers.length)],
+        ['邻域 lint 违规（同族有 step 却缺 why）', String(NEIGHBORHOOD_VIOLATIONS.length)],
         ['明确排除（policy-excluded）', String(REPORT.exclusions.length)],
       ],
     ),
   );
   lines.push('');
-  lines.push('## 2. 按承载种类统计');
+  if (REPORT.declarable.brokenCarriers.length > 0) {
+    lines.push('坏载体明细（映射指向了不存在的动作/定位族/配置键）：');
+    lines.push('');
+    for (const item of REPORT.declarable.brokenCarriers) lines.push('- ' + tick(item.class + '.' + item.member));
+    lines.push('');
+  }
+  if (NEIGHBORHOOD_VIOLATIONS.length > 0) {
+    lines.push('邻域 lint 违规明细（每条都必须补中文 why）：');
+    lines.push('');
+    for (const item of NEIGHBORHOOD_VIOLATIONS) lines.push('- ' + item.message);
+    lines.push('');
+  }
+  lines.push('可声明化分母口径 = kind 属于 ' + STRUCTURED_PARITY_KINDS.map((kind) => tick(kind)).join(' / ') + ' 的官方成员；partial / tool-only / code-only 不计入分子。');
   lines.push('');
+  lines.push('## 2. 按承载种类统计（含等价性分布）');
+  lines.push('');
+  const eqCounts = equivalenceCounts();
   lines.push(
     table(
-      ['kind', '含义', '条数'],
-      PARITY_KINDS.map((kind) => [tick(kind), KIND_MEANING[kind], String(BY_KIND[kind] ?? 0)]),
+      ['kind', '含义', '条数', '等价性'],
+      PARITY_KINDS.map((kind) => {
+        const kindRows = ROWS.filter((row) => row.entry.kind === kind);
+        const eq = EQUIVALENCE_KINDS.filter((name) => kindRows.some((row) => row.entry.equivalence === name))
+          .map((name) => tick(name))
+          .join(' / ');
+        return [tick(kind), KIND_MEANING[kind], String(BY_KIND[kind] ?? 0), eq === '' ? '—' : eq];
+      }),
     ),
   );
   lines.push('');
-  lines.push('## 3. 动作 → 官方承载（' + STEP_ACTIONS.length + '）');
+  lines.push(
+    '等价值分布：' + EQUIVALENCE_KINDS.map((name) => tick(name) + ' ' + String(eqCounts[name] ?? 0)).join('；') + '。',
+  );
+  lines.push('');
+  lines.push('## 3. 每族缺口清单（邻域视检）');
+  lines.push('');
+  lines.push(
+    '规则（plan §5 N0 邻域 lint）：**同一官方类内只要有 step 承载**，其余退回 code-only / 工具面（mcp、cli）的成员必须写中文 why，' +
+      '否则视为静默降级 —— 族内已证明该能力面可结构化。缺口成员标注 fallbackClass（7 类不可声明化之一或「与 steps 语义无关」）。',
+  );
+  lines.push('');
+  const groups = familyGroups();
+  lines.push(
+    table(
+      ['官方类', '成员', 'step', '其它结构化', 'code-only', '工具面', '缺口成员（fallbackClass / 工具面）'],
+      groups.map((group) => {
+        const codeOnlyCount = group.rows.filter((row) => row.entry.kind === 'code-only').length;
+        const toolCount = group.rows.filter((row) => row.entry.kind === 'mcp' || row.entry.kind === 'cli').length;
+        const gapCell =
+          group.stepCount === 0
+            ? '—（族内无 step，不要求理由）'
+            : group.gaps.length === 0
+              ? '无'
+              : group.gaps.map(gapSummary).join('<br>');
+        return [
+          group.className,
+          String(group.rows.length),
+          String(group.stepCount),
+          String(group.otherStructured.length),
+          String(codeOnlyCount),
+          String(toolCount),
+          gapCell,
+        ];
+      }),
+    ),
+  );
+  lines.push('');
+  lines.push('## 4. 动作 → 官方承载（' + STEP_ACTIONS.length + '）');
   lines.push('');
   const stepCarriers = carriersByValue('step');
   lines.push(
@@ -192,7 +330,7 @@ function renderParityDoc() {
     );
     lines.push('');
   }
-  lines.push('## 4. 定位器族与管道算子（' + (TARGET_BY.length + TARGET_OPS.length) + '）');
+  lines.push('## 5. 定位器族与管道算子（' + (TARGET_BY.length + TARGET_OPS.length) + '）');
   lines.push('');
   const targetCarriers = carriersByValue('target');
   const targetRows = [];
@@ -212,7 +350,7 @@ function renderParityDoc() {
   lines.push('');
   lines.push('管道上限：算子 ≤ ' + PIPELINE_MAX_OPS + '，嵌套 ≤ ' + PIPELINE_MAX_DEPTH + '；role 状态位：' + ROLE_STATE_FLAGS.join(' / ') + '。');
   lines.push('');
-  lines.push('## 5. 官方成员明细');
+  lines.push('## 6. 官方成员明细');
   lines.push('');
   for (const className of OFFICIAL_SURFACE_CLASSES) {
     const members = OFFICIAL_CLASS_MEMBERS[className];
@@ -220,10 +358,17 @@ function renderParityDoc() {
     lines.push('');
     lines.push(
       table(
-        ['成员', '官方形态', 'kind', '承载值', '备注'],
+        ['成员', '官方形态', 'kind', '等价性', '承载值', '备注'],
         members.map((member) => {
           const entry = OFFICIAL_PARITY[className][member.name];
-          return [tick(member.name), member.kind, tick(entry.kind), entry.value === '' ? '—' : tick(entry.value), entry.reason ?? ''];
+          return [
+            tick(member.name),
+            member.kind,
+            tick(entry.kind),
+            tick(entry.equivalence) + (entry.equivalence === 'partial' ? '（' + cell(entry.why) + '）' : ''),
+            entry.value === '' ? '—' : tick(entry.value),
+            entryNote(entry),
+          ];
         }),
       ),
     );
@@ -233,15 +378,15 @@ function renderParityDoc() {
   lines.push('');
   lines.push(
     table(
-      ['配置键', 'kind', '承载值', '备注'],
+      ['配置键', 'kind', '等价性', '承载值', '备注'],
       OFFICIAL_CONFIG_KEYS.map((key) => {
         const entry = OFFICIAL_PARITY.PlaywrightTestConfig[key];
-        return [tick(key), tick(entry.kind), entry.value === '' ? '—' : tick(entry.value), entry.reason ?? ''];
+        return [tick(key), tick(entry.kind), tick(entry.equivalence), entry.value === '' ? '—' : tick(entry.value), entryNote(entry)];
       }),
     ),
   );
   lines.push('');
-  lines.push('## 6. 明确排除（policy-excluded，' + REPORT.exclusions.length + '）');
+  lines.push('## 7. 明确排除（policy-excluded，' + REPORT.exclusions.length + '）');
   lines.push('');
   lines.push(
     table(
@@ -432,6 +577,36 @@ function main(argv) {
     return 0;
   }
 
+  // 对齐门禁（plan §7）：坏载体 / 邻域违规 / 可声明化覆盖率 < 100% 一律不许出报表。
+  if (REPORT.declarable.brokenCarriers.length > 0) {
+    process.stderr.write(
+      '[gen-parity-report] 对齐门禁失败：' +
+        String(REPORT.declarable.brokenCarriers.length) +
+        ' 条映射的承载值不在契约词表里（PARITY_EQUIVALENCE_INVALID）\n',
+    );
+    for (const item of REPORT.declarable.brokenCarriers) process.stderr.write('  - ' + item.class + '.' + item.member + '\n');
+    return 1;
+  }
+  if (NEIGHBORHOOD_VIOLATIONS.length > 0) {
+    process.stderr.write(
+      '[gen-parity-report] 邻域 lint 失败：' + String(NEIGHBORHOOD_VIOLATIONS.length) + ' 条静默降级（PARITY_EQUIVALENCE_INVALID）\n',
+    );
+    for (const item of NEIGHBORHOOD_VIOLATIONS) process.stderr.write('  - ' + item.message + '\n');
+    return 1;
+  }
+  if (REPORT.declarableCoverageRate < 100) {
+    process.stderr.write(
+      '[gen-parity-report] 可声明化覆盖率未达标：' +
+        REPORT.declarableCoverageRate.toFixed(2) +
+        '%（目标 100%；分子 ' +
+        String(REPORT.declarable.exactDeclarableMembers) +
+        ' / 分母 ' +
+        String(REPORT.declarable.declarableMembers) +
+        '）\n',
+    );
+    return 1;
+  }
+
   const parityMarkdown = renderParityDoc();
   const catalogMarkdown = renderCatalogDoc();
 
@@ -445,7 +620,15 @@ function main(argv) {
     const okCatalog = checkOne('skills/pw-auto-test/references/action-catalog.md', CATALOG_DOC, catalogMarkdown);
     if (okParity && okCatalog) {
       process.stdout.write(
-        '[gen-parity-report] 一致：2 份生成物（官方成员 ' + ROWS.length + ' 条 / 覆盖率 ' + REPORT.coverage.toFixed(2) + '% / 动作 ' + STEP_ACTIONS.length + ' 个）\n',
+        '[gen-parity-report] 一致：2 份生成物（官方成员 ' +
+          ROWS.length +
+          ' 条 / 归类率 ' +
+          REPORT.classificationRate.toFixed(2) +
+          '% / 可声明化覆盖率 ' +
+          REPORT.declarableCoverageRate.toFixed(2) +
+          '% / 动作 ' +
+          STEP_ACTIONS.length +
+          ' 个）\n',
       );
       return 0;
     }
@@ -459,7 +642,14 @@ function main(argv) {
   writeFileSync(CATALOG_DOC, catalogMarkdown, 'utf8');
   process.stdout.write(
     '[gen-parity-report] 已生成：docs/CAPABILITY_PARITY.md、skills/pw-auto-test/references/action-catalog.md（官方成员 ' +
-      ROWS.length + ' 条 / 覆盖率 ' + REPORT.coverage.toFixed(2) + '% / 动作 ' + STEP_ACTIONS.length + ' 个）\n',
+      ROWS.length +
+      ' 条 / 归类率 ' +
+      REPORT.classificationRate.toFixed(2) +
+      '% / 可声明化覆盖率 ' +
+      REPORT.declarableCoverageRate.toFixed(2) +
+      '% / 动作 ' +
+      STEP_ACTIONS.length +
+      ' 个）\n',
   );
   return 0;
 }

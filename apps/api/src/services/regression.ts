@@ -8,7 +8,14 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  CHANNEL_EXHAUSTED_MESSAGE,
+  ESCALATION_CHANNELS,
+  HEAL_ESCALATION_REQUIRED_MESSAGE,
   computeComparisonChange,
+  escalationRoundOf,
+  isTerminalRunStatus,
+  nextEscalationChannel,
+  resolveEscalationOptions,
   summarizeComparison,
   type Baseline,
   type BaselineListQuery,
@@ -22,7 +29,14 @@ import {
   type CreateComparisonRequest,
   type FailureCategory,
   type ItemOutcome,
+  type ErrorDetail,
+  type EscalationChannel,
+  type EscalationDecision,
+  type EscalationOptions,
+  type EscalationRequest,
   type Page,
+  type Run,
+  type RunEscalation,
   type RunItem,
 } from '@pw-auto/contracts';
 import { AppError } from '../errors.ts';
@@ -412,4 +426,344 @@ export class ComparisonService {
   list(query: ComparisonListQuery): Page<import('@pw-auto/contracts').Comparison> {
     return comparisonRepo.listComparisons(this.db, query);
   }
+
+  /**
+   * 升级门禁的 HTTP 入口（POST /api/v1/runs/{runId}/escalations）。
+   *
+   * 为什么挂在回归服务上：装配在 services/container.ts，本任务不改容器；
+   * 语义上也确实是「失败 → 重跑/修复」闭环的一环（与 baseline/comparison 属同一批回归动作）。
+   * 实现是模块级纯函数 requestEscalation(...)，这里只做委托，逻辑不被服务实例绑死。
+   */
+  requestEscalation(runId: string, input: EscalationRequest, actor: string): EscalationDecision {
+    return requestEscalation(this.db, runId, input, actor);
+  }
+}
+
+// ============================================================================================
+// 升级门禁（P0-4 / plan §5 C1「同层连续 2 次失败 → 必须升级通道」、§7 门禁表）
+//
+// 要挡住的错误做法：同一个断言在同一条通道上无限重试（6 次 run 全 role + 全 TIMEOUT_WAIT）。
+// 门禁只有一条规则：同层连续失败到「单轮上限 - 1」次，下一次必须换通道 ——
+//   还有更高档 → 409 HEAL_ESCALATION_REQUIRED（details 给 nextChannel）
+//   已在阶梯末端 → 409 CHANNEL_EXHAUSTED（预算冻结 + 通道诊断报告）
+//
+// 计数口径（硬要求）：用**框架自持的 run_item 结果**算连续失败，绝不读官方 last-run 缓存
+// （那份缓存以运行目录为键，换机器就失效，拿它做门禁等于放行）。
+// ============================================================================================
+
+/** 判定所需的最小事实（纯规则入参，便于单测直接构造） */
+export interface EscalationFacts {
+  /** 本次失败所在的通道（阶梯中的当前层） */
+  channel: EscalationChannel;
+  /** 同用例近期终态运行的 (通道, 该用例是否失败)；约定 history[0] 就是本次这次失败 */
+  history: readonly { channel: EscalationChannel; failed: boolean }[];
+}
+
+export interface EscalationGateResult {
+  channel: EscalationChannel;
+  round: number;
+  nextChannel: EscalationChannel | null;
+  attemptsAtChannel: number;
+  maxAttemptsPerRound: number;
+  remainingAttempts: number;
+  /** 是否已经到「必须升级」的阈值（第 maxAttemptsPerRound 次请求会被拒） */
+  upgradeRequired: boolean;
+  /** 必须升级但阶梯末端已无更高档 → 预算冻结 */
+  exhausted: boolean;
+}
+
+/**
+ * 纯规则：算同层连续失败次数并给出门禁结论。
+ * 断链条件（任一条为真即停止累计）：通道不同（不同层不算同层）、中间有一次没失败。
+ */
+export function evaluateEscalationGate(
+  facts: EscalationFacts,
+  options?: EscalationOptions | null,
+): EscalationGateResult {
+  const { maxAttemptsPerRound } = resolveEscalationOptions(options);
+  let attemptsAtChannel = 0;
+  for (const entry of facts.history) {
+    if (entry.channel !== facts.channel) break;
+    if (!entry.failed) break;
+    attemptsAtChannel += 1;
+  }
+  const nextChannel = nextEscalationChannel(facts.channel);
+  // 阈值 = 单轮上限 - 1：失败 2 次后，第 3 次请求必须升级（plan §5 C1「同层连续 2 次失败」）
+  const upgradeRequired = attemptsAtChannel >= Math.max(1, maxAttemptsPerRound - 1);
+  return {
+    channel: facts.channel,
+    round: escalationRoundOf(facts.channel),
+    nextChannel,
+    attemptsAtChannel,
+    maxAttemptsPerRound,
+    remainingAttempts: Math.max(0, maxAttemptsPerRound - attemptsAtChannel),
+    upgradeRequired,
+    exhausted: upgradeRequired && nextChannel === null,
+  };
+}
+
+/** 某次运行登记的通道：最后一条升级记录的通道，缺省 role（R0 声明式通道） */
+function channelOfRun(run: Run): EscalationChannel {
+  const list = run.escalations ?? [];
+  const last = list[list.length - 1];
+  return last === undefined ? 'role' : last.channel;
+}
+
+/** 该 run 里这个用例是否失败（框架自持 run_item：unexpected / missing 都算失败） */
+function caseFailedAtRun(db: DatabaseSync, runId: string, caseId: string): boolean {
+  const items = runRepo.listAllRunItems(db, runId);
+  const scoped = items.filter((item) => item.itemKey === caseId || item.itemKey.startsWith(`${caseId}#`));
+  if (scoped.length === 0) return false;
+  return scoped.some((item) => item.outcome === 'unexpected' || item.outcome === 'missing');
+}
+
+/** 通道诊断报告（预算冻结时的 details）：每档试了几次、败了几次，以及下一步该做什么 */
+function channelReportDetails(
+  facts: EscalationFacts,
+  gate: EscalationGateResult,
+  caseId: string,
+): ErrorDetail[] {
+  const counts = new Map<EscalationChannel, { total: number; failed: number }>();
+  for (const entry of facts.history) {
+    const current = counts.get(entry.channel) ?? { total: 0, failed: 0 };
+    current.total += 1;
+    if (entry.failed) current.failed += 1;
+    counts.set(entry.channel, current);
+  }
+  const details: ErrorDetail[] = [];
+  for (const channel of ESCALATION_CHANNELS) {
+    const current = counts.get(channel);
+    if (current === undefined) continue;
+    details.push({
+      path: `channel:${channel}`,
+      message: `第 ${escalationRoundOf(channel)} 轮 ${channel}：${current.total} 次尝试 / ${current.failed} 次失败`,
+    });
+  }
+  details.push({
+    path: 'budget',
+    message: `预算：单轮上限 ${gate.maxAttemptsPerRound} 次；用例 ${caseId} 在阶梯末端 ${gate.channel} 仍连续失败 ${gate.attemptsAtChannel} 次，已冻结本轮重试`,
+  });
+  details.push({
+    path: 'nextAction',
+    message: '不要再重跑同层：换输入方式/通道，或按证据门（E1–E4）出结论（automationChannel / environment / productDefect）',
+  });
+  return details;
+}
+
+/**
+ * 升级预算的唯一取数口径（评审 R5）。
+ *
+ * 门禁判定用的预算必须来自**被判定那次失败**：取该用例最近一次失败运行的 options.escalation；
+ * 没有历史失败运行（或历史里没配 escalation）→ 返回 null，由 resolveEscalationOptions() 给缺省值。
+ *
+ * 为什么不能取「本次请求的 options」：被门禁限制的一方只要把 maxAttemptsPerRound 调大，
+ * 就能给自己多放几次同层重试 —— 那等于把额度开关交给了他。请求里的 escalation 配置
+ * 只影响新 run 自身（比如它自己的 maxRounds），不参与本次拦截判定。
+ */
+export function escalationBudgetForCase(db: DatabaseSync, caseId: string): EscalationOptions | null {
+  const recent = runRepo.listRuns(db, { limit: 20, order: 'desc', caseId }).items;
+  for (const run of recent) {
+    // 「最近一次失败」按框架自持的 run_item 结果判（unexpected / missing）
+    if (!caseFailedAtRun(db, run.id, caseId)) continue;
+    return run.options.escalation ?? null;
+  }
+  return null;
+}
+
+/** 创建运行前的升级门禁状态（与 POST /escalations 共用同一套计数与台阶规则） */
+export interface CaseEscalationState {
+  caseId: string;
+  /** 该用例当前所在通道（最近一次运行的登记通道，缺省 role） */
+  channel: EscalationChannel;
+  attemptsAtChannel: number;
+  maxAttemptsPerRound: number;
+  nextChannel: EscalationChannel | null;
+  upgradeRequired: boolean;
+  exhausted: boolean;
+  /** 当前通道上的尝试/失败数（CHANNEL_EXHAUSTED 的诊断报告直接用它） */
+  report: Array<{ channel: EscalationChannel; total: number; failed: number }>;
+  /** 已经走过的通道（按时间顺序；诊断报告里用来说明「阶梯到哪了」） */
+  trail: EscalationChannel[];
+  /** 该用例是否已有终态运行（没有任何历史时门禁不生效） */
+  hasHistory: boolean;
+}
+
+/**
+ * 从框架自持数据算「该用例当前通道 + 同层连续失败」（供 POST /runs 重跑门禁使用）。
+ *
+ * 与 requestEscalation 的区别只有一个：这里**没有**「本次失败」可以入账（run 还没建），
+ * 所以 history 完全来自历史运行；计数与台阶判定仍走同一个 evaluateEscalationGate()，
+ * 绝不复制第二套规则（复制出来的两套迟早对不上）。
+ */
+export function escalationStateForCase(db: DatabaseSync, caseId: string): CaseEscalationState {
+  // 近期终态运行（新→旧）；listRuns 已按 requested_at desc 排序
+  const recent = runRepo.listRuns(db, { limit: 20, order: 'desc', caseId }).items;
+
+  // 通道口径（与 POST /escalations 一致）：取该用例**最近一次 escalation 记录**的通道，缺省 role。
+  // 同时记下这条记录挂在哪个 run 上：比它更早的运行属于上一档，不能再算进当前通道的连续失败。
+  const trail: EscalationChannel[] = [];
+  let channel: EscalationChannel = 'role';
+  let boundary = -1;
+  for (let index = 0; index < recent.length; index += 1) {
+    const records = recent[index]?.escalations ?? [];
+    if (records.length === 0) continue;
+    // 同一 run 上的记录按写入顺序（旧→新），整条链都算「走过的通道」
+    for (const record of records) trail.push(record.channel);
+    channel = records[records.length - 1]?.channel ?? 'role';
+    boundary = index;
+    break;
+  }
+
+  // 当前通道上的尝试：只数「最近一次登记之后」的运行（更早的是上一档的成绩）
+  const scoped = boundary === -1 ? recent : recent.slice(0, boundary);
+  const history = scoped.map((run) => ({ channel, failed: caseFailedAtRun(db, run.id, caseId) }));
+  // 预算只认历史失败 run 的配置（R5：不接受调用方传入的额度）
+  const gate = evaluateEscalationGate({ channel, history }, escalationBudgetForCase(db, caseId));
+  const failedAtChannel = history.filter((entry) => entry.failed).length;
+  return {
+    caseId,
+    channel,
+    attemptsAtChannel: gate.attemptsAtChannel,
+    maxAttemptsPerRound: gate.maxAttemptsPerRound,
+    nextChannel: gate.nextChannel,
+    upgradeRequired: gate.upgradeRequired,
+    exhausted: gate.exhausted,
+    report: [{ channel, total: history.length, failed: failedAtChannel }],
+    trail,
+    hasHistory: recent.length > 0,
+  };
+}
+
+/** 把升级门禁状态翻成 409 的 details（创建运行与 POST /escalations 同一套文案） */
+export function escalationRefusalDetails(state: CaseEscalationState): ErrorDetail[] {
+  if (state.exhausted) {
+    const details: ErrorDetail[] = [];
+    if (state.trail.length > 0) {
+      details.push({
+        path: 'trail',
+        message: `已走过的通道：${state.trail.map((entry) => entry).join(' → ')}（阶梯共 ${ESCALATION_CHANNELS.length} 档）`,
+      });
+    }
+    for (const entry of state.report) {
+      details.push({
+        path: `channel:${entry.channel}`,
+        message: `第 ${escalationRoundOf(entry.channel)} 轮 ${entry.channel}：${entry.total} 次尝试 / ${entry.failed} 次失败`,
+      });
+    }
+    details.push({
+      path: 'budget',
+      message: `预算：单轮上限 ${state.maxAttemptsPerRound} 次；用例 ${state.caseId} 在阶梯末端 ${state.channel} 仍连续失败 ${state.attemptsAtChannel} 次，已冻结本轮重试`,
+    });
+    details.push({
+      path: 'nextAction',
+      message: '不要再重跑同层：换输入方式/通道，或按证据门（E1–E4）出结论（automationChannel / environment / productDefect）',
+    });
+    return details;
+  }
+  const next = state.nextChannel as EscalationChannel;
+  return [
+    { path: 'caseId', message: state.caseId },
+    { path: 'nextChannel', message: `下一步通道：${next}（第 ${escalationRoundOf(next)} 轮）` },
+    {
+      path: 'attemptsAtChannel',
+      message: `${state.channel} 已连续失败 ${state.attemptsAtChannel} 次（单轮上限 ${state.maxAttemptsPerRound} 次）`,
+    },
+    {
+      path: 'howToEscalate',
+      message: `确需升级时，先 POST /api/v1/runs/{失败运行 id}/escalations（channel=${next}）登记，再重跑该用例`,
+    },
+  ];
+}
+
+/**
+ * 升级门禁（HTTP 入口的唯一实现）。
+ * 放行 → 在 run.escalations 追加一条「本轮失败已入账」记录并返回 decision（201）；
+ * 拒绝 → 409 HEAL_ESCALATION_REQUIRED / CHANNEL_EXHAUSTED（details 里给出下一步）。
+ */
+export function requestEscalation(
+  db: DatabaseSync,
+  runId: string,
+  input: EscalationRequest,
+  _actor: string,
+): EscalationDecision {
+  const run = runRepo.getRunById(db, runId);
+  if (!run) throw new AppError('NOT_FOUND', `运行不存在：${runId}`);
+  if (!isTerminalRunStatus(run.status)) {
+    throw new AppError('RUN_NOT_TERMINAL', `运行尚未结束（当前状态：${run.status}），无法申请升级`);
+  }
+  const caseId = input.caseId ?? run.caseId;
+  if (caseId === null) {
+    throw new AppError('VALIDATION_FAILED', '套件运行需要显式指定 caseId 才能判定升级（该项失败属于哪个用例）');
+  }
+
+  const recorded = run.escalations ?? [];
+  const currentChannel: EscalationChannel =
+    input.channel ?? recorded[recorded.length - 1]?.channel ?? 'role';
+
+  // 同用例近期终态运行（只读框架自己的库；调用方传 caseId 时也按它统计）
+  const recent = runRepo.listRuns(db, { limit: 20, order: 'desc', caseId }).items;
+  const history: { channel: EscalationChannel; failed: boolean }[] = [
+    // 约定 history[0] = 本次失败（通道可能被请求体显式指定，所以不吃 run 自身的记录）
+    { channel: currentChannel, failed: true },
+  ];
+  for (const item of recent) {
+    if (item.id === run.id) continue;
+    history.push({ channel: channelOfRun(item), failed: caseFailedAtRun(db, item.id, caseId) });
+  }
+
+  const facts: EscalationFacts = { channel: currentChannel, history };
+  // R5：与重跑门禁同一取数口径 —— 用「该用例最近一次失败 run」的预算，而不是被升级的某个 run 的配置
+  const options = resolveEscalationOptions(escalationBudgetForCase(db, caseId));
+  const gate = evaluateEscalationGate(facts, options);
+
+  if (gate.exhausted) {
+    throw new AppError(
+      'CHANNEL_EXHAUSTED',
+      `${CHANNEL_EXHAUSTED_MESSAGE}（用例 ${caseId} / 通道 ${gate.channel}）`,
+      channelReportDetails(facts, gate, caseId),
+    );
+  }
+  if (gate.upgradeRequired) {
+    const nextChannel = gate.nextChannel as EscalationChannel;
+    throw new AppError(
+      'HEAL_ESCALATION_REQUIRED',
+      `${HEAL_ESCALATION_REQUIRED_MESSAGE}（用例 ${caseId} / 通道 ${gate.channel} → ${nextChannel}）`,
+      [
+        {
+          path: 'nextChannel',
+          message: `下一步通道：${nextChannel}（第 ${escalationRoundOf(nextChannel)} 轮）`,
+        },
+        {
+          path: 'attemptsAtChannel',
+          message: `${gate.channel} 已连续失败 ${gate.attemptsAtChannel} 次（单轮上限 ${gate.maxAttemptsPerRound} 次）`,
+        },
+      ],
+    );
+  }
+
+  const escalation: RunEscalation = {
+    channel: gate.channel,
+    round: gate.round,
+    result: 'failed',
+    runId: run.id,
+    recordedAt: isoNow(),
+    note:
+      gate.nextChannel === null
+        ? '阶梯末端：本次失败已入账，无更高通道可升'
+        : `本次失败已入账；下一档通道 ${gate.nextChannel}`,
+  };
+  runRepo.setRunEscalations(db, run.id, [...recorded, escalation]);
+
+  return {
+    runId: run.id,
+    caseId,
+    channel: gate.channel,
+    round: gate.round,
+    nextChannel: gate.nextChannel,
+    attemptsAtChannel: gate.attemptsAtChannel,
+    maxAttemptsPerRound: gate.maxAttemptsPerRound,
+    remainingAttempts: gate.remainingAttempts,
+    escalation,
+    note: `升级门禁放行：${gate.channel} 第 ${gate.attemptsAtChannel} 次失败已入账${gate.nextChannel === null ? '（阶梯末端）' : `；再失败一次就必须升到 ${gate.nextChannel}`}`,
+  };
 }

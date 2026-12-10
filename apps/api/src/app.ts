@@ -17,6 +17,7 @@ import { tryServeStatic } from './http/static.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerCaseRoutes } from './routes/cases.ts';
 import { registerMetaRoutes } from './routes/meta.ts';
+import { registerMetricsRoutes } from './routes/metrics.ts';
 import { registerParityRoutes } from './routes/parity.ts';
 import { registerNlRoutes } from './routes/nl.ts';
 import { registerRegressionRoutes } from './routes/regression.ts';
@@ -29,6 +30,9 @@ import { createConsoleLogger, createServices, type AppServices, type Logger } fr
 import type { ResolveProbe } from './services/resolve-check.ts';
 import type { ResolveCheckCache } from './services/resolve-cache.ts';
 import type { ShardMergeExecutor } from './services/shard-merge.ts';
+import type { ContrastProbeExecutor } from '@pw-auto/automation';
+import type { ContrastProbeFactory } from './services/contrast-probe-playwright.ts';
+import type { BrowserChannelProbe } from './services/preflight.ts';
 
 export interface AppOptions {
   /** 显式配置（测试用临时 dataDir）；缺省按环境变量加载 */
@@ -50,6 +54,11 @@ export interface AppOptions {
   resolveCache?: ResolveCheckCache;
   /** P1（plan §4.6）：注入分片合并执行器（单测注入 fake，不 spawn 官方 CLI） */
   mergeExecutor?: ShardMergeExecutor;
+  /** P1-2（plan §5 N2）：注入通道探针执行器（单测注入 fake，不启动真浏览器） */
+  /** P1-2：通道探针执行器（假执行器 / t36 的真执行器工厂） */
+  contrastProbe?: ContrastProbeExecutor | ContrastProbeFactory;
+  /** P1-3 余项（t29）：注入预检 browser 腿探针（单测注入 fake；不传用生产探针，默认关闭真探） */
+  preflightBrowserProbe?: BrowserChannelProbe;
 }
 
 export interface Application {
@@ -90,10 +99,14 @@ export function createApplication(options: AppOptions = {}): Application {
     ...(options.resolveProbe === undefined ? {} : { resolveProbe: options.resolveProbe }),
     ...(options.resolveCache === undefined ? {} : { resolveCache: options.resolveCache }),
     ...(options.mergeExecutor === undefined ? {} : { mergeExecutor: options.mergeExecutor }),
+    ...(options.contrastProbe === undefined ? {} : { contrastProbe: options.contrastProbe }),
+    ...(options.preflightBrowserProbe === undefined ? {} : { preflightBrowserProbe: options.preflightBrowserProbe }),
   });
 
   const router = new Router();
   registerMetaRoutes(router, handle.services);
+  // 评审 B2：只读度量（闭环率按用例链路；口径只有 AUTO_CLOSE_RATE_SQL 一份）
+  registerMetricsRoutes(router, handle.services);
   // v2：官方对齐度量（只读；供前端/CI 判定 unclassified = 0）
   registerParityRoutes(router, handle.services);
   registerCaseRoutes(router, handle.services);

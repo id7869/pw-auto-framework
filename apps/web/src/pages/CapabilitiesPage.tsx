@@ -12,10 +12,17 @@ import type {
   McpToolCatalogue,
   ParityCounts,
   ParityKind,
+  ParityNeighborhoodViolation,
   ParityReport,
 } from '../api/types.ts';
 import { useApiResource } from '../hooks/use-api-resource.ts';
-import type { Tone } from '../lib/labels.ts';
+import {
+  NOT_COLLECTED,
+  PARITY_CLASSIFICATION_NOTE,
+  PARITY_DECLARABLE_NOTE,
+  PARITY_METRIC_UNCOLLECTED_NOTE,
+  type Tone,
+} from '../lib/labels.ts';
 import {
   Badge,
   Card,
@@ -51,14 +58,132 @@ const KIND_ORDER: readonly ParityKind[] = [
   'policy-excluded',
 ];
 
-/** 对齐结论（纯函数，便于单测）：只根据报告字段给结论，不猜测 */
+/**
+ * 双指标行（纯函数）：归类率 / 可声明化覆盖率**必须并列展示**，各自的取数口径随行给出。
+ * 口径纪律（plan §5 N0）：禁止裸报 100% —— 单看归类率会把「Map 里有映射但不能用 steps 编出来」的成员算成已覆盖。
+ */
+export function parityMetricRows(report: ParityReport): {
+  key: 'classification' | 'declarable';
+  label: string;
+  value: number;
+  note: string;
+}[] {
+  const classification = report.classificationRate ?? report.coverage;
+  return [
+    {
+      key: 'classification',
+      label: '归类率（指标一）',
+      value: classification,
+      note: PARITY_CLASSIFICATION_NOTE,
+    },
+    {
+      key: 'declarable',
+      label: '可声明化覆盖率（指标二）',
+      // 旧后端不返回时用 -1 显式表示「未采集」，避免被读成 0%（那是「一条都编不出来」）
+      value: report.declarableCoverageRate ?? -1,
+      note:
+        report.declarable === undefined
+          ? PARITY_DECLARABLE_NOTE + ' ' + PARITY_METRIC_UNCOLLECTED_NOTE
+          : PARITY_DECLARABLE_NOTE +
+            ' 当前分子/分母：' +
+            String(report.declarable.exactDeclarableMembers) +
+            '/' +
+            String(report.declarable.declarableMembers) +
+            '。',
+    },
+  ];
+}
+
+/** 一条缺口（门禁要求全部为 0）：未归类 / 过期映射 / 坏载体 / 邻域静默降级 */
+export interface ParityGap {
+  family: string;
+  kind: 'unclassified' | 'stale' | 'brokenCarrier' | 'neighborhood';
+  member: string;
+  message: string;
+}
+
+const GAP_KIND_LABELS: Readonly<Record<ParityGap['kind'], string>> = {
+  unclassified: '未归类',
+  stale: '过期映射',
+  brokenCarrier: '坏载体',
+  neighborhood: '邻域静默降级',
+};
+
+const GAP_KIND_ORDER: readonly ParityGap['kind'][] = ['unclassified', 'stale', 'brokenCarrier', 'neighborhood'];
+
+/** 邻域违规数组（缺失即空数组：旧后端不返回该字段时不臆造违规） */
+function neighborhoodViolationsOf(report: ParityReport): readonly ParityNeighborhoodViolation[] {
+  return report.neighborhoodViolations ?? [];
+}
+
+/** 扁平缺口清单（纯函数）：只搬运后端事实，不重新判定等价性 */
+export function parityGaps(report: ParityReport): ParityGap[] {
+  const gaps: ParityGap[] = [];
+  for (const member of report.unclassified) {
+    gaps.push({ family: member.class, kind: 'unclassified', member: member.member, message: '官方有、映射表没有（必须补映射）' });
+  }
+  for (const member of report.staleEntries) {
+    gaps.push({ family: member.class, kind: 'stale', member: member.member, message: '映射表有、官方已没有（必须清理）' });
+  }
+  for (const member of report.declarable?.brokenCarriers ?? []) {
+    gaps.push({ family: member.class, kind: 'brokenCarrier', member: member.member, message: '承载值不在契约词表里（编不出 steps）' });
+  }
+  for (const violation of neighborhoodViolationsOf(report)) {
+    gaps.push({
+      family: violation.class,
+      kind: 'neighborhood',
+      member: violation.member,
+      message: violation.message === '' ? '同族已有 step，本成员必须写 why' : violation.message,
+    });
+  }
+  return gaps;
+}
+
+/** 每族缺口清单（纯函数）：同族成员聚在一起，便于逐族收口 */
+export function parityGapGroups(report: ParityReport): { family: string; items: ParityGap[] }[] {
+  const byFamily = new Map<string, ParityGap[]>();
+  for (const gap of parityGaps(report)) {
+    const bucket = byFamily.get(gap.family);
+    if (bucket === undefined) byFamily.set(gap.family, [gap]);
+    else bucket.push(gap);
+  }
+  return [...byFamily.entries()]
+    .sort((left, right) => left[0].localeCompare(right[0]))
+    .map(([family, items]) => ({
+      family,
+      items: [...items].sort(
+        (left, right) =>
+          GAP_KIND_ORDER.indexOf(left.kind) - GAP_KIND_ORDER.indexOf(right.kind) ||
+          left.member.localeCompare(right.member),
+      ),
+    }));
+}
+
+/**
+ * 对齐结论（纯函数，便于单测）：只根据报告字段给结论，不猜测。
+ * 顺序刻意固定：缺口（三张清单 + 坏载体 + 邻域）→ 门禁 → 版本漂移 → 双指标。
+ * 双指标里任一条未采集或未达 100%，都不得给「全绿」。
+ */
 export function parityStatus(report: ParityReport): { tone: Tone; title: string; detail: string } {
-  if (report.unclassified.length > 0 || report.staleEntries.length > 0) {
+  const classification = report.classificationRate ?? report.coverage;
+  const declarable = report.declarableCoverageRate;
+  const gaps = parityGaps(report);
+  if (gaps.length > 0) {
+    const counts = new Map<ParityGap['kind'], number>();
+    for (const gap of gaps) counts.set(gap.kind, (counts.get(gap.kind) ?? 0) + 1);
     return {
       tone: 'danger',
       title: '对齐存在缺口',
       detail:
-        '未归类官方成员 ' + String(report.unclassified.length) + ' 项；过期映射 ' + String(report.staleEntries.length) + ' 项',
+        GAP_KIND_ORDER.map((kind) => GAP_KIND_LABELS[kind] + ' ' + String(counts.get(kind) ?? 0) + ' 条').join('；') +
+        '（门禁要求全部为 0）',
+    };
+  }
+  if (report.gate !== undefined && !report.gate.ok) {
+    return {
+      tone: 'danger',
+      title: '对齐门禁未通过',
+      detail: report.gate.reasons.length === 0 ? '后端判定未通过但未给出原因' : report.gate.reasons.join('；'),
     };
   }
   if (!report.versionMatches) {
@@ -68,10 +193,46 @@ export function parityStatus(report: ParityReport): { tone: Tone; title: string;
       detail: '清单版本 ' + report.officialVersion + ' 与框架冻结版本 ' + report.expectedVersion + ' 不一致',
     };
   }
-  if (report.coverage < 100) {
-    return { tone: 'warning', title: '覆盖率未到 100%', detail: '当前覆盖率 ' + String(report.coverage) + '%' };
+  if (declarable === undefined) {
+    return {
+      tone: 'warning',
+      title: '可声明化覆盖率' + NOT_COLLECTED,
+      detail:
+        '当前归类率 ' +
+        String(classification) +
+        '%；但可声明化覆盖率未采集（旧后端不返回该字段），因此不能用归类率单独宣布对齐完成。',
+    };
   }
-  return { tone: 'success', title: '官方成员全部已归类', detail: '覆盖率 100%，未归类 0 项，过期映射 0 项' };
+  if (declarable < 100) {
+    const stats = report.declarable;
+    return {
+      tone: 'warning',
+      title: '可声明化覆盖率未到 100%',
+      detail:
+        '归类率 ' +
+        String(classification) +
+        '%；可声明化覆盖率 ' +
+        String(declarable) +
+        '%' +
+        (stats === undefined
+          ? ''
+          : '（' + String(stats.exactDeclarableMembers) + '/' + String(stats.declarableMembers) + '）') +
+        '：归类只保证有映射，不代表能用 steps 编出来。',
+    };
+  }
+  if (classification < 100) {
+    return { tone: 'warning', title: '归类率未到 100%', detail: '当前归类率 ' + String(classification) + '%' };
+  }
+  return {
+    tone: 'success',
+    title: '官方成员全部已归类，且可声明化覆盖率 100%',
+    detail:
+      '归类率 ' +
+      String(classification) +
+      '%（未归类 0 项）；可声明化覆盖率 ' +
+      String(declarable) +
+      '%（exact 且可编译的成员已全覆盖）',
+  };
 }
 
 /** 按承载种类计数（顺序固定，0 也展示） */
@@ -125,7 +286,7 @@ export function CapabilitiesPage() {
     <div className="page">
       <PageHeader
         title="能力对齐"
-        description="官方 @playwright/test 的每个公开成员，要么有结构化承载（步骤 / 定位 / 配置），要么明确登记为「仅代码模式」或「明确不做」。"
+        description="官方 @playwright/test 的每个公开成员，要么有结构化承载（步骤 / 定位 / 配置），要么明确登记为「仅代码模式」或「明确不做」。对齐完成必须同时满足两条指标：归类率 100%（有唯一映射）与可声明化覆盖率 100%（能用 steps 编出来）。"
         actions={
           <ReloadButton
             onClick={() => {
@@ -139,8 +300,8 @@ export function CapabilitiesPage() {
       />
 
       <Card
-        title="官方版本与覆盖率"
-        description="覆盖率 100% 且未归类 0 项 = 官方公开成员全部已归类（门禁口径）。"
+        title="官方版本与双指标"
+        description="对齐必须同时满足两条指标：归类率 100%（每个官方成员有唯一映射）与可声明化覆盖率 100%（能用 steps 编出来）。只报一条 100% 不算对齐完成。"
       >
         {parity.loading && parity.data === null ? <LoadingState label="正在读取官方对齐报告…" /> : null}
         {parity.error ? <ErrorState error={parity.error} title="对齐报告读取失败" onRetry={parity.reload} /> : null}
@@ -280,14 +441,90 @@ export function ExclusionsList({ exclusions }: { exclusions: ParityReport['exclu
 /** 对齐概览（导出供单测直接渲染：SSR 下页面主体只呈现加载态） */
 export function ParityOverview({ report }: { report: ParityReport }) {
   const status = parityStatus(report);
+  const metrics = parityMetricRows(report);
+  const gapGroups = parityGapGroups(report);
+  const classification = metrics[0]?.value ?? -1;
+  const declarable = metrics[1]?.value ?? -1;
+  /** 未采集用「未采集」而不是 0%（0% 的含义是「一条都编不出来」） */
+  const percentText = (value: number): string => (value >= 0 ? String(value) + '%' : NOT_COLLECTED);
   return (
     <>
       <Notice tone={status.tone} title={status.title}>
         {status.detail}
       </Notice>
+      <p className="field-label">对齐双指标（口径并列展示：禁止裸报一个 100%）</p>
+      <TableWrap label="对齐双指标与口径">
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">指标</th>
+              <th scope="col">当前值</th>
+              <th scope="col">口径（必须随指标一起看）</th>
+            </tr>
+          </thead>
+          <tbody>
+            {metrics.map((metric) => {
+              const collected = metric.value >= 0;
+              return (
+                <tr key={metric.key}>
+                  <td>{metric.label}</td>
+                  <td>
+                    {collected ? (
+                      <Badge tone={metric.value >= 100 ? 'success' : 'warning'}>{String(metric.value) + '%'}</Badge>
+                    ) : (
+                      <span className="muted">{NOT_COLLECTED}</span>
+                    )}
+                  </td>
+                  <td className="muted">{metric.note}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </TableWrap>
       <KeyValueList
         items={[
-          { label: '覆盖率', value: <Badge tone={report.coverage >= 100 ? 'success' : 'warning'}>{String(report.coverage) + '%'}</Badge> },
+          {
+            label: '归类率（指标一 · coverage 兼容别名）',
+            value: (
+              <Badge tone={classification >= 100 ? 'success' : 'warning'}>{percentText(classification)}</Badge>
+            ),
+          },
+          {
+            label: '可声明化覆盖率（指标二）',
+            value: (
+              <Badge tone={declarable >= 100 ? 'success' : 'warning'}>{percentText(declarable)}</Badge>
+            ),
+          },
+          {
+            label: '可声明化成员（分子 / 分母）',
+            value:
+              report.declarable === undefined
+                ? NOT_COLLECTED
+                : String(report.declarable.exactDeclarableMembers) +
+                  ' / ' +
+                  String(report.declarable.declarableMembers),
+          },
+          {
+            label: '坏载体（映射指向契约词表之外的承载值）',
+            value: report.declarable === undefined ? NOT_COLLECTED : String(report.declarable.brokenCarriers.length),
+          },
+          {
+            label: '邻域静默降级（同族已有 step 却未写 why）',
+            value:
+              report.neighborhoodViolations === undefined
+                ? NOT_COLLECTED
+                : String(report.neighborhoodViolations.length),
+          },
+          {
+            label: '对齐门禁（六条不变量）',
+            value:
+              report.gate === undefined
+                ? NOT_COLLECTED
+                : report.gate.ok
+                  ? '通过'
+                  : '未通过（' + String(report.gate.reasons.length) + ' 条原因）',
+          },
           { label: '官方版本（清单）', value: report.officialVersion },
           { label: '框架冻结版本', value: report.expectedVersion },
           { label: '版本一致', value: report.versionMatches ? '是' : '否' },
@@ -299,6 +536,39 @@ export function ParityOverview({ report }: { report: ParityReport }) {
           { label: '明确不做', value: String(report.exclusions.length) },
         ]}
       />
+      <p className="field-label">每族缺口清单（门禁必须为空）</p>
+      {gapGroups.length === 0 ? (
+        <p className="muted">
+          没有缺口：未归类 0 条 / 过期映射 0 条 / 坏载体 0 条 / 邻域静默降级 0 条。
+        </p>
+      ) : (
+        <TableWrap label="每族缺口清单">
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">官方族（class）</th>
+                <th scope="col">缺口类型</th>
+                <th scope="col">成员</th>
+                <th scope="col">说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              {gapGroups.map((group) =>
+                group.items.map((gap, index) => (
+                  <tr key={group.family + ':' + gap.kind + ':' + gap.member}>
+                    <td className="mono break-all">{index === 0 ? group.family : ''}</td>
+                    <td>{GAP_KIND_LABELS[gap.kind]}</td>
+                    <td className="mono break-all">{gap.member}</td>
+                    <td className="muted">
+                      <PlainText text={gap.message} />
+                    </td>
+                  </tr>
+                )),
+              )}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
       {report.unclassified.length > 0 ? (
         <Notice tone="danger" title="未归类官方成员（门禁必须为空）">
           <ul className="tight-list">

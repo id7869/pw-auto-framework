@@ -86,6 +86,41 @@ const EMIT_CASES: EmitCase[] = [
   { action: 'keyboardUp', step: { action: 'keyboardUp', key: 'Shift' }, includes: ['await page.keyboard.up("Shift");'] },
   { action: 'mouseMove', step: { action: 'mouseMove', x: 10, y: 20 }, includes: ['await page.mouse.move(10, 20);'] },
   { action: 'mouseWheel', step: { action: 'mouseWheel', x: 0, y: 100 }, includes: ['await page.mouse.wheel(0, 100);'] },
+  // ---- N4 坐标与触屏（plan §5 N4 / 附录 B 第 1–4 条）：只追加，既有 18 个 v1 动作仍由 golden 逐字节锁定
+  { action: 'mouseClick', step: { action: 'mouseClick', x: 120, y: 240 }, includes: ['await page.mouse.click(120, 240);'] },
+  {
+    action: 'mouseClick（button/clickCount/delay）',
+    step: { action: 'mouseClick', x: 5, y: 6, button: 'right', clickCount: 2, delayMs: 50 },
+    includes: ['await page.mouse.click(5, 6, { button: "right", clickCount: 2, delay: 50 });'],
+  },
+  {
+    action: 'mouseDown',
+    step: { action: 'mouseDown', x: 10, y: 20, button: 'left' },
+    includes: ['await page.mouse.move(10, 20);', 'await page.mouse.down({ button: "left" });'],
+  },
+  {
+    action: 'mouseUp',
+    step: { action: 'mouseUp', x: 10, y: 20 },
+    includes: ['await page.mouse.move(10, 20);', 'await page.mouse.up();'],
+  },
+  { action: 'tap', step: { action: 'tap', x: 30, y: 40 }, includes: ['await page.touchscreen.tap(30, 40);'] },
+  { action: 'locatorTap', step: { action: 'locatorTap', target: TEST_ID }, includes: ['await page.getByTestId("x").tap();'] },
+  // ---- P0-1 副作用断言（plan §5 N3）
+  {
+    action: 'expectNetworkSideEffect',
+    step: { action: 'expectNetworkSideEffect', pattern: '**/api/search*', withinMs: 3000 },
+    includes: [
+      'await page.waitForRequest("**/api/search*", { timeout: 3000 });',
+      "page.on('request', sideEffectRecord);",
+      "page.off('request', sideEffectRecord);",
+      '未观察到副作用',
+    ],
+  },
+  {
+    action: 'expectDomMutation',
+    step: { action: 'expectDomMutation', target: TEST_ID, withinMs: 2000 },
+    includes: ['const mutationBaseline = await page.getByTestId("x").ariaSnapshot();', '.poll(async () =>', '未观察到 DOM 变化'],
+  },
   { action: 'expectHidden', step: { action: 'expectHidden', target: TEST_ID }, includes: ['.toBeHidden();'] },
   { action: 'expectAttached', step: { action: 'expectAttached', target: TEST_ID }, includes: ['.toBeAttached();'] },
   { action: 'expectDetached', step: { action: 'expectDetached', target: TEST_ID }, includes: ['.toBeDetached();'] },

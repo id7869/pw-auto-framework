@@ -274,6 +274,44 @@ describe('api/endpoints：路径、方法与合同字段', () => {
     expect(calls[1]?.url).toContain('cursor=cursor-2');
   });
 
+  // B2（评审）：看板闭环率改读只读度量端点；路径 / 方法 / 解包都必须与后端一致
+  it('度量端点：GET /api/v1/metrics，原样解包 data（不改口径）', async () => {
+    const payload = {
+      autoCloseRate: { closedCases: 3, failedCases: 4, rate: 0.75, note: '闭环率 75%（3/4 个用例）' },
+      semantics: {
+        numerator: 'closedCases：坏过、升级过、并且失败之后又跑通过的用例数',
+        denominator: 'failedCases：至少失败过一次的用例数',
+        unit: 'case',
+        source: 'AUTO_CLOSE_RATE_SQL',
+        rateDefinition: 'rate = closedCases / failedCases；failedCases=0 → null',
+      },
+      generatedAt: '2026-12-10T02:00:00.000Z',
+    };
+    const { api, calls } = makeApi(() => ok(payload));
+    const result = await api.metrics();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe('GET');
+    expect(calls[0]?.url).toBe('/api/v1/metrics');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data).toEqual(payload);
+  });
+
+  it('旧后端没有度量端点（404）→ 结构化错误，页面据此显示「未采集」', async () => {
+    const { api } = makeApi(
+      () =>
+        new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: '资源不存在或已删除', requestId: 'req_1' } }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    const result = await api.metrics();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('NOT_FOUND');
+    expect(result.error.httpStatus).toBe(404);
+  });
+
   // P1（plan §4.8）：flaky 台账读视图；window 只在显式给定时出现，缺省交给后端默认值
   it('flaky 台账端点：路径与 window 参数', async () => {
     const { api, calls } = makeApi(() => ok({ runId: 'run_1', cases: [], steps: [], runFlakyItems: [] }));

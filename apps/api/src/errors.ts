@@ -53,6 +53,16 @@ export function serialConflict(message: string, details: ErrorDetail[]): AppErro
  * 但 apps/api 不再有构造点 —— 因此这里删掉了原来的 notGitWorktree 辅助函数，避免留下死代码。
  */
 
+/**
+ * P0-3（plan §5 N5 / §7 证据门禁）：结论与机器证据不匹配 → 422 EVIDENCE_GATE_UNMET。
+ *
+ * details 的 path 用**违规规则名**（机器码，如 PRODUCT_DEFECT_REQUIRES_E1_E2），message 用中文说明 ——
+ * 调用方据此知道「缺哪一类证据」，而不是只收到一句「证据不足」。
+ */
+export function evidenceGateUnmet(message: string, details?: ErrorDetail[]): AppError {
+  return new AppError('EVIDENCE_GATE_UNMET', message, details);
+}
+
 /** 断言辅助：便于在 service 内表达「必须存在」的前置条件 */
 export function assertFound<T>(value: T | null | undefined, message: string): T {
   if (value === null || value === undefined) throw notFound(message);

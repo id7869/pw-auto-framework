@@ -144,14 +144,17 @@ describe('contracts/semantic 资源 schema', () => {
   });
 
   it('AUDIT_ACTIONS 末尾恰好追加 4 个语义审计动作（不改名/不重排）', () => {
-    expect(AUDIT_ACTIONS.slice(-4)).toEqual([
+    // 之后只允许 P1-3 的 run.preflight-override 与 P0-5 补口的 run.preflight-root（末尾追加，不改名/不重排）
+    expect(AUDIT_ACTIONS.slice(-6)).toEqual([
       'semantic.create',
       'semantic.update',
       'semantic.delete',
       'semantic.accept',
+      'run.preflight-override',
+      'run.preflight-root',
     ]);
     expect(AUDIT_ACTIONS[0]).toBe('case.create');
-    expect(AUDIT_ACTIONS).toHaveLength(32);
+    expect(AUDIT_ACTIONS).toHaveLength(34);
   });
 
   it('SEMANTIC_LIMITS 五项硬上限固定', () => {

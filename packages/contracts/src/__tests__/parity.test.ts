@@ -105,7 +105,8 @@ describe('official/parity：覆盖率与门禁口径', () => {
         } else if (!vocabulary.includes(entry.value)) {
           invalid.push(at + ' 的承载值 ' + entry.value + ' 不在 ' + entry.kind + ' 词表里');
         }
-        if (entry.kind !== 'policy-excluded' && entry.reason !== undefined) {
+        // N0 起只有 policy-excluded 带 reason（code-only 的说明字段叫 why，且必填）
+        if (entry.kind !== 'policy-excluded' && 'reason' in entry) {
           invalid.push(at + ' 只有 policy-excluded 允许写 reason');
         }
       }
@@ -188,8 +189,9 @@ describe('official/parity：映射准确性（t13 审计结论，抽样锁定防
 
   it('page.clock 已从 code-only 迁到时钟动作族（plan §4.10）', () => {
     // Page.clock / BrowserContext.clock 都是官方 property（Clock 实例没有独立类），整族共享一条 step 行
-    expect(tableOf('Page').clock).toEqual({ kind: 'step', value: 'clockInstall' });
-    expect(tableOf('BrowserContext').clock).toEqual({ kind: 'step', value: 'clockInstall' });
+    // N0 起每条映射都带 equivalence：结构化承载恒为 exact（否则可声明化覆盖率会掉下来）
+    expect(tableOf('Page').clock).toEqual({ kind: 'step', value: 'clockInstall', equivalence: 'exact' });
+    expect(tableOf('BrowserContext').clock).toEqual({ kind: 'step', value: 'clockInstall', equivalence: 'exact' });
     expect(STEP_FAMILY_OFFICIAL_CARRIERS['Page.clock']).toEqual([
       'clockInstall',
       'clockFastForward',
@@ -201,9 +203,14 @@ describe('official/parity：映射准确性（t13 审计结论，抽样锁定防
 
   it('族内一致性：cookie 三兄弟不许一半 step 一半 code-only', () => {
     const ctx = tableOf('BrowserContext');
-    expect(ctx.clearCookies).toEqual({ kind: 'step', value: 'cookiesClear' });
-    expect(ctx.addCookies).toEqual({ kind: 'step', value: 'storageLoad' });
-    expect(ctx.cookies).toEqual({ kind: 'mcp', value: 'browser_storage_state' });
+    expect(ctx.clearCookies).toEqual({ kind: 'step', value: 'cookiesClear', equivalence: 'exact' });
+    expect(ctx.addCookies).toEqual({ kind: 'step', value: 'storageLoad', equivalence: 'exact' });
+    expect(ctx.cookies).toEqual({
+      kind: 'mcp',
+      value: 'browser_storage_state',
+      equivalence: 'tool-only',
+      why: 'cookie 存储只经官方 MCP browser_storage_state 读写（不进编译产物）',
+    });
     // 反向：routeFromHAR / routeWebSocket 没有发射器，必须回到 code-only
     expect(ctx.routeFromHAR?.kind).toBe('code-only');
     expect(ctx.routeWebSocket?.kind).toBe('code-only');

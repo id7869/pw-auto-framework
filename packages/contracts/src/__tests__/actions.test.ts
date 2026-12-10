@@ -52,10 +52,14 @@ describe('contracts/actions 动作表完整性', () => {
     expect(new Set(STEP_ACTIONS).size).toBe(STEP_ACTIONS.length);
   });
 
-  it('新增动作只追加在尾部：v2 末位 elementScreenshot 之后是 P1 时钟族（v1 前缀与顺序不动）', () => {
-    // 追加顺序锁定：v1 18 → v2 增量（末位 elementScreenshot）→ P1 page.clock 动作族（末位 clockResume）
-    expect(STEP_ACTIONS[STEP_ACTIONS.length - 1]).toBe('clockResume');
-    expect(STEP_ACTIONS.slice(-6)).toEqual([
+  it('新增动作只追加在尾部：v2 增量 → P1 时钟族 → N4 坐标触屏（v1 前缀与顺序不动）', () => {
+    // 追加顺序锁定：v1 18 → v2 增量（末位 elementScreenshot）→ P1 page.clock 动作族
+    //              → N4 坐标与触屏（plan §5 N4，末位 locatorTap）
+    // 用锚点而不是 slice(-N)：其后还会继续追加，锚点断言不依赖「当前谁在最后」，
+    // 但对「已发布块的内部顺序」仍然逐字锁定。
+    const anchor = STEP_ACTIONS.indexOf('elementScreenshot');
+    expect(anchor).toBeGreaterThan(0);
+    expect(STEP_ACTIONS.slice(anchor, anchor + 6)).toEqual([
       'elementScreenshot',
       'clockInstall',
       'clockFastForward',
@@ -63,6 +67,13 @@ describe('contracts/actions 动作表完整性', () => {
       'clockPauseAt',
       'clockResume',
     ]);
+    // 锚点断言（不依赖「当前谁在最后」）：N4 坐标与触屏块 → P0-1 副作用断言块
+    const n4Anchor = STEP_ACTIONS.indexOf('mouseClick');
+    expect(n4Anchor).toBeGreaterThan(0);
+    expect(STEP_ACTIONS.slice(n4Anchor, n4Anchor + 5)).toEqual(['mouseClick', 'mouseDown', 'mouseUp', 'tap', 'locatorTap']);
+    const sideEffectAnchor = STEP_ACTIONS.indexOf('expectNetworkSideEffect');
+    expect(sideEffectAnchor).toBe(n4Anchor + 5);
+    expect(STEP_ACTIONS.slice(sideEffectAnchor)).toEqual(['expectNetworkSideEffect', 'expectDomMutation']);
     expect(STEP_ACTIONS_V1).toHaveLength(18);
     expect(STEP_ACTIONS.slice(0, 18)).toEqual([...STEP_ACTIONS_V1]);
     expect(ACTION_META.elementScreenshot).toMatchObject({ group: '取证', target: 'required', targetKind: 'locator' });

@@ -2,7 +2,7 @@
 
 > 本文件由 `scripts/gen-parity-report.mjs` 从 `packages/contracts/src/actions.ts` 生成，**请勿手改**。
 > 一致性校验：`node scripts/gen-parity-report.mjs --check`（契约改了没重生成 → CI 红）。
-> 官方包：`@playwright/test@1.65.0`；动作总数 78（v1 18 + v2 增量 60）。
+> 官方包：`@playwright/test@1.65.0`；动作总数 85（v1 18 + v2 增量 67）。
 
 ## 0. 速记
 
@@ -16,8 +16,8 @@
 | 分组 | 动作 |
 |---|---|
 | 导航 | `goto`、`goBack`、`goForward`、`reload` |
-| 交互 | `click`、`dblclick`、`fill`、`press`、`select`、`check`、`uncheck`、`hover`、`rightclick`、`type`、`clear`、`focus`、`blur`、`dragTo`、`setInputFiles`、`dispatchEvent`、`scrollIntoViewIfNeeded` |
-| 键盘鼠标 | `keyboardDown`、`keyboardUp`、`mouseMove`、`mouseWheel` |
+| 交互 | `click`、`dblclick`、`fill`、`press`、`select`、`check`、`uncheck`、`hover`、`rightclick`、`type`、`clear`、`focus`、`blur`、`dragTo`、`setInputFiles`、`dispatchEvent`、`scrollIntoViewIfNeeded`、`locatorTap` |
+| 键盘鼠标 | `keyboardDown`、`keyboardUp`、`mouseMove`、`mouseWheel`、`mouseClick`、`mouseDown`、`mouseUp`、`tap` |
 | 断言 | `expectVisible`、`expectText`、`expectValue`、`expectURL`、`expectTitle`、`expectHidden`、`expectAttached`、`expectDetached`、`expectEnabled`、`expectDisabled`、`expectEditable`、`expectFocused`、`expectInViewport`、`expectChecked`、`expectUnchecked`、`expectCount`、`expectAttribute`、`expectCSS`、`expectClass`、`expectScreenshot`、`expectAriaSnapshot`、`expectResponse` |
 | 等待 | `waitFor`、`waitForLoadState`、`waitForURL`、`waitForRequest`、`waitForResponse`、`waitForDownload`、`waitForTimeout` |
 | 网络 | `route`、`unroute` |
@@ -29,6 +29,7 @@
 | 取证 | `screenshot`、`attach`、`ariaSnapshot`、`pdf`、`elementScreenshot` |
 | API | `apiRequest` |
 | 复用 | `semantic` |
+| 副作用 | `expectNetworkSideEffect`、`expectDomMutation` |
 
 ## 2. 逐动作
 
@@ -1574,5 +1575,146 @@
 {
   "id": "s1",
   "action": "clockResume"
+}
+```
+
+### `mouseClick` · 坐标点击
+
+- 分组：键盘鼠标；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.mouse.click(x, y, options?)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `x` | 是 | 范围 0..10000；视口坐标（CSS 像素，页面左上角为原点） |
+| `y` | 是 | 范围 0..10000；视口坐标（CSS 像素，页面左上角为原点） |
+| `button` | 否 | 枚举：left / right / middle |
+| `clickCount` | 否 | 范围 1..3；2 = 同一坐标连按两次（等价官方 page.mouse.dblclick(x, y)） |
+| `delayMs` | 否 | 范围 0..5000；按下与抬起之间的毫秒间隔（官方 click 的 delay） |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "mouseClick",
+  "x": 0,
+  "y": 0
+}
+```
+
+### `mouseDown` · 按下鼠标
+
+- 分组：键盘鼠标；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.mouse.down(options?)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `x` | 是 | 范围 0..10000；先 page.mouse.move(x, y) 再按下（官方 down 本身不收坐标） |
+| `y` | 是 | 范围 0..10000；先 page.mouse.move(x, y) 再按下（官方 down 本身不收坐标） |
+| `button` | 否 | 枚举：left / right / middle |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "mouseDown",
+  "x": 0,
+  "y": 0
+}
+```
+
+### `mouseUp` · 抬起鼠标
+
+- 分组：键盘鼠标；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.mouse.up(options?)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `x` | 是 | 范围 0..10000；先 page.mouse.move(x, y) 再抬起（官方 up 本身不收坐标） |
+| `y` | 是 | 范围 0..10000；先 page.mouse.move(x, y) 再抬起（官方 up 本身不收坐标） |
+| `button` | 否 | 枚举：left / right / middle |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "mouseUp",
+  "x": 0,
+  "y": 0
+}
+```
+
+### `tap` · 坐标轻点（触屏）
+
+- 分组：键盘鼠标；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.touchscreen.tap(x, y)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `x` | 是 | 范围 0..10000；需 context hasTouch: true（官方要求；未开启会抛错） |
+| `y` | 是 | 范围 0..10000；需 context hasTouch: true（官方要求；未开启会抛错） |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "tap",
+  "x": 0,
+  "y": 0
+}
+```
+
+### `locatorTap` · 元素轻点（触屏）
+
+- 分组：交互；v2 增量；target：必填（元素定位器）；soft：不支持
+- 官方 API：`locator.tap(options?)`
+
+```jsonc
+{
+  "id": "s1",
+  "action": "locatorTap",
+  "target": {
+    "by": "role",
+    "role": "button",
+    "name": "提交",
+    "exact": true
+  }
+}
+```
+
+### `expectNetworkSideEffect` · 网络副作用断言
+
+- 分组：副作用；v2 增量；target：不需要（页面）；soft：不支持
+- 官方 API：`page.waitForRequest(urlOrPredicate, options?)`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `pattern` | 是 | 长度 1..4096；URL 匹配模式（glob 或完整 URL，可含 {{列}} 变量） |
+| `withinMs` | 是 | 范围 0..120000；观察窗口毫秒；超时转成可读断言失败（含最近请求） |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "expectNetworkSideEffect",
+  "pattern": "示例",
+  "withinMs": 0
+}
+```
+
+### `expectDomMutation` · DOM 变化断言
+
+- 分组：副作用；v2 增量；target：必填（元素定位器）；soft：不支持
+- 官方 API：`expect.poll(async () => locator.ariaSnapshot(), { timeout })`
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `withinMs` | 是 | 范围 0..120000；观察窗口毫秒（expect.poll 的 timeout） |
+
+```jsonc
+{
+  "id": "s1",
+  "action": "expectDomMutation",
+  "target": {
+    "by": "role",
+    "role": "button",
+    "name": "提交",
+    "exact": true
+  },
+  "withinMs": 0
 }
 ```

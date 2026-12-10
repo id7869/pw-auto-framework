@@ -19,6 +19,7 @@ import { RunDetailPage } from './pages/RunDetailPage.tsx';
 import { RegressionPage } from './pages/RegressionPage.tsx';
 import { AgentsPage } from './pages/AgentsPage.tsx';
 import { CapabilitiesPage } from './pages/CapabilitiesPage.tsx';
+import { MetricsPage } from './pages/MetricsPage.tsx';
 import { HealthPage } from './pages/HealthPage.tsx';
 
 export function App() {
@@ -56,6 +57,8 @@ function renderRoute(route: Route) {
       return <AgentsPage />;
     case 'capabilities':
       return <CapabilitiesPage />;
+    case 'metrics':
+      return <MetricsPage />;
     case 'health':
       return <HealthPage />;
     default:
@@ -69,7 +72,7 @@ function NotFoundPage({ path }: { path: string }) {
       <PageHeader title="页面不存在" description={`未知路由：${path}`} />
       <EmptyState
         title="没有找到该页面"
-        description="可用的页面：测试用例、业务语义、被测系统、数据集、套件、运行记录、回归对比、Agent 交接、设置与健康。"
+        description="可用的页面：测试用例、业务语义、被测系统、数据集、套件、运行记录、回归对比、Agent 交接、能力对齐、度量看板、设置与健康。"
         action={
           <a className="button button-primary" href={buildHref('/cases')}>
             返回测试用例

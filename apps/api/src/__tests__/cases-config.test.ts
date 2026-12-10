@@ -96,7 +96,7 @@ describe('用例级原生配置（v6）', () => {
       const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all() as unknown as {
         version: number;
       }[]).map((row) => Number(row.version));
-      expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+      expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
       const columns = (db.prepare("PRAGMA table_info('cases')").all() as unknown as { name: string }[]).map((row) => row.name);
       expect(columns).toContain('config_json');
     } finally {

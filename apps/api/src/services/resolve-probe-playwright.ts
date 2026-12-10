@@ -22,8 +22,12 @@ import { ProbeUnavailableError, UNAVAILABLE_PROBE, type ResolveProbe, type Resol
 
 const NAV_TIMEOUT_MS = 15000;
 
-/** Target → 官方 Locator；无法静态解析（pipeline/iframe）返回 null（跳过该步，不猜） */
-function toLocator(page: Page, target: Target): Locator | null {
+/**
+ * Target → 官方 Locator；无法静态解析（pipeline/iframe）返回 null（跳过该步，不猜）。
+ * t36：对外导出，供通道矩阵探针（contrast-probe-playwright.ts）复用同一套定位映射，
+ * 避免两处各写一份导致「预检能定位、探针定位不到」的口径漂移。
+ */
+export function toLocator(page: Page, target: Target): Locator | null {
   switch (target.by) {
     case 'role':
       return page.getByRole(target.role as Parameters<Page['getByRole']>[0], {

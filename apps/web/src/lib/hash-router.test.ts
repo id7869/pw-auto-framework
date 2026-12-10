@@ -31,6 +31,7 @@ describe('lib/hash-router：解析固定路由表（架构 §6）', () => {
     expect(parseRoute('#/runs/run_1')).toEqual({ name: 'run-detail', runId: 'run_1', query: {} });
     expect(parseRoute('#/regression').name).toBe('regression');
     expect(parseRoute('#/agents').name).toBe('agents');
+    expect(parseRoute('#/metrics')).toEqual({ name: 'metrics', query: {} });
     expect(parseRoute('#/health').name).toBe('health');
   });
 
@@ -56,8 +57,11 @@ describe('lib/hash-router：解析固定路由表（架构 §6）', () => {
     expect(navItemFor(parseRoute('#/cases/case_1/edit'))?.path).toBe('/cases');
     expect(navItemFor(parseRoute('#/runs/run_1'))?.path).toBe('/runs');
     expect(navItemFor(parseRoute('#/regression'))?.path).toBe('/regression');
-    // v4：新增「被测系统」；v5：新增「业务语义」；v2 新增「能力对齐」（共 10 项）
-    expect(NAV_ITEMS).toHaveLength(10);
+    // v4：新增「被测系统」；v5：新增「业务语义」；v2 新增「能力对齐」；P2 新增「度量看板」（共 11 项）
+    expect(NAV_ITEMS).toHaveLength(11);
+    expect(navItemFor(parseRoute('#/metrics'))?.path).toBe('/metrics');
+    expect(navItemFor(parseRoute('#/metrics'))?.label).toBe('度量看板');
+    expect(routeTitle(parseRoute('#/metrics'))).toBe('度量看板');
     expect(navItemFor(parseRoute('#/capabilities'))?.path).toBe('/capabilities');
     expect(routeTitle(parseRoute('#/capabilities'))).toBe('能力对齐');
     expect(navItemFor(parseRoute('#/systems'))?.path).toBe('/systems');

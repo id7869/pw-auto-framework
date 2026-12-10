@@ -42,7 +42,7 @@ import {
   RunTargetLinks,
 } from '../components/RunPanels.tsx';
 import { EvidenceBundlePanel } from '../components/RunEvidence.tsx';
-import { FailureDiagnosisPanel } from '../components/RunDiagnosis.tsx';
+import { EvidenceGatePanel, FailureDiagnosisPanel, RunAttributionPanel } from '../components/RunDiagnosis.tsx';
 import { RunBaselineChangesPanel } from '../components/RunBaselineChanges.tsx';
 import { FlakySummaryPanel, SelectionNotice } from '../components/RunFlaky.tsx';
 import { RunDialog } from '../components/RunDialog.tsx';
@@ -468,6 +468,22 @@ export function RunDetailPage() {
       >
         <FailureDiagnosisPanel items={items.items} />
       </Card>
+
+      <Card
+        title="归因两维（维度 + 信号）"
+        description="维度 = 通道 / 时序 / 数据 / 环境 / 产品 / 未知；信号 = 命中的可自证特征。由框架按确定性规则产出，非官方结论；没有采集到时显示「未采集」，不等于「没有归因问题」。"
+      >
+        <RunAttributionPanel attribution={run.attribution} items={items.items} />
+      </Card>
+
+      {run.evidenceGate === undefined && run.error?.code !== 'EVIDENCE_GATE_UNMET' ? null : (
+        <Card
+          title="证据门（结论 ↔ 机器证据）"
+          description="只有 E1–E4 四类机器证据作数（人工对照不算证据），任意结论都要求可复现 ≥3 次；verdict=证据不足时本次的产品/环境类结论被判无效。"
+        >
+          <EvidenceGatePanel gate={run.evidenceGate} />
+        </Card>
+      )}
 
       <Card
         title="失败证据包"

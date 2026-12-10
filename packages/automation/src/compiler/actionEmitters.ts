@@ -340,6 +340,40 @@ export const clockPauseAtEmitter: Emitter = (input) => {
 
 export const clockResumeEmitter: Emitter = () => ['await page.clock.resume();'];
 
+// ---------------------------------------------------------------------------
+// 坐标与触屏（plan §5 N4 / 附录 B 第 1–4 条）
+// ---------------------------------------------------------------------------
+
+/** 坐标（x, y）读取：必填、整数、0..10000；任一非法返回 null（错误已由 num 记入 issues） */
+function mousePoint(input: EmitInput): string | null {
+  const x = num(input, 'x', { required: true, min: 0, max: 10000 });
+  const y = num(input, 'y', { required: true, min: 0, max: 10000 });
+  if (x === null || y === null) return null;
+  return String(x) + ', ' + String(y);
+}
+
+/** 鼠标按键选项：'' / '{ button: "left" }'（官方 down/up 的 options 只有 button） */
+function mouseButtonArgs(input: EmitInput): string {
+  const button = rawString(input, 'button');
+  return button === null ? '' : '{ button: ' + jsonLiteral(button) + ' }';
+}
+
+/**
+ * 触屏动作的运行时前提（plan §5 N4）：官方 Touchscreen.tap 与 Locator.tap **都要求**
+ * context 以 hasTouch: true 创建，否则运行期直接抛 "hasTouch must be enabled"。
+ * 编译期拿不到用例 config（EmitInput 只带步骤），所以固定发一条告警把依赖说清楚：
+ * 不阻断编译，用例已开 hasTouch 时它只是提醒。
+ */
+function touchRequiresHasTouch(input: EmitInput): void {
+  input.ctx.warnings.push({
+    code: 'TOUCH_REQUIRES_HASTOUCH',
+    message:
+      input.meta.action +
+      ' 依赖 context hasTouch: true（官方 Touchscreen.tap / Locator.tap 在未开启触摸能力的上下文会抛错）；请在用例 config.use.hasTouch 或项目 use 里开启',
+    ...(input.ctx.stepId === undefined ? {} : { stepId: input.ctx.stepId }),
+  });
+}
+
 export const ACTION_EMITTERS: Record<StepAction, Emitter> = {
   // ------------------------------------------------------------------ 导航
   goto: (input) => {
@@ -539,6 +573,113 @@ export const ACTION_EMITTERS: Record<StepAction, Emitter> = {
     const y = num(input, 'y', { required: true, min: -10000, max: 10000 });
     if (x === null || y === null) return [];
     return ['await page.mouse.wheel(' + x + ', ' + y + ');'];
+  },
+  // ---------------------------------------------------- 坐标与触屏（plan §5 N4）
+  // 官方 signature：page.mouse.click(x, y, options?) —— 坐标点击是 locator.click 覆盖不到的那条通道。
+  mouseClick: (input) => {
+    const point = mousePoint(input);
+    if (point === null) return [];
+    const entries: string[] = [];
+    const button = rawString(input, 'button');
+    if (button !== null) entries.push('button: ' + jsonLiteral(button));
+    const clickCount = num(input, 'clickCount', { min: 1, max: 3 });
+    if (clickCount !== null) entries.push('clickCount: ' + String(clickCount));
+    // 契约字段叫 delayMs（与 type/press 的 delayMs 同口径），官方选项名是 delay
+    const delayMs = num(input, 'delayMs', { min: 0, max: 5000 });
+    if (delayMs !== null) entries.push('delay: ' + String(delayMs));
+    return ['await page.mouse.click(' + positionalArgs(point, entries) + ');'];
+  },
+  // 官方 mouseDown/up 不收坐标：先 move 到 (x, y) 再按下/抬起，坐标语义才与声明一致。
+  mouseDown: (input) => {
+    const point = mousePoint(input);
+    if (point === null) return [];
+    return ['await page.mouse.move(' + point + ');', 'await page.mouse.down(' + mouseButtonArgs(input) + ');'];
+  },
+  mouseUp: (input) => {
+    const point = mousePoint(input);
+    if (point === null) return [];
+    return ['await page.mouse.move(' + point + ');', 'await page.mouse.up(' + mouseButtonArgs(input) + ');'];
+  },
+  // 官方 signature：page.touchscreen.tap(x, y)（无 options；依赖 hasTouch，见 touchRequiresHasTouch）
+  tap: (input) => {
+    const point = mousePoint(input);
+    if (point === null) return [];
+    touchRequiresHasTouch(input);
+    return ['await page.touchscreen.tap(' + point + ');'];
+  },
+  // 官方 signature：locator.tap(options?)（同样依赖 hasTouch）
+  locatorTap: (input) => {
+    const loc = locatorOf(input);
+    if (loc === null) return [];
+    touchRequiresHasTouch(input);
+    return ['await ' + loc.expr + '.tap(' + callArgs(timeoutEntries(input)) + ');'];
+  },
+  // ----------------------------------------------- 副作用断言（plan §5 N3）
+  // 语义：交互后在 withinMs 内必须出现匹配 pattern 的请求，否则**断言失败**。
+  // 关键点（不是「包一层 waitForRequest」）：超时被 catch 住并转成一条可读断言失败，
+  // 文案里带 pattern、withinMs 与实测观察到的最近请求（最多 5 条）——用户一眼看到
+  //「交互没触发请求」还是「请求 URL 变了」，而不是一句含糊的 waitForRequest timeout。
+  expectNetworkSideEffect: (input) => {
+    const pattern = str(input, 'pattern', { required: true, maxLength: 4096 });
+    const withinMs = num(input, 'withinMs', { required: true, min: 0, max: 120000 });
+    if (pattern === null || withinMs === null) return [];
+    const window = String(withinMs);
+    const recent = "(sideEffectUrls.length === 0 ? '（无）' : sideEffectUrls.join('、'))";
+    return [
+      'const sideEffectUrls = [];',
+      'const sideEffectRecord = (request) => { if (sideEffectUrls.length < 5) sideEffectUrls.push(request.url()); };',
+      "page.on('request', sideEffectRecord);",
+      'try {',
+      '  await page.waitForRequest(' + pattern + ', { timeout: ' + window + ' });',
+      '} catch (error) {',
+      '  ' +
+        input.assert +
+        "(false, '未观察到副作用：交互后 " +
+        window +
+        "ms 内没有匹配 ' + String(" +
+        pattern +
+        ") + ' 的请求；最近观察到的请求：' + " +
+        recent +
+        " + '（官方 page.waitForRequest 超时）').toBe(true);",
+      '} finally {',
+      "  page.off('request', sideEffectRecord);",
+      '}',
+    ];
+  },
+  // 语义：用 expect.poll 轮询目标 ariaSnapshot（结构与文本的可观测面），要求 withinMs 内发生变化。
+  // 超时同样转成可读断言失败：带目标定位表达式（编译期已确定）与当前快照片段，而不是只说超时。
+  expectDomMutation: (input) => {
+    const withinMs = num(input, 'withinMs', { required: true, min: 0, max: 120000 });
+    if (withinMs === null) return [];
+    const loc = locatorOf(input);
+    if (loc === null) return [];
+    const window = String(withinMs);
+    const where = jsonLiteral(loc.expr);
+    return [
+      'const mutationBaseline = await ' + loc.expr + '.ariaSnapshot();',
+      'let mutationLatest = mutationBaseline;',
+      'try {',
+      '  await ' +
+        input.assert +
+        '.poll(async () => { mutationLatest = await ' +
+        loc.expr +
+        '.ariaSnapshot(); return mutationLatest !== mutationBaseline; }, { timeout: ' +
+        window +
+        ", message: '未观察到 DOM 变化：' + " +
+        where +
+        " + ' 在 " +
+        window +
+        "ms 内 ariaSnapshot 未变化' }).toBe(true);",
+      '} catch (error) {',
+      '  ' +
+        input.assert +
+        "(false, '未观察到 DOM 变化：' + " +
+        where +
+        " + ' 在 " +
+        window +
+        "ms 内 ariaSnapshot 未变化；当前快照片段：' + String(mutationLatest).slice(0, 200)).toBe(true);",
+      '}',
+    ];
   },
 
   // ------------------------------------------------------------------ 等待

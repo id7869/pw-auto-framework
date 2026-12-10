@@ -10,6 +10,11 @@
  * - 新增 strictMode（strict/first/last）；
  * - collectStepVariables 改为递归深扫描整步 JSON（pipeline / files / headers 里的 {{列}} 都能收集到）；
  * - 新增 XPATH_SELECTOR 警告（与既有 CSS_SELECTOR 同级，只警告不阻断）。
+ *
+ * N4 增量（plan §5 N4）：坐标与触屏动作 mouseClick / mouseDown / mouseUp / tap / locatorTap
+ * **不需要改本文件** —— 必填、范围（x/y 0..10000）、枚举（button）全部由 actions.ts 的
+ * ACTION_META 元数据驱动，这里只消费元数据。新增动作的接受与拒绝行为由
+ * __tests__/mouse-touch-actions.test.ts 逐条覆盖（缺 x/y、负数、外来字段、缺 target）。
  */
 
 import { z } from 'zod';
@@ -108,6 +113,11 @@ export const stepSchema = z
     ms: z.number().int().min(0).max(CLOCK_MAX_MS).optional(),
     /** clockInstall：把时间冻结在 isoTime（等价官方 page.clock.setFixedTime） */
     fixed: z.boolean().optional(),
+    // ---------------------------------------------------------------- P0-1 增量（plan §5 N3 副作用断言）
+    /** expectNetworkSideEffect：URL 匹配模式（glob 或完整 URL，可含 {{列}} 变量） */
+    pattern: z.string().min(1).max(4096).optional(),
+    /** 副作用观察窗口毫秒（0..120000）：超时由发射器转成可读断言失败 */
+    withinMs: z.number().int().min(0).max(120000).optional(),
   })
   .strict();
 

@@ -100,7 +100,7 @@ describe('数据库迁移 v4..v10', () => {
     const db = openDb();
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     expect(tableNames(db)).toContain('semantics');
 
     // v6：用例级原生配置列（老库升级后既有行恒为 '{}'）
@@ -167,7 +167,7 @@ describe('数据库迁移 v4..v10', () => {
 
     // 幂等：重复启动不报错、版本表不重复
     expect(() => migrate(db)).not.toThrow();
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   });
 
   it('v3 种子库：既有行回填 target_kind=case / target_id=case_id，其余列原样保留', () => {
@@ -182,7 +182,7 @@ describe('数据库迁移 v4..v10', () => {
 
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     const rows = all<Record<string, unknown>>(db, 'SELECT * FROM nl_generations ORDER BY id ASC');
     expect(rows).toHaveLength(2);
     const first = rows[0]!;
@@ -220,7 +220,7 @@ describe('数据库迁移 v4..v10', () => {
     const afterSecond = all<Record<string, unknown>>(db, 'SELECT * FROM nl_generations');
     expect(afterSecond).toHaveLength(1);
     expect(afterSecond[0]!['target_id']).toBe('case_seed_1');
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   });
 
   it('v5 新结构可直接写入 semantic 目标（target_kind 无 CHECK 约束、target_id NOT NULL）', () => {
@@ -257,7 +257,7 @@ describe('数据库迁移 v4..v10', () => {
 
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     expect(columnNames(db, 'cases')).toContain('config_json');
     const row = db.prepare('SELECT config_json, steps_json, version FROM cases WHERE id = ?').get('case_seed_1') as unknown as {
       config_json: string;
@@ -285,7 +285,7 @@ describe('数据库迁移 v4..v10', () => {
 
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     const row = db.prepare('SELECT structure_baseline, locator_policy_json FROM cases WHERE id = ?').get('case_seed_p1') as unknown as {
       structure_baseline: number;
       locator_policy_json: string | null;

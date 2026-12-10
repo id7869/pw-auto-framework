@@ -8,10 +8,12 @@
 import { createReadStream, statSync } from 'node:fs';
 import {
   artifactListQuerySchema,
+  contrastProbeRequestSchema,
   createRunRequestSchema,
   runItemListQuerySchema,
   runListQuerySchema,
   type ArtifactListQuery,
+  type ContrastProbeRequest,
   type CreateRunRequest,
   type RunItemListQuery,
   type RunListQuery,
@@ -63,6 +65,30 @@ export function registerRunRoutes(router: Router, services: AppServices): void {
     services.runs.requireRun(runId); // 404 语义与其它 run 子资源一致
     const window = flakyWindowOf(ctx.url.searchParams.get('window'));
     sendData(ctx.res, 200, services.flaky.summaryForRun(runId, window), ctx.requestId);
+  });
+
+  /**
+   * P1-2（plan §5 N2）：触发通道矩阵探针（202）。
+   * 幂等：已有矩阵直接回放；执行器未接入 → 501（不假装跑过）。
+   */
+  router.post('/api/v1/runs/:runId/probe', async (ctx) => {
+    const body = await ctx.json<ContrastProbeRequest>(contrastProbeRequestSchema);
+    const result = await services.runs.probe(param(ctx, 'runId'), {
+      ...(body.repeat === undefined ? {} : { repeat: body.repeat }),
+      ...(body.cells === undefined ? {} : { cells: body.cells }),
+    });
+    sendData(ctx.res, 202, result, ctx.requestId);
+  });
+
+  /** P2（plan §10；t32）：读控件能力档案（矩阵沉淀结果）；无档案返回空态而非 404 */
+  router.get('/api/v1/runs/:runId/control-profile', (ctx) => {
+    const fingerprint = ctx.url.searchParams.get('fingerprint') ?? undefined;
+    sendData(ctx.res, 200, services.runs.controlProfileOf(param(ctx, 'runId'), fingerprint), ctx.requestId);
+  });
+
+  /** P1-2：读取常驻通道矩阵；没有矩阵时返回明确空态（available=false + 原因） */
+  router.get('/api/v1/runs/:runId/contrast-matrix', (ctx) => {
+    sendData(ctx.res, 200, services.runs.contrastMatrixOf(param(ctx, 'runId')), ctx.requestId);
   });
 
   // v3（plan §4.4）：基线变更台账（Run 契约是 .strict() 且无该字段，因此单独只读端点）

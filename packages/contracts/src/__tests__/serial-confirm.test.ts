@@ -22,8 +22,23 @@ describe('contracts v6：SERIAL_CONFLICT 错误码', () => {
     expect(ERROR_CODES).toContain('SERIAL_CONFLICT');
     expect(ERROR_CODES.filter((code) => code === 'SERIAL_CONFLICT')).toHaveLength(1);
     expect(new Set(ERROR_CODES).size).toBe(ERROR_CODES.length);
-    // 只追加：SERIAL_CONFLICT 仍在 v6 段原位，之后只多了 P1 的 NOT_A_GIT_WORKTREE（顺序即文档顺序，前端按名字断言）
-    expect(ERROR_CODES.slice(-2)).toEqual(['SERIAL_CONFLICT', 'NOT_A_GIT_WORKTREE']);
+    // 只追加：SERIAL_CONFLICT 仍在 v6 段原位，之后依次是 P1 的 NOT_A_GIT_WORKTREE、P0-3 的 EVIDENCE_GATE_UNMET
+    // 与 P0-4 的两个 409（顺序即文档顺序，前端按名字断言）
+    // 锚点断言（强度不降反升）：从 SEMANTIC_IN_USE 到末尾的整段顺序都被锁住 ——
+    // 插队、改名、删除、漏追加都会红；只看「末位 + 总数」反而会漏掉中间被挪动。
+    const anchor = ERROR_CODES.indexOf('SEMANTIC_IN_USE');
+    expect(anchor).toBeGreaterThan(-1);
+    expect(ERROR_CODES.slice(anchor)).toEqual([
+      'SEMANTIC_IN_USE',
+      'SERIAL_CONFLICT',
+      'NOT_A_GIT_WORKTREE',
+      'EVIDENCE_GATE_UNMET',
+      'HEAL_ESCALATION_REQUIRED',
+      'CHANNEL_EXHAUSTED',
+      'PREFLIGHT_FAILED',
+      'PARITY_EQUIVALENCE_INVALID',
+    ]);
+    expect(ERROR_CODES).toHaveLength(63);
     expect(ERROR_CODES).toContain('SEMANTIC_IN_USE');
   });
 

@@ -27,7 +27,13 @@ const BASE_META = {
 
 const PARITY_SUMMARY = {
   officialVersion: '1.65.0',
+  // coverage 是 classificationRate 的兼容别名（两者恒等）
   coverage: 100,
+  // t18（评审 F-摘要必填）：四个双指标字段是 paritySummary() 必然产出的，schema 里改为必填
+  classificationRate: 100,
+  declarableCoverageRate: 100,
+  declarable: { declarableMembers: 280, exactDeclarableMembers: 280 },
+  gateOk: true,
   unclassified: 0,
   staleEntries: 0,
   exclusions: 6,

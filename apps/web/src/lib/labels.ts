@@ -2,7 +2,18 @@
  * 中文标签与文案映射（单一来源）：状态、结果、回归差异、产物类型、错误码。
  * 取值枚举严格来自 docs/api-contract.md 与 packages/contracts。
  */
-import type { BaselineChangeKind, DiagnosisCategory, UpdateSnapshotMode } from '@pw-auto/contracts';
+import type {
+  AttributionDimension,
+  AttributionSignal,
+  BaselineChangeKind,
+  ConclusionKind,
+  ContrastInput,
+  ContrastVerdict,
+  DiagnosisCategory,
+  EscalationChannel,
+  EscalationResult,
+  UpdateSnapshotMode,
+} from '@pw-auto/contracts';
 import type {
   AgentEntry,
   ArtifactKind,
@@ -253,6 +264,207 @@ export const ATTRIBUTION_CONFIDENCE_LABELS: Record<string, string> = {
 };
 
 export const ATTRIBUTION_DISCLAIMER = '失败归因由框架按规则推断，非官方结论；请结合 trace / 截图 / 官方错误定位自行确认。';
+
+// ── P0-1：归因两维（plan §5 N1）────────────────────────────────────────────
+// 词表在 packages/contracts（只允许追加），这里只做中文映射与口径说明。
+// 铁律：没有证据时维度是 unknown、信号必须是空，前端不得替后端「猜」一个维度。
+/** 缺失字段（旧运行 / 未采集）的统一降级文案：不得显示成 0、100% 或「无问题」 */
+export const NOT_COLLECTED = '未采集';
+
+/** 归因维度中文名（6 类） */
+export const ATTRIBUTION_DIMENSION_LABELS: Record<AttributionDimension, string> = {
+  channel: '通道',
+  timing: '时序',
+  data: '数据',
+  environment: '环境',
+  product: '产品',
+  unknown: '未知',
+};
+
+export const ATTRIBUTION_DIMENSION_TONES: Record<AttributionDimension, Tone> = {
+  channel: 'warning',
+  timing: 'warning',
+  data: 'info',
+  environment: 'info',
+  product: 'danger',
+  unknown: 'neutral',
+};
+
+/** 每个维度的判定口径（原样展示，避免把规则推断读成官方结论） */
+export const ATTRIBUTION_DIMENSION_HINTS: Record<AttributionDimension, string> = {
+  channel: '判定口径：自动化手段本身（role / dispatch / 坐标 / 网络等待）的差异，需要通道矩阵对照。',
+  timing: '判定口径：就绪条件不足导致同一断言时好时坏（多次结果不一致）。',
+  data: '判定口径：测试数据本身不满足前提；须有 N5 证据门要求的单变量对照。',
+  environment: '判定口径：代理 / 浏览器二进制 / 网络等运行环境差异。',
+  product: '判定口径：被测系统缺陷；须同时具备 E1 跨通道对照与 E2 产品侧可观测。',
+  unknown: '证据不足：规则未命中任何可自证特征，因此不给维度、不发射信号。',
+};
+
+/** 归因信号中文名（6 个，顺序即 contracts 的稳定顺序） */
+export const ATTRIBUTION_SIGNAL_LABELS: Record<AttributionSignal, string> = {
+  NO_SIDE_EFFECT_INPUT: '输入无副作用',
+  EVENT_NOT_APPLIED: '事件未生效',
+  LOCATOR_CHANNEL_MISMATCH: '定位通道不匹配',
+  TIMING_NOT_READY: '时序未就绪',
+  PROXY_INTERCEPTED: '代理拦截',
+  CHANNEL_BINARY_MISMATCH: '浏览器通道/二进制不一致',
+};
+
+/** 信号含义（逐条可复核，便于用户自己判断规则是否适用） */
+export const ATTRIBUTION_SIGNAL_HINTS: Record<AttributionSignal, string> = {
+  NO_SIDE_EFFECT_INPUT: '断言/超时失败，且失败前没有相关网络请求（输入没产生副作用）。',
+  EVENT_NOT_APPLIED: 'click/dispatch 返回成功，但目标状态没变（事件没真正生效）。',
+  LOCATOR_CHANNEL_MISMATCH: '通道矩阵里 role 失败而坐标通道成功。',
+  TIMING_NOT_READY: '同一断言多次结果不一致（时序未就绪）。',
+  PROXY_INTERCEPTED: '直连可达、浏览器失败，且经过系统代理。',
+  CHANNEL_BINARY_MISMATCH: '直连可达、浏览器失败，且浏览器二进制/通道与预期不一致。',
+};
+
+/** 归因整体声明（两维是「规则推断」，永远不是官方结论） */
+export const ATTRIBUTION_TWO_DIM_NOTE =
+  '归因两维 = 维度（一条主维度）+ 信号（命中证据）。由框架按确定性规则产出，非官方结论；维度为「未知」时表示证据不足，不会硬猜。';
+
+// ── P0-3：证据门（plan §5 N5）──────────────────────────────────────────────
+/** 结论词表中文名（6 类） */
+export const CONCLUSION_KIND_LABELS: Record<ConclusionKind, string> = {
+  automationChannel: '自动化通道问题',
+  productDefect: '被测系统缺陷',
+  testData: '测试数据问题',
+  environment: '环境问题',
+  unstable: '不稳定（偶发）',
+  unknown: '不给结论（未知）',
+};
+
+/** 每类结论必须满足的证据组合（与后端规则表一一对应，便于用户自查为什么被拒） */
+export const CONCLUSION_KIND_HINTS: Record<ConclusionKind, string> = {
+  automationChannel: '要求：E1 跨通道对照里存在「可通过」的对照通道。',
+  productDefect: '要求：E1 全通道失败矩阵 + E2 产品侧可观测产物，且不得声明 stable=false。',
+  testData: '要求：E3 单变量对照（只换数据即变），并提供通道矩阵引用。',
+  environment: '要求：E4 回归基线对照（基线环境通过、当前环境失败）。',
+  unstable: '要求：E3 单变量对照，或显式 stable=false 加 3 次记录。',
+  unknown: '不需要特定证据，但同样不得给出可复现次数不足 3 的结论。',
+};
+
+export const EVIDENCE_GATE_VERDICT_LABELS: Record<'pass' | 'fail', string> = {
+  pass: '证据充分（结论成立）',
+  fail: '证据不足（结论被判无效）',
+};
+
+export const EVIDENCE_GATE_VERDICT_TONES: Record<'pass' | 'fail', Tone> = {
+  pass: 'success',
+  fail: 'danger',
+};
+
+export const EVIDENCE_GATE_MODE_LABELS: Record<'enforce' | 'warn', string> = {
+  enforce: '强制拦截（enforce）',
+  warn: '仅告警（warn）',
+};
+
+/** 证据门口径（必须与面板一起展示：人工对照不算证据） */
+export const EVIDENCE_GATE_NOTE =
+  '证据门口径：只有 E1–E4 四类机器证据作数，人工对照一律不算证据；任意结论都要求可复现 ≥3 次。';
+
+// ── P0-0：对齐双指标口径（plan §5 N0：禁止裸报 100%）───────────────────────
+export const PARITY_CLASSIFICATION_NOTE =
+  '归类率口径：已归类官方成员 / 官方成员总数；只保证「每个成员有唯一归属」，与能不能用 steps 编出来无关。';
+
+export const PARITY_DECLARABLE_NOTE =
+  '可声明化覆盖率口径：equivalence=exact 且可编译的结构化承载成员 / 可声明化成员（step / target / runOption / caseConfig）；partial、tool-only、code-only 一律不计入分子。';
+
+export const PARITY_METRIC_UNCOLLECTED_NOTE = '旧后端未返回该指标（未采集）：不要用另一条指标代替它下结论。';
+
+// ── P2：度量看板（plan §9 验收指标）+ 升级轨迹 / 通道矩阵 ────────────────────
+// 每个数字都必须带口径（分子 / 分母 / 时间窗），分母为 0 一律展示「未采集」而不是 0%。
+/** 升级通道中文名（顺序即阶梯 R0→R3；词表来自 contracts ESCALATION_CHANNELS） */
+export const ESCALATION_CHANNEL_LABELS: Record<EscalationChannel, string> = {
+  role: 'R0 声明式通道（role）',
+  dispatch: 'R1 合成事件通道（dispatch）',
+  coord: 'R2 坐标通道（coord）',
+  networkWait: 'R3 网络等待通道（networkWait）',
+};
+
+/** 通道短名（表格列头用，避免每行重复 R0/R1 前缀） */
+export const ESCALATION_CHANNEL_SHORT_LABELS: Record<EscalationChannel, string> = {
+  role: 'role（R0）',
+  dispatch: 'dispatch（R1）',
+  coord: 'coord（R2）',
+  networkWait: 'networkWait（R3）',
+};
+
+/** 单轮升级结果（Run.escalations[].result） */
+export const ESCALATION_RESULT_LABELS: Record<EscalationResult, string> = {
+  pending: '已排期',
+  failed: '该轮失败',
+  passed: '该轮通过',
+  blocked: '外部阻塞（不产出结论）',
+};
+
+export const ESCALATION_RESULT_TONES: Record<EscalationResult, Tone> = {
+  pending: 'info',
+  failed: 'danger',
+  passed: 'success',
+  blocked: 'warning',
+};
+
+/** 输入方式（矩阵单元格的 input 维） */
+export const CONTRAST_INPUT_LABELS: Record<ContrastInput, string> = {
+  fill: '一次填充（fill）',
+  type: '逐字输入（type）',
+};
+
+/** 矩阵结论的一句话解释（中文标签本身在 contracts 的 CONTRAST_VERDICT_LABELS） */
+export const CONTRAST_VERDICT_HINTS: Record<ContrastVerdict, string> = {
+  channel: '存在「全通过」通道与「全失败」通道 → 问题在自动化通道，不是产品缺陷。',
+  unstable: '没有完整对照，但同一格内时好时坏 → 时序不稳定。',
+  noContrast: '各通道结果一致（全通过或全失败）→ 矩阵不给出通道结论。',
+};
+
+export const CONTRAST_VERDICT_TONES: Record<ContrastVerdict, Tone> = {
+  channel: 'warning',
+  unstable: 'warning',
+  noContrast: 'neutral',
+};
+
+/** 看板四个指标的口径（必须随数字一起展示，禁止只给一个百分比） */
+/**
+ * 自动闭环率的口径（B2）：数字来自后端只读端点，前端不做窗口聚合。
+ * 旧版本这里是「前端按 run 级公式算、却写与后端 SQL 同源」的假声明 —— run 级公式与后端
+ * 用例链路口径并不相同（分母不同、窗口 ≠ 全库），已删除；现在文案只描述端点返回的事实。
+ */
+export const METRIC_AUTO_CLOSE_NOTE =
+  '口径（来自后端只读端点 GET /api/v1/metrics，用例链路、全库）：分子 = closedCases（坏过、升级过、失败之后又跑通过的用例数）；分母 = failedCases（至少失败过一次的用例数）。它与「最近 N 次运行」的窗口无关。';
+
+export const METRIC_MISJUDGE_NOTE =
+  '口径：分子 = 申报 productDefect 且被证据门判为「证据不足」的运行；分母 = 申报 productDefect 的运行。目标 0%（每一次误判都应被门禁拦下）。';
+
+export const METRIC_LOOP_NOTE =
+  '口径：分子 = 同层连续失败达到门禁上限（≥3 次）的运行；分母 = 带升级轨迹（escalations 非空）的运行；分布按每条运行「同一通道连续失败」的峰值统计。门禁要求同层连续失败 ≤2，第 3 次必须升级通道。';
+
+export const METRIC_MATRIX_REUSE_NOTE =
+  '口径：分子 = 失败用例运行中已带 contrastMatrix 的数量（矩阵常驻，可直接回放，不用重跑探针）；分母 = 失败用例运行数。';
+
+export const METRIC_WINDOW_NOTE =
+  '统计窗口只约束下面三类指标（误判率 / 同层循环 / 矩阵复用率）：按 requestedAt 倒序取最近 N 次运行，窗口内不足 N 次时按实际条数统计。**窗口 ≠ 全库**，也不是后端 SQL 的统计结果。';
+
+/** 两类口径的标注（页面必须分别打出来，避免把窗口数字当成全库结论） */
+export const METRIC_SCOPE_LABELS = {
+  /** 自动闭环率：后端只读端点、全库、按用例链路 */
+  caseChain: '用例链路（全库，GET /api/v1/metrics）',
+  /** 其余三类：前端窗口聚合 */
+  window: '最近 N 次运行（窗口，不是全库）',
+} as const;
+
+/** 端点不可用 / 尚未升级时的说明：显示「未采集」，不回退本地公式，也不显示 0% */
+export const METRIC_ENDPOINT_UNAVAILABLE_NOTE =
+  '自动闭环率只读后端端点 GET /api/v1/metrics：端点不可用时显示「未采集」，不回退到本地 run 级公式，也不把缺数据当成 0%。';
+
+/** 指标目标（与 plan §9 一致；矩阵复用率在方案里没有硬指标，写「越高越好」） */
+export const METRIC_TARGETS = {
+  autoClose: '目标 ≥80%',
+  misjudge: '目标 0%',
+  loop: '每层连续失败 ≤2 次',
+  matrixReuse: '越高越好（矩阵可回放即不必重跑）',
+} as const;
 
 // ── v3：失败诊断（plan §4.2 失败分类器 v2）─────────────────────────────────
 /** 诊断类别中文名（取值枚举来自 contracts 的 DIAGNOSIS_CATEGORIES，共 7 类 + UNKNOWN 兜底） */

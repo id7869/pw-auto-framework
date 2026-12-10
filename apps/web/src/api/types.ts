@@ -8,12 +8,25 @@
  */
 import type {
   ArtifactKind as ContractArtifactKind,
+  AttributionDimension,
+  AttributionSignal,
   BaselineChangeKind,
   ComparisonChange,
+  ConclusionKind,
+  ContrastInput,
+  ContrastMatrix,
+  ContrastVerdict,
+  EscalationChannel,
+  EscalationResult,
+  EvidenceGate,
+  EvidenceKind,
   FlakyBudget,
   ItemOutcome,
+  ParityNeighborhoodViolation as ContractParityNeighborhoodViolation,
+  RunAttribution,
   RunBaselineChange,
   RunBaselineChangeList,
+  RunEscalation,
   RunItemDiagnosis,
   RunStatus,
   RunValidateOptions,
@@ -35,12 +48,24 @@ import {
 } from './step-meta.generated.ts';
 
 export type {
+  AttributionDimension,
+  AttributionSignal,
   BaselineChangeKind,
   ComparisonChange,
+  ConclusionKind,
+  ContrastInput,
+  ContrastMatrix,
+  ContrastVerdict,
+  EscalationChannel,
+  EscalationResult,
+  EvidenceGate,
+  EvidenceKind,
   FlakyBudget,
   ItemOutcome,
+  RunAttribution,
   RunBaselineChange,
   RunBaselineChangeList,
+  RunEscalation,
   RunItemDiagnosis,
   RunStatus,
   Selection,
@@ -739,6 +764,26 @@ export interface Run {
   error: { code: string; message: string; detail?: unknown } | null;
   diagnostics: RunDiagnostics;
   idempotencyKey: string | null;
+  /**
+   * P0-1 增量（N1 归因两维）：整次运行的归因结论（维度 + 信号 + 证据原文）。
+   * 旧运行/未采集中没有该字段 → 前端必须按「未采集」降级，不得臆造维度。
+   */
+  attribution?: RunAttribution;
+  /**
+   * P0-3 增量（N5 证据门）：本次运行申报的结论与机器证据的判定结果。
+   * 只有申报过 evidenceGate 的运行才有；缺失 = 未申报（不是「证据充分」）。
+   */
+  evidenceGate?: EvidenceGate;
+  /**
+   * P0-4 增量（升级门禁 / C1 控制器）：本次运行的升级审计轨迹（通道 + 轮次 + 结果）。
+   * 缺失 = 没有登记过升级（不是「没失败过」）；旧运行同样没有该字段。
+   */
+  escalations?: RunEscalation[];
+  /**
+   * P1-2 增量（N2 通道矩阵）：通道 × 输入方式 × repeat 次的对照矩阵。
+   * 带矩阵的运行是「常驻证据」（不随保留策略清理），可被归因 / 证据门 / 看板直接回放。
+   */
+  contrastMatrix?: ContrastMatrix;
 }
 
 /** 逐项结果（含逐行），见 §5.2 */
@@ -792,6 +837,11 @@ export interface RunItem {
    * 只有失败/超时的结果项会带该字段（通过项不发射 → undefined）。
    */
   diagnosis?: RunItemDiagnosis;
+  /**
+   * P0-1 增量（N1 归因两维）：逐项归因（dimension + signals + evidenceRefs）。
+   * 只有真正采到证据的结果项才会带该字段；缺失时前端展示「未采集」。
+   */
+  attribution?: RunAttribution;
 }
 
 /** 运行创建请求，见 §5.3 / 附录 A.4 */
@@ -1280,12 +1330,56 @@ export interface ParityCounts {
   configKeys: number;
 }
 
-/** GET /api/v1/parity（v2）：官方对齐度量只读视图 */
+/** 可声明化统计（双指标里「可声明化覆盖率」的分子 / 分母 / 坏载体明细） */
+export interface ParityDeclarableStats {
+  /** 分母：可声明化成员（kind ∈ step/target/runOption/caseConfig） */
+  declarableMembers: number;
+  /** 分子：其中 equivalence=exact 且承载值可编译的成员 */
+  exactDeclarableMembers: number;
+  /** 承载值不在契约词表里的结构化成员（门禁必须为空） */
+  brokenCarriers: ParityMemberRef[];
+}
+
+/** 邻域 lint 违规项：同族已有 step 时，其余成员必须写 why（否则报「邻域静默降级」） */
+export type ParityNeighborhoodViolation = ContractParityNeighborhoodViolation;
+
+/**
+ * 对齐门禁结论（后端纯函数 evaluateAlignmentGate 的输出）。
+ * 前端只按 gate.ok 与 gate.reasons 展示，不重算任何不变量。
+ */
+export interface ParityAlignmentGate {
+  ok: boolean;
+  reasons: string[];
+  classificationOk: boolean;
+  declarableCoverageOk: boolean;
+  unclassified: number;
+  staleEntries: number;
+  neighborhoodViolations: number;
+  brokenCarriers: number;
+}
+
+/**
+ * GET /api/v1/parity（v2）：官方对齐度量只读视图。
+ *
+ * P0-0 增量（N0 对齐口径）：除 coverage（兼容别名 = classificationRate）外，
+ * 新增「可声明化覆盖率」classificationRate / declarableCoverageRate / declarable /
+ * neighborhoodViolations / gate —— 单一归类率 100% 不足以说明「能用 steps 编出来」。
+ * 新字段一律可选：旧后端（未升级）不返回时前端必须按「未采集」降级。
+ */
 export interface ParityReport {
   officialVersion: string;
   expectedVersion: string;
   versionMatches: boolean;
+  /** 【指标一】归类率的历史别名，恒等于 classificationRate（新代码请读 classificationRate） */
   coverage: number;
+  /** 【指标一】归类率 0..100（每个官方成员有且只有一条映射） */
+  classificationRate?: number;
+  /** 【指标二】可声明化覆盖率 0..100（equivalence=exact 且可编译 / 可声明化成员） */
+  declarableCoverageRate?: number;
+  declarable?: ParityDeclarableStats;
+  neighborhoodViolations?: ParityNeighborhoodViolation[];
+  /** 对齐门禁结论（六条不变量的合并判定） */
+  gate?: ParityAlignmentGate;
   unclassified: ParityMemberRef[];
   staleEntries: ParityMemberRef[];
   exclusions: ParityExclusion[];
@@ -1335,4 +1429,42 @@ export interface CliExecInput {
   workDir?: string;
   timeoutMs?: number;
   confirm?: boolean;
+}
+
+/**
+ * GET /api/v1/metrics（B2）：只读度量端点。
+ *
+ * 该端点由评审 B2 的后端实现（t49）提供，**尚未写进 docs/api-contract.md**（本轮不改契约）；
+ * 字段逐个对应后端 services/metrics.ts 的响应体，前端不新增、不改名、不自己算口径。
+ *
+ * 自动闭环率按「用例链路」口径在**全库**上统计（分母 = 至少失败过一次的用例数），
+ * 与看板其余三类指标的「最近 N 次运行」**窗口**口径不是一回事：展示时必须分开标注。
+ * 旧后端没有该路由时返回 404，页面据此显示「未采集」，绝不退回本地 run 级公式。
+ */
+export interface MetricsAutoCloseRate {
+  /** 分子：坏过、升级过、且失败之后又跑通过的用例数 */
+  closedCases: number;
+  /** 分母：至少失败过一次的用例数 */
+  failedCases: number;
+  /** closedCases / failedCases（0..1）；分母为 0 → null（未采集，不编 0%） */
+  rate: number | null;
+  /** 后端给出的读法（rate 为 null 时说明原因） */
+  note: string | null;
+}
+
+export interface MetricsSemantics {
+  numerator: string;
+  denominator: string;
+  /** 统计单位：用例链路（不是 run） */
+  unit: 'case';
+  /** 生产取数来源（后端只读服务实际执行的那条 SQL） */
+  source: string;
+  rateDefinition: string;
+}
+
+export interface MetricsReport {
+  autoCloseRate: MetricsAutoCloseRate;
+  semantics: MetricsSemantics;
+  /** 生成时间（UTC ISO 毫秒） */
+  generatedAt: string;
 }

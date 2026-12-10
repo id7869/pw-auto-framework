@@ -522,4 +522,61 @@ export const MIGRATIONS: Migration[] = [
       `ALTER TABLE runs ADD COLUMN merged_partial INTEGER`,
     ],
   },
+  {
+    version: 12,
+    name: 'attribution',
+    statements: [
+      // P0-2（plan §5 N1 / §6.3）：归因两维随 run / run_item 持久化。
+      // 只追加列、不删不改：老库升级后既有行恒为 NULL，读取侧把 NULL 读成「无归因」而不是报错
+      // （历史运行没有归因是事实，不能因为查不到就 500，也不能事后补编一个）。
+      // run 级是「失败项的归纳」，run_item 级是「这一项为什么失败」——两级分开存，
+      // 是为了既能按项定位，也能一眼回答「这次到底是通道问题还是环境问题」。
+      `ALTER TABLE runs ADD COLUMN attribution_json TEXT`,
+      `ALTER TABLE run_items ADD COLUMN attribution_json TEXT`,
+    ],
+  },
+  {
+    version: 13,
+    name: 'run-escalations',
+    statements: [
+      // P0-4（plan §6.3 / §5 C1）：升级轨迹落库（通道 / 轮次 / 结果）。
+      // 只追加列：老库升级后既有行恒 NULL，读取侧把 NULL 读成「没升级过」而不是报错。
+      // 定位澄清：门禁计数用**框架自持的 run_item 结果**，这张表只是审计轨迹 ——
+      // 轨迹丢一行不会改变门禁结论，反过来（靠轨迹代替结果）才会算错。
+      `ALTER TABLE runs ADD COLUMN escalations_json TEXT`,
+    ],
+  },
+  {
+    version: 14,
+    name: 'contrast-matrix',
+    statements: [
+      // P1-2（plan §5 N2）：通道矩阵常驻落库。只追加列，老库升级后既有行恒 NULL（= 还没跑过探针）。
+      // 常驻语义：矩阵是**对照证据**（N1 的 LOCATOR_CHANNEL_MISMATCH 与证据门 E1 都靠它回放），
+      // 因此 listRunIdsForRetention() 会跳过带矩阵的运行，不随 PW_KEEP_RUNS 清理。
+      `ALTER TABLE runs ADD COLUMN contrast_matrix_json TEXT`,
+    ],
+  },
+  {
+    version: 15,
+    name: 'control-profiles',
+    statements: [
+      // P2（plan §10「控件能力档案」）：把通道矩阵沉淀成「这个控件用哪个通道才通」。
+      // 只追加表：**不写 facts 表**（那是人工/结构基线，混写会覆盖人工条目）。
+      // 归档口径：键 = system_id + locator 指纹；值 = 各通道累计 pass/fail + 最后观测时间与来源 runId。
+      `CREATE TABLE IF NOT EXISTS control_profiles (
+         system_id TEXT NOT NULL,
+         fingerprint TEXT NOT NULL,
+         locator_text TEXT NOT NULL,
+         channels_json TEXT NOT NULL DEFAULT '{}',
+         suggest_channel TEXT,
+         source TEXT NOT NULL,
+         observations INTEGER NOT NULL DEFAULT 0,
+         first_seen_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         revision INTEGER NOT NULL DEFAULT 1,
+         PRIMARY KEY (system_id, fingerprint)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_control_profiles_system ON control_profiles(system_id, updated_at DESC)`,
+    ],
+  },
 ];

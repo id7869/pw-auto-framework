@@ -74,12 +74,12 @@ describe('DB v3 迁移（auth-systems）', () => {
 
     const versions = () =>
       all<{ version: number }>(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version));
-    // v4（semantics）/ v5（目标泛化）/ v6（cases.config_json）/ v7（定位预检 + 基线台账）/ v8（Fact Base）/ v9（P1 用例列）/ v10（flaky 索引）/ v11（分片汇总列）→ 1..11
-    expect(versions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    // v4（semantics）/ v5（目标泛化）/ v6（cases.config_json）/ v7（定位预检 + 基线台账）/ v8（Fact Base）/ v9（P1 用例列）/ v10（flaky 索引）/ v11（分片汇总列）/ v12（归因列）/ v13（升级轨迹列）/ v14（通道矩阵列）/ v15（控件能力档案表）→ 1..15
+    expect(versions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
 
     // 已应用过的迁移再次执行必须直接跳过（否则 ALTER TABLE 会抛 duplicate column name）
     expect(() => migrate(db)).not.toThrow();
-    expect(versions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(versions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   });
 
   it('关闭后重开（真实重启路径）不重复迁移，表/列/唯一索引齐全', () => {
@@ -94,7 +94,7 @@ describe('DB v3 迁移（auth-systems）', () => {
     const versions = all<{ version: number }>(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) =>
       Number(row.version),
     );
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
 
     const tables = all<{ name: string }>(db, "SELECT name FROM sqlite_master WHERE type = 'table'").map((row) => row.name);
     expect(tables).toEqual(expect.arrayContaining(['systems', 'auth_profiles', 'auth_settings']));

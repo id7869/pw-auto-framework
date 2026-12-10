@@ -7,7 +7,7 @@
 
 import { z } from 'zod';
 
-/** 固定错误码枚举（既有 39 项 + v4 增量 11 项 + v5 增量 6 项 + v6 增量 1 项 + P1 增量 1 项 = 58 项；见 api-contract §10，只允许追加，禁止改名） */
+/** 固定错误码枚举（既有 39 项 + v4 增量 11 项 + v5 增量 6 项 + v6 增量 1 项 + P1 增量 1 项 + P0-3 增量 1 项 + P0-4 增量 2 项 + P1-3 增量 1 项 + P0-5 增量 1 项 = 63 项；见 api-contract §10，只允许追加，禁止改名） */
 export const ERROR_CODES = [
   'INVALID_JSON',
   'INVALID_PATH',
@@ -74,6 +74,20 @@ export const ERROR_CODES = [
   // 语义要求调用方退回 lastFailed（或改为全量执行）；文案见 NOT_A_GIT_WORKTREE_MESSAGE，
   // 且必须把「可退回 lastFailed」写出来，否则用户只看到报错而没有出路。
   'NOT_A_GIT_WORKTREE',
+  // P0-3 增量（plan §5 N5 / §7 证据门禁）：结论与机器证据不匹配（缺证据类、可复现 <3 次、与运行结果矛盾）。
+  // 语义要求：这条码只在「有人/有流程要下结论」时出现 —— 普通用例失败仍是 failed，不会变成这条错误。
+  'EVIDENCE_GATE_UNMET',
+  // P0-4 增量（plan §5 C1 / §7 升级门禁）：
+  // HEAL_ESCALATION_REQUIRED —— 同断言同通道已连续失败 ≥2 次，第 3 次不许再刷同层，必须升通道；
+  // CHANNEL_EXHAUSTED —— 阶梯已到末端（R3 网络等待）仍连续失败：预算冻结，出通道诊断报告，别再无脑重试。
+  'HEAL_ESCALATION_REQUIRED',
+  'CHANNEL_EXHAUSTED',
+  // P1-3 增量（plan §5 N6 / §7 预检门禁）：repo/deps/auth/dataset/浏览器矩阵任一红灯 → 建 run 前 422，
+  // 不消耗 run 名额、不产生「测试失败」噪声。语义是「环境/装配前提不满足」，不是用例失败。
+  'PREFLIGHT_FAILED',
+  // P0-5 增量（plan §6.4 / §7 对齐门禁）：映射等价性/覆盖率不达标。
+  // 语义：这是**合并前**的门禁（CI 与 /api/v1/parity 的 gate.ok 同源），不是某次运行的失败。
+  'PARITY_EQUIVALENCE_INVALID',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -144,6 +158,15 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
   SERIAL_CONFLICT: 422,
   // P1 增量：changed 择跑要求规格目录在 git 工作树内；环境前提不满足属于「请求条件不可用」→ 422（可退回 lastFailed）
   NOT_A_GIT_WORKTREE: 422,
+  // P0-3 增量：证据不足属于「请求数据/结论不成立」→ 422（与 VALIDATION_FAILED 同族，但码名独立，便于前端区分）
+  EVIDENCE_GATE_UNMET: 422,
+  // P0-4 增量：门禁拒绝属于「与当前状态冲突」（该升级了 / 预算用尽）→ 409
+  HEAL_ESCALATION_REQUIRED: 409,
+  CHANNEL_EXHAUSTED: 409,
+  // P1-3 增量：预检红灯属于「请求前提不满足」→ 422（与 VALIDATION_FAILED 同族，码名独立便于前端给修复指引）
+  PREFLIGHT_FAILED: 422,
+  // P0-5 增量：对齐门禁不达标属于「请求/构建数据不合法」→ 422（与 PARITY 家族既有码同族）
+  PARITY_EQUIVALENCE_INVALID: 422,
 };
 
 /**
@@ -153,6 +176,42 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
  */
 export const NOT_A_GIT_WORKTREE_MESSAGE =
   '规格目录不在 git 工作树内，无法使用 --only-changed 择跑；请退回 lastFailed 择跑，或改为全量执行';
+
+/**
+ * EVIDENCE_GATE_UNMET 的固定前缀文案（plan §5 N5 / §7 证据门禁）。
+ * 为什么放进契约：这条错误的三方（api 抛错、前端提示、测试断言）必须同一句话；
+ * 具体缺哪类证据写在 details[].path/message 里（规则名 + 中文说明），前缀只负责定性。
+ */
+export const EVIDENCE_GATE_UNMET_MESSAGE =
+  '证据门未通过：结论与机器证据不匹配（四类证据 E1–E4 才作数，人工对照不作为证据）';
+
+/**
+ * HEAL_ESCALATION_REQUIRED 的固定前缀文案（plan §5 C1 / §7 升级门禁）。
+ * 必须把「下一步做什么」写进文案：details 里给 nextChannel，这里给语义 —— 否则用户只收到一个 409。
+ */
+export const HEAL_ESCALATION_REQUIRED_MESSAGE =
+  '同断言在同通道已连续失败，禁止继续刷同层：请按 details.nextChannel 升级到下一档通道后再试';
+
+/**
+ * CHANNEL_EXHAUSTED 的固定前缀文案：阶梯末端仍失败 → 预算冻结，转「通道诊断报告」。
+ * 口径：这不是「不许修」，而是「不许用同一个手段再试」——换通道或改结论，别再重跑同层。
+ */
+export const CHANNEL_EXHAUSTED_MESSAGE =
+  '升级预算已用尽：通道阶梯到末端仍连续失败，已冻结本轮重试，请查看通道诊断报告后再决定';
+
+/**
+ * PREFLIGHT_FAILED 的固定前缀文案（plan §5 N6 / §7 预检门禁）。
+ * 口径必须写清「还没开始跑」：预检红灯不是用例失败，不该被当成测试结果记进台账。
+ */
+export const PREFLIGHT_FAILED_MESSAGE =
+  '预检未通过：环境/装配前提不满足，本次未创建运行（不是用例失败），请按 details 的修复指引处理后重试';
+
+/**
+ * PARITY_EQUIVALENCE_INVALID 的固定前缀文案（plan §6.4 / §7 对齐门禁）。
+ * 必须点明「两条指标分别管什么」：只报一个覆盖率正是案例 E 被掩盖的根源。
+ */
+export const PARITY_EQUIVALENCE_INVALID_MESSAGE =
+  '对齐门禁未通过：归类率与可声明化覆盖率必须同时达标（各有分子/分母），且未归类成员、坏载体、邻域静默降级都必须为 0';
 
 export const errorDetailSchema = z
   .object({
@@ -323,6 +382,12 @@ export const AUDIT_ACTIONS = [
   'semantic.update',
   'semantic.delete',
   'semantic.accept',
+  // P1-3 增量（plan §5 N6）：预检被显式降级（off/warn）时的 override 留痕 ——
+  // 谁在什么时候关掉了哪条红灯的拦截，必须能查，否则「预检覆盖」这条指标无法自证。
+  'run.preflight-override',
+  // P0-5 补口（t14）：预检检查根不是「按仓库自动定位」时（config/env 两档）留痕 ——
+  // 否则「预检说 pass」可能只是因为它扫了另一个目录，这条审计是唯一的追溯线索。
+  'run.preflight-root',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

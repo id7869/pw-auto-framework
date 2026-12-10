@@ -9,7 +9,7 @@
 export const STEP_META_GENERATED_FROM = "packages/contracts/src/actions.ts + target.ts";
 
 /** 元数据指纹（sha256）：contracts 动作/定位器元数据变化即变化 */
-export const STEP_META_FINGERPRINT = "sha256:7ea2e48d57f48bfcca6a4641e9fd95564605fd482bb270aacb6f6679a493341c";
+export const STEP_META_FINGERPRINT = "sha256:be2d6bcade7693a50cc4480bf367d2875e8a170be7c2488f43e9a2b58c5c4749";
 
 /** v1 的 18 个动作（顺序冻结，是 STEP_ACTIONS 的前缀） */
 export const STEP_ACTIONS_V1 = [
@@ -113,6 +113,13 @@ export const STEP_ACTIONS = [
   "clockRunFor",
   "clockPauseAt",
   "clockResume",
+  "mouseClick",
+  "mouseDown",
+  "mouseUp",
+  "tap",
+  "locatorTap",
+  "expectNetworkSideEffect",
+  "expectDomMutation",
 ] as const;
 
 /** 动作分组（与 contracts 一致） */
@@ -131,6 +138,7 @@ export const ACTION_GROUPS = [
   "取证",
   "API",
   "复用",
+  "副作用",
 ] as const;
 
 /** strictMode 取值 */
@@ -190,6 +198,8 @@ export const STEP_FIELD_NAMES = [
   "isoTime",
   "ms",
   "fixed",
+  "pattern",
+  "withinMs",
 ] as const;
 
 /** v1 的 8 个定位族 */
@@ -1220,5 +1230,93 @@ export const ACTION_META: Readonly<Record<WebStepAction, WebActionMeta>> = {
     targetKind: "page",
     official: "page.clock.resume()",
     fields: [],
+  },
+  // ── 键盘鼠标 ────────────────────
+  mouseClick: {
+    action: "mouseClick",
+    label: "坐标点击",
+    group: "键盘鼠标",
+    target: "none",
+    targetKind: "page",
+    official: "page.mouse.click(x, y, options?)",
+    fields: [
+      { name: "x", required: true, min: 0, max: 10000, note: "视口坐标（CSS 像素，页面左上角为原点）" },
+      { name: "y", required: true, min: 0, max: 10000, note: "视口坐标（CSS 像素，页面左上角为原点）" },
+      { name: "button", enumValues: ["left", "right", "middle"] },
+      { name: "clickCount", min: 1, max: 3, note: "2 = 同一坐标连按两次（等价官方 page.mouse.dblclick(x, y)）" },
+      { name: "delayMs", min: 0, max: 5000, note: "按下与抬起之间的毫秒间隔（官方 click 的 delay）" },
+    ],
+  },
+  mouseDown: {
+    action: "mouseDown",
+    label: "按下鼠标",
+    group: "键盘鼠标",
+    target: "none",
+    targetKind: "page",
+    official: "page.mouse.down(options?)",
+    fields: [
+      { name: "x", required: true, min: 0, max: 10000, note: "先 page.mouse.move(x, y) 再按下（官方 down 本身不收坐标）" },
+      { name: "y", required: true, min: 0, max: 10000, note: "先 page.mouse.move(x, y) 再按下（官方 down 本身不收坐标）" },
+      { name: "button", enumValues: ["left", "right", "middle"] },
+    ],
+  },
+  mouseUp: {
+    action: "mouseUp",
+    label: "抬起鼠标",
+    group: "键盘鼠标",
+    target: "none",
+    targetKind: "page",
+    official: "page.mouse.up(options?)",
+    fields: [
+      { name: "x", required: true, min: 0, max: 10000, note: "先 page.mouse.move(x, y) 再抬起（官方 up 本身不收坐标）" },
+      { name: "y", required: true, min: 0, max: 10000, note: "先 page.mouse.move(x, y) 再抬起（官方 up 本身不收坐标）" },
+      { name: "button", enumValues: ["left", "right", "middle"] },
+    ],
+  },
+  tap: {
+    action: "tap",
+    label: "坐标轻点（触屏）",
+    group: "键盘鼠标",
+    target: "none",
+    targetKind: "page",
+    official: "page.touchscreen.tap(x, y)",
+    fields: [
+      { name: "x", required: true, min: 0, max: 10000, note: "需 context hasTouch: true（官方要求；未开启会抛错）" },
+      { name: "y", required: true, min: 0, max: 10000, note: "需 context hasTouch: true（官方要求；未开启会抛错）" },
+    ],
+  },
+  // ── 交互 ────────────────────────
+  locatorTap: {
+    action: "locatorTap",
+    label: "元素轻点（触屏）",
+    group: "交互",
+    target: "required",
+    targetKind: "locator",
+    official: "locator.tap(options?)",
+    fields: [],
+  },
+  // ── 副作用 ──────────────────────
+  expectNetworkSideEffect: {
+    action: "expectNetworkSideEffect",
+    label: "网络副作用断言",
+    group: "副作用",
+    target: "none",
+    targetKind: "page",
+    official: "page.waitForRequest(urlOrPredicate, options?)",
+    fields: [
+      { name: "pattern", required: true, minLength: 1, maxLength: 4096, note: "URL 匹配模式（glob 或完整 URL，可含 {{列}} 变量）" },
+      { name: "withinMs", required: true, min: 0, max: 120000, note: "观察窗口毫秒；超时转成可读断言失败（含最近请求）" },
+    ],
+  },
+  expectDomMutation: {
+    action: "expectDomMutation",
+    label: "DOM 变化断言",
+    group: "副作用",
+    target: "required",
+    targetKind: "locator",
+    official: "expect.poll(async () => locator.ariaSnapshot(), { timeout })",
+    fields: [
+      { name: "withinMs", required: true, min: 0, max: 120000, note: "观察窗口毫秒（expect.poll 的 timeout）" },
+    ],
   },
 };

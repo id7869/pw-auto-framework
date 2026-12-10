@@ -116,6 +116,20 @@ export const STEP_ACTIONS = [
   'clockRunFor',
   'clockPauseAt',
   'clockResume',
+  // N4 增量（plan §5 N4 / §8 / 附录 B 第 1–4 条）：坐标与触屏动作。
+  // 为什么必须补：v2 的 Mouse 族只承载了 move/wheel —— 官方 Mouse.click 被错判成 step('rightclick')
+  // （locator 右击 ≠ 坐标点击）、Mouse.down/up 被记成 mcp('browser_mouse_*')（MCP 工具不进编译产物），
+  // 触屏 tap 族全是 code-only。结果「坐标点击」在 steps 里根本没法声明，只能整例降级 code（案例 E）。
+  'mouseClick',
+  'mouseDown',
+  'mouseUp',
+  'tap',
+  'locatorTap',
+  // P0-1 增量（plan §5 N3 / §8）：副作用断言 —— 把「打字了但没发检索请求」「点了但目标状态没变」
+  // 从「只能人看日志」变成机器可断言。官方承载：page.waitForRequest（网络收敛，超时转可读失败）
+  // 与 expect.poll + locator.ariaSnapshot（DOM 变化轮询）。
+  'expectNetworkSideEffect',
+  'expectDomMutation',
 ] as const;
 
 export type StepAction = (typeof STEP_ACTIONS)[number];
@@ -138,6 +152,9 @@ export const ACTION_GROUPS = [
   '取证',
   'API',
   '复用',
+  // P0-1 追加：副作用断言组（expect.poll 没有官方 soft 形态，故不并入「断言」组，
+  // 也就不会稀释「22 条断言一律支持 soft」这条既有门禁）
+  '副作用',
 ] as const;
 
 export type ActionGroup = (typeof ACTION_GROUPS)[number];
@@ -206,6 +223,9 @@ export const STEP_FIELD_NAMES = [
   'isoTime',
   'ms',
   'fixed',
+  // P0-1 增量（plan §5 N3 副作用断言）：网络匹配模式 + 观察窗口
+  'pattern',
+  'withinMs',
 ] as const;
 
 export type StepFieldName = (typeof STEP_FIELD_NAMES)[number];
@@ -557,6 +577,73 @@ export const ACTION_META: Readonly<Record<StepAction, ActionMeta>> = {
     f('isoTime', { required: true, maxLength: 64, format: 'isoDateTime', note: 'ISO-8601，带 Z 或 ±HH:MM 偏移' }),
   ]),
   clockResume: meta('clockResume', '恢复时钟', '仿真', 'none', 'page', 'page.clock.resume()'),
+
+  // ------------------------------------------------- 坐标与触屏（plan §5 N4）
+  // 案例 E 的直接修复：官方 page.mouse.click(x, y, options) 是**页面坐标**点击，与 locator.click
+  // （按元素中心点）不是同一能力 —— 前者能点「没有定位器可用的画布 / 热区 / 坐标手势」。
+  mouseClick: meta('mouseClick', '坐标点击', '键盘鼠标', 'none', 'page', 'page.mouse.click(x, y, options?)', [
+    f('x', { required: true, min: 0, max: 10000, note: '视口坐标（CSS 像素，页面左上角为原点）' }),
+    f('y', { required: true, min: 0, max: 10000, note: '视口坐标（CSS 像素，页面左上角为原点）' }),
+    f('button', { enumValues: ['left', 'right', 'middle'] }),
+    f('clickCount', { min: 1, max: 3, note: '2 = 同一坐标连按两次（等价官方 page.mouse.dblclick(x, y)）' }),
+    f('delayMs', { min: 0, max: 5000, note: '按下与抬起之间的毫秒间隔（官方 click 的 delay）' }),
+  ]),
+  // 官方 Mouse.down/up **不收坐标**（在「当前」指针位置按下/抬起），所以 x/y 是框架的「先移过去」语义：
+  // 编译成 page.mouse.move(x, y) 紧跟 page.mouse.down/up —— 坐标对用户显式，且不虚构官方签名。
+  mouseDown: meta('mouseDown', '按下鼠标', '键盘鼠标', 'none', 'page', 'page.mouse.down(options?)', [
+    f('x', { required: true, min: 0, max: 10000, note: '先 page.mouse.move(x, y) 再按下（官方 down 本身不收坐标）' }),
+    f('y', { required: true, min: 0, max: 10000, note: '先 page.mouse.move(x, y) 再按下（官方 down 本身不收坐标）' }),
+    f('button', { enumValues: ['left', 'right', 'middle'] }),
+  ]),
+  mouseUp: meta('mouseUp', '抬起鼠标', '键盘鼠标', 'none', 'page', 'page.mouse.up(options?)', [
+    f('x', { required: true, min: 0, max: 10000, note: '先 page.mouse.move(x, y) 再抬起（官方 up 本身不收坐标）' }),
+    f('y', { required: true, min: 0, max: 10000, note: '先 page.mouse.move(x, y) 再抬起（官方 up 本身不收坐标）' }),
+    f('button', { enumValues: ['left', 'right', 'middle'] }),
+  ]),
+  // 触屏（附录 B 第 3 条：Touchscreen.tap / Page.touchscreen 从 code-only 迁出）。
+  // **依赖**：官方 page.touchscreen.tap(x, y) 要求 context 以 hasTouch: true 创建
+  // （用例 config.use.hasTouch 或项目 use），否则运行期直接抛 "hasTouch must be enabled"。
+  // 编译期不能改写用例配置，故 automation 编译时固定发 TOUCH_REQUIRES_HASTOUCH 告警把依赖说清楚。
+  tap: meta('tap', '坐标轻点（触屏）', '键盘鼠标', 'none', 'page', 'page.touchscreen.tap(x, y)', [
+    f('x', { required: true, min: 0, max: 10000, note: '需 context hasTouch: true（官方要求；未开启会抛错）' }),
+    f('y', { required: true, min: 0, max: 10000, note: '需 context hasTouch: true（官方要求；未开启会抛错）' }),
+  ]),
+  // 元素轻点（附录 B 第 4 条：Locator.tap 从 code-only 迁出）。
+  // **依赖**：官方 locator.tap(options?) 同样要求 context hasTouch: true（与 tap 同一前置条件，
+  // 见上方说明与 automation 的 TOUCH_REQUIRES_HASTOUCH 告警）。
+  locatorTap: meta('locatorTap', '元素轻点（触屏）', '交互', 'required', 'locator', 'locator.tap(options?)'),
+
+  // --------------------------------------------- 副作用断言（plan §5 N3）
+  // 为什么单列一组：这两条是「交互之后必须发生什么」的断言，但没有软断言形态
+  //（官方 expect.poll 不在 expect.soft 上），因此不进「断言」组，也不破坏「断言一律支持 soft」门禁。
+  //
+  // 语义：交互后在 withinMs 内必须出现匹配 pattern 的请求，否则**断言失败**并给出中文原因
+  //（含 pattern、withinMs 与实测观察到的最近请求）—— 不是裸 waitForTimeout，也不是含糊的超时。
+  expectNetworkSideEffect: meta(
+    'expectNetworkSideEffect',
+    '网络副作用断言',
+    '副作用',
+    'none',
+    'page',
+    'page.waitForRequest(urlOrPredicate, options?)',
+    [
+      f('pattern', { required: true, minLength: 1, maxLength: 4096, note: 'URL 匹配模式（glob 或完整 URL，可含 {{列}} 变量）' }),
+      f('withinMs', { required: true, min: 0, max: 120000, note: '观察窗口毫秒；超时转成可读断言失败（含最近请求）' }),
+    ],
+  ),
+  // 语义：用 expect.poll 轮询目标的 ariaSnapshot，要求 withinMs 内发生变化；超时给出
+  //「未观察到 DOM 变化」+ 目标定位表达式 + 当前快照片段，而不是只说一句超时。
+  expectDomMutation: meta(
+    'expectDomMutation',
+    'DOM 变化断言',
+    '副作用',
+    'required',
+    'locator',
+    'expect.poll(async () => locator.ariaSnapshot(), { timeout })',
+    [
+      f('withinMs', { required: true, min: 0, max: 120000, note: '观察窗口毫秒（expect.poll 的 timeout）' }),
+    ],
+  ),
 };
 
 /** 22 条断言动作（顺序与 STEP_ACTIONS 内一致；单测断言恰好 22 条且都支持 soft） */

@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Artifact, RunBaselineChange, RunBaselineChangeList, RunItem } from '../api/types.ts';
 import type { EvidenceGroup } from '../lib/evidence.ts';
-import { ItemDiagnosisCell, FailureDiagnosisPanel } from './RunDiagnosis.tsx';
+import {
+  AttributionDetail,
+  EvidenceGatePanel,
+  FailureDiagnosisPanel,
+  ItemAttributionCell,
+  ItemDiagnosisCell,
+  RunAttributionPanel,
+} from './RunDiagnosis.tsx';
 import { EvidenceBundlePanel } from './RunEvidence.tsx';
 import { RunBaselineChangesPanel, baselineChangesTitle } from './RunBaselineChanges.tsx';
 
@@ -17,6 +24,7 @@ function item(overrides: Partial<RunItem> & { itemKey: string }): RunItem {
     durationMs: overrides.durationMs ?? 1500,
     attempts: overrides.attempts ?? [],
     diagnosis: overrides.diagnosis,
+    attribution: overrides.attribution,
   };
 }
 
@@ -80,6 +88,132 @@ describe('components/RunDiagnosis：失败诊断呈现', () => {
     expect(output).toContain('2 项');
     expect(output).toContain('登录态失效');
     expect(output).toContain('非官方结论');
+  });
+});
+
+describe('components/RunDiagnosis：归因两维（N1）', () => {
+  const attribution = {
+    dimension: 'channel' as const,
+    signals: ['LOCATOR_CHANNEL_MISMATCH' as const],
+    evidenceRefs: ['通道矩阵：role 失败 / 坐标成功（3/3）'],
+  };
+
+  it('没有归因字段时给「未采集」，不猜维度', () => {
+    expect(renderToStaticMarkup(<ItemAttributionCell attribution={undefined} />)).toContain('未采集');
+    const detail = renderToStaticMarkup(<AttributionDetail attribution={undefined} />);
+    expect(detail).toContain('未采集');
+    expect(detail).not.toContain('未知');
+  });
+
+  it('逐项单元展示维度中文名与信号数', () => {
+    const output = renderToStaticMarkup(<ItemAttributionCell attribution={attribution} />);
+    expect(output).toContain('通道');
+    expect(output).toContain('信号 1 个');
+  });
+
+  it('归因正文展示维度、信号、证据原文与「非官方结论」声明', () => {
+    const output = renderToStaticMarkup(<AttributionDetail attribution={attribution} />);
+    expect(output).toContain('通道');
+    expect(output).toContain('LOCATOR_CHANNEL_MISMATCH');
+    expect(output).toContain('定位通道不匹配');
+    expect(output).toContain('通道矩阵：role 失败 / 坐标成功（3/3）');
+    expect(output).toContain('非官方结论');
+    expect(output).toContain('归因信号（1 个）');
+  });
+
+  it('维度为「未知」时信号必然为空，正文明确说明证据不足', () => {
+    const output = renderToStaticMarkup(
+      <AttributionDetail
+        attribution={{ dimension: 'unknown', signals: [], evidenceRefs: [], note: '证据不足：规则未命中可自证特征' }}
+      />,
+    );
+    expect(output).toContain('未知');
+    expect(output).toContain('没有命中任何信号');
+    expect(output).toContain('证据不足：规则未命中可自证特征');
+  });
+
+  it('汇总面板：运行级与逐项都没有归因时为空态「未采集」', () => {
+    const output = renderToStaticMarkup(
+      <RunAttributionPanel items={[item({ itemKey: 'case_1#row:1', outcome: 'expected' })]} />,
+    );
+    expect(output).toContain('归因两维：未采集');
+    expect(output).toContain('不等于「没有归因问题」');
+  });
+
+  it('汇总面板：运行级归因 + 逐项维度分布计数', () => {
+    const output = renderToStaticMarkup(
+      <RunAttributionPanel
+        attribution={attribution}
+        items={[
+          item({ itemKey: 'case_1#row:1', attribution }),
+          item({
+            itemKey: 'case_1#row:2',
+            attribution: { dimension: 'timing', signals: ['TIMING_NOT_READY'], evidenceRefs: ['3 次结果不一致'] },
+          }),
+        ]}
+      />,
+    );
+    expect(output).toContain('运行级归因');
+    expect(output).toContain('逐项归因分布（2 个结果项有归因）');
+    expect(output).toContain('时序');
+    expect(output).toContain('· 1 项');
+  });
+});
+
+describe('components/RunDiagnosis：证据门（N5）', () => {
+  it('没有申报时给「未采集」，并声明「不代表证据充分」', () => {
+    const output = renderToStaticMarkup(<EvidenceGatePanel gate={undefined} />);
+    expect(output).toContain('证据门结论：未采集');
+    expect(output).toContain('不代表证据充分');
+  });
+
+  it('通过：展示结论、证据类、可复现次数与矩阵引用', () => {
+    const output = renderToStaticMarkup(
+      <EvidenceGatePanel
+        gate={{
+          conclusion: 'productDefect',
+          mode: 'enforce',
+          verdict: 'pass',
+          violations: [],
+          evidence: [
+            { kind: 'crossChannelContrast', refs: ['matrix#1'], reproducibleRuns: 3 },
+            { kind: 'productSideObservable', refs: ['aria#2'], reproducibleRuns: 3 },
+          ],
+          contrastMatrixRef: 'matrix#1',
+          stable: true,
+        }}
+      />,
+    );
+    expect(output).toContain('证据充分（结论成立）');
+    expect(output).toContain('被测系统缺陷');
+    expect(output).toContain('E1 跨通道对照');
+    expect(output).toContain('E2 产品侧可观测');
+    expect(output).toContain('3 / 3');
+    expect(output).toContain('达标');
+    expect(output).toContain('matrix#1');
+    expect(output).toContain('人工对照一律不算证据');
+  });
+
+  it('不通过：展示规则码、中文违规说明与「可复现次数不足」', () => {
+    const output = renderToStaticMarkup(
+      <EvidenceGatePanel
+        gate={{
+          conclusion: 'productDefect',
+          mode: 'enforce',
+          verdict: 'fail',
+          violations: [
+            { rule: 'PRODUCT_DEFECT_REQUIRES_E1_E2', message: 'productDefect 结论必须同时提供 E1 跨通道对照与 E2 产品侧可观测' },
+            { rule: 'REPRODUCIBLE_RUNS_BELOW_MIN', message: '可复现次数 1 次低于最低要求 3 次' },
+          ],
+          evidence: [{ kind: 'crossChannelContrast', refs: ['matrix#1'], reproducibleRuns: 1 }],
+        }}
+      />,
+    );
+    expect(output).toContain('证据不足（结论被判无效）');
+    expect(output).toContain('PRODUCT_DEFECT_REQUIRES_E1_E2');
+    expect(output).toContain('可复现次数 1 次低于最低要求 3 次');
+    expect(output).toContain('1 / 3');
+    expect(output).toContain('不足（任意结论都要求 ≥3）');
   });
 });
 

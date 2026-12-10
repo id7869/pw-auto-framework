@@ -99,6 +99,17 @@ export {
   type ZipEntryInput,
 } from './runner/evidence.ts';
 export { PlaywrightTestRunner, readEnvironmentFingerprint, type PlaywrightTestRunnerOptions } from './runner/testRunner.ts';
+// P1-2（plan §5 N2）：通道矩阵探针（执行器注入；聚合与判定是纯函数）
+export {
+  DEFAULT_CONTRAST_CELLS,
+  aggregateContrast,
+  decideContrastVerdict,
+  runChannelProbe,
+  type ChannelProbeInput,
+  type ContrastAttempt,
+  type ContrastCellSpec,
+  type ContrastProbeExecutor,
+} from './runner/channelProbe.ts';
 export { interpretPlaywrightVersionProbe, rowIndexesFromItemKeys, type PlaywrightVersionProbe, type PlaywrightVersionProbeInput } from './runner/testRunner.ts';
 export { ProcessRegistry, isProcessAlive, killProcessTree, runProcess, type ProcessRunOptions, type ProcessRunResult, type ProcessRegistration } from './process/process-tree.ts';
 

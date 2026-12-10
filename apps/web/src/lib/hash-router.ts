@@ -1,7 +1,7 @@
 /**
  * 自研 hash 路由（架构 §6 固定路由表，不引入 react-router）。
  * 路由： #/cases、#/cases/new、#/cases/:id/edit、#/semantics、#/datasets、#/suites、
- *        #/runs、#/runs/:id、#/regression、#/agents、#/health
+ *        #/runs、#/runs/:id、#/regression、#/agents、#/capabilities、#/metrics、#/health
  */
 
 export type RouteName =
@@ -17,6 +17,7 @@ export type RouteName =
   | 'systems'
   | 'agents'
   | 'capabilities'
+  | 'metrics'
   | 'health'
   | 'not-found';
 
@@ -37,6 +38,7 @@ export type Route =
   | { name: 'systems'; systemId?: string; query: RouteQuery }
   | { name: 'agents'; query: RouteQuery }
   | { name: 'capabilities'; query: RouteQuery }
+  | { name: 'metrics'; query: RouteQuery }
   | { name: 'health'; query: RouteQuery }
   | { name: 'not-found'; path: string; query: RouteQuery };
 
@@ -57,6 +59,7 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/regression', label: '回归对比', description: '基线与差异分析', routeNames: ['regression'] },
   { path: '/agents', label: 'Agent 交接', description: 'MCP / CLI / 官方 Agent', routeNames: ['agents'] },
   { path: '/capabilities', label: '能力对齐', description: '官方能力清单、MCP 工具与 CLI 命令', routeNames: ['capabilities'] },
+  { path: '/metrics', label: '度量看板', description: '闭环率、误判率、同层循环与通道矩阵', routeNames: ['metrics'] },
   { path: '/health', label: '设置与健康', description: '连接状态与执行环境', routeNames: ['health'] },
 ];
 
@@ -138,6 +141,7 @@ export function parseRoute(hash: string): Route {
   }
   if (segments.length === 1 && segments[0] === 'agents') return { name: 'agents', query };
   if (segments.length === 1 && segments[0] === 'capabilities') return { name: 'capabilities', query };
+  if (segments.length === 1 && segments[0] === 'metrics') return { name: 'metrics', query };
   if (segments.length === 1 && segments[0] === 'health') return { name: 'health', query };
   return { name: 'not-found', path: `/${segments.join('/')}`, query };
 }
@@ -211,6 +215,8 @@ export function routeTitle(route: Route): string {
       return 'Agent 交接';
     case 'capabilities':
       return '能力对齐';
+    case 'metrics':
+      return '度量看板';
     case 'health':
       return '设置与健康';
     default:

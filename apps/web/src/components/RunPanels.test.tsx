@@ -157,6 +157,26 @@ describe('components/RunPanels（SSR 渲染）', () => {
     expect(output).toContain('trace');
   });
 
+  it('逐项结果表带「归因」列：有归因显示维度，缺失显示「未采集」', () => {
+    const withAttribution = renderToStaticMarkup(
+      <RunItemsTable
+        items={[
+          {
+            ...item,
+            attribution: { dimension: 'timing', signals: ['TIMING_NOT_READY'], evidenceRefs: ['3 次结果不一致'] },
+          },
+        ]}
+        artifacts={[]}
+        contentUrl={() => '#'}
+      />,
+    );
+    expect(withAttribution).toContain('归因');
+    expect(withAttribution).toContain('时序');
+    expect(withAttribution).toContain('信号 1 个');
+    const withoutAttribution = renderToStaticMarkup(<RunItemsTable items={[item]} artifacts={[]} contentUrl={() => '#'} />);
+    expect(withoutAttribution).toContain('未采集');
+  });
+
   it('无逐项结果时为空态', () => {
     const output = renderToStaticMarkup(<RunItemsTable items={[]} artifacts={[]} contentUrl={() => '#'} />);
     expect(output).toContain('暂无逐项结果');

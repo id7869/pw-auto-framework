@@ -14,6 +14,13 @@ import {
   DIAGNOSIS_CATEGORY_LABELS,
   ERROR_CODE_LABELS,
   FAILURE_CATEGORY_LABELS,
+  METRIC_AUTO_CLOSE_NOTE,
+  METRIC_ENDPOINT_UNAVAILABLE_NOTE,
+  METRIC_LOOP_NOTE,
+  METRIC_MATRIX_REUSE_NOTE,
+  METRIC_MISJUDGE_NOTE,
+  METRIC_SCOPE_LABELS,
+  METRIC_WINDOW_NOTE,
   OUTCOME_LABELS,
   PASS_RATE_NOTE,
   RUN_STATUS_LABELS,
@@ -154,5 +161,41 @@ describe('lib/labels：中文文案映射', () => {
     // since 仍在契约里（历史留档兼容），但 api 对 changed+since 直接 422 → 文案不再回显它
     expect(selectionLabel({ mode: 'changed', since: 'origin/main' })).toBe('只跑用例快照有变化的用例');
     expect(selectionLabel({ mode: 'changed', since: 'origin/main' })).not.toContain('origin/main');
+  });
+});
+
+// B2（评审）：看板闭环率改读后端端点后，文案必须写真实情况 —— 窗口口径与后端口径是两回事
+describe('lib/labels：度量口径文案（B2）', () => {
+  it('自动闭环率标明来源（GET /api/v1/metrics）、用例链路与全库', () => {
+    expect(METRIC_AUTO_CLOSE_NOTE).toContain('GET /api/v1/metrics');
+    expect(METRIC_AUTO_CLOSE_NOTE).toContain('用例链路');
+    expect(METRIC_AUTO_CLOSE_NOTE).toContain('全库');
+    expect(METRIC_AUTO_CLOSE_NOTE).toContain('closedCases');
+    expect(METRIC_AUTO_CLOSE_NOTE).toContain('failedCases');
+    // 旧版本把「前端窗口公式」说成「与后端 AUTO_CLOSE_RATE_SQL 同源」：假声明必须消失
+    expect(METRIC_AUTO_CLOSE_NOTE).not.toContain('同源');
+  });
+
+  it('窗口口径明写「窗口 ≠ 全库」，且不再声称与后端 SQL 同源', () => {
+    expect(METRIC_WINDOW_NOTE).toContain('窗口 ≠ 全库');
+    expect(METRIC_WINDOW_NOTE).not.toContain('同源');
+    for (const note of [METRIC_MISJUDGE_NOTE, METRIC_LOOP_NOTE, METRIC_MATRIX_REUSE_NOTE]) {
+      expect(note).not.toContain('同源');
+      expect(note).toContain('口径');
+    }
+  });
+
+  it('两类口径分别标注：用例链路（全库）与窗口（不是全库）不能混用', () => {
+    expect(METRIC_SCOPE_LABELS.caseChain).toContain('全库');
+    expect(METRIC_SCOPE_LABELS.caseChain).toContain('GET /api/v1/metrics');
+    expect(METRIC_SCOPE_LABELS.window).toContain('不是全库');
+    expect(METRIC_SCOPE_LABELS.caseChain).not.toBe(METRIC_SCOPE_LABELS.window);
+  });
+
+  it('端点不可用的说明：未采集 + 不回退本地公式 + 不把缺数据当 0%', () => {
+    expect(METRIC_ENDPOINT_UNAVAILABLE_NOTE).toContain('GET /api/v1/metrics');
+    expect(METRIC_ENDPOINT_UNAVAILABLE_NOTE).toContain('未采集');
+    expect(METRIC_ENDPOINT_UNAVAILABLE_NOTE).toContain('不回退');
+    expect(METRIC_ENDPOINT_UNAVAILABLE_NOTE).toContain('0%');
   });
 });

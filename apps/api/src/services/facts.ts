@@ -109,6 +109,72 @@ function safeSegment(value: string): string {
   return cleaned === '' || cleaned === '.' || cleaned === '..' ? 'system' : cleaned;
 }
 
+// ── 控件能力档案（P2 / plan §10；t32） ──────────────────────────────────────
+
+/** 控件指纹长度：16 位十六进制既可读也够区分（同一 system 下几十万控件也几乎不会撞） */
+const CONTROL_FINGERPRINT_LENGTH = 16;
+
+/**
+ * 把 step 的 target 规范化成稳定字符串（键排序，去掉运行期易变字段）。
+ * 为什么不用原始 JSON：对象键顺序会变、行值会变；指纹必须只跟「定位方式 + 定位值」有关。
+ */
+export function canonicalLocatorText(target: Record<string, unknown> | null | undefined): string | null {
+  if (target === null || target === undefined) return null;
+  const keys = Object.keys(target)
+    .filter((key) => target[key] !== undefined && target[key] !== null && target[key] !== '')
+    .sort();
+  if (keys.length === 0) return null;
+  return keys.map((key) => `${key}=${String(target[key])}`).join('&');
+}
+
+/**
+ * 用例的「控件指纹」：取首个带 target 的步骤（role/name、testId 等），
+ * 规范化后 sha256 取前 16 位。没有 target → null（没有控件可归档，不编键）。
+ */
+export function controlFingerprintOf(
+  steps: readonly { target?: unknown }[],
+): { fingerprint: string; locatorText: string } | null {
+  for (const step of steps) {
+    const target = step.target;
+    if (target === null || typeof target !== 'object') continue;
+    const locatorText = canonicalLocatorText(target as Record<string, unknown>);
+    if (locatorText === null) continue;
+    return {
+      fingerprint: sha256Hex(locatorText).slice(0, CONTROL_FINGERPRINT_LENGTH),
+      locatorText,
+    };
+  }
+  return null;
+}
+
+/** 把通道矩阵按通道汇总成档案需要的 pass/fail（同一通道多输入方式 → 相加） */
+export function channelsFromMatrix(matrix: {
+  cells: readonly { channel: string; pass: number; fail: number }[];
+  runId: string;
+}): Record<string, { pass: number; fail: number; sourceRunId: string }> {
+  const channels: Record<string, { pass: number; fail: number; sourceRunId: string }> = {};
+  for (const cell of matrix.cells) {
+    const current = channels[cell.channel] ?? { pass: 0, fail: 0, sourceRunId: matrix.runId };
+    channels[cell.channel] = {
+      pass: current.pass + cell.pass,
+      fail: current.fail + cell.fail,
+      sourceRunId: matrix.runId,
+    };
+  }
+  return channels;
+}
+
+/**
+ * 建议通道：通过数最多且**没有失败**的那一档；并列取阶梯靠前的；没有全通通道 → null（不猜）。
+ * 与 N1 归因口径一致：只有「干净通过」才叫建议，混合结果不给建议。
+ */
+export function suggestChannelOf(channels: Record<string, { pass: number; fail: number }>): string | null {
+  const clean = Object.entries(channels)
+    .filter(([, stat]) => stat.fail === 0 && stat.pass > 0)
+    .sort((a, b) => b[1].pass - a[1].pass);
+  return clean[0]?.[0] ?? null;
+}
+
 export class FactsService {
   private readonly db: DatabaseSync;
   private readonly dataDir: string;
@@ -126,6 +192,34 @@ export class FactsService {
 
   get ttlMs(): number {
     return this.ttlDays * DAY_MS;
+  }
+
+  /**
+   * 矩阵回写控件能力档案（t32）：探针跑完后调用。
+   * - 键 = systemId + 用例首个 target 的指纹；没有 target → 返回 null（不编键）；
+   * - 人工条目（source='manual'）一律不覆盖（仓储层拦截并返回 skippedManual）。
+   */
+  recordControlProfileFromMatrix(input: {
+    systemId: string;
+    steps: readonly { target?: unknown }[];
+    matrix: { runId: string; generatedAt: string; cells: readonly { channel: string; pass: number; fail: number }[] };
+  }): { profile: factRepo.ControlProfileRecord; skippedManual: boolean } | null {
+    const key = controlFingerprintOf(input.steps);
+    if (key === null) return null;
+    const channels = channelsFromMatrix(input.matrix);
+    return factRepo.recordControlProfile(this.db, {
+      systemId: input.systemId,
+      fingerprint: key.fingerprint,
+      locatorText: key.locatorText,
+      channels,
+      suggestChannel: suggestChannelOf(channels),
+      observedAt: input.matrix.generatedAt,
+    });
+  }
+
+  /** 读控件档案（没有 → null；route 负责转空态，不报错） */
+  getControlProfile(systemId: string, fingerprint: string): factRepo.ControlProfileRecord | null {
+    return factRepo.getControlProfile(this.db, systemId, fingerprint);
   }
 
   /** 把仓储记录转成对外视图（含 stale 判定与落盘路径） */

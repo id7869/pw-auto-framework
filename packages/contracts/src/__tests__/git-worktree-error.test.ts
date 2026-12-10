@@ -22,12 +22,26 @@ describe('contracts P1：NOT_A_GIT_WORKTREE 错误码', () => {
     expect(ERROR_CODES).toContain('NOT_A_GIT_WORKTREE');
     expect(ERROR_CODES.filter((code) => code === 'NOT_A_GIT_WORKTREE')).toHaveLength(1);
     expect(new Set(ERROR_CODES).size).toBe(ERROR_CODES.length);
-    expect(ERROR_CODES[ERROR_CODES.length - 1]).toBe('NOT_A_GIT_WORKTREE');
-    // 既有码表顺序不动（抽样锁定）＋ 总数与 common.ts 头注释的 58 项一致
+    // 只增不改：NOT_A_GIT_WORKTREE 仍在 P1 段原位，之后追加的是 P0-3 的 EVIDENCE_GATE_UNMET
+    // 与 P0-4 的两个 409（HEAL_ESCALATION_REQUIRED / CHANNEL_EXHAUSTED）
+    // 锚点断言（强度不降反升）：从 SEMANTIC_IN_USE 到末尾的整段顺序都被锁住 ——
+    // 插队、改名、删除、漏追加都会红；只看「末位 + 总数」反而会漏掉中间被挪动。
+    const anchor = ERROR_CODES.indexOf('SEMANTIC_IN_USE');
+    expect(anchor).toBeGreaterThan(-1);
+    expect(ERROR_CODES.slice(anchor)).toEqual([
+      'SEMANTIC_IN_USE',
+      'SERIAL_CONFLICT',
+      'NOT_A_GIT_WORKTREE',
+      'EVIDENCE_GATE_UNMET',
+      'HEAL_ESCALATION_REQUIRED',
+      'CHANNEL_EXHAUSTED',
+      'PREFLIGHT_FAILED',
+      'PARITY_EQUIVALENCE_INVALID',
+    ]);
+    expect(ERROR_CODES).toHaveLength(63);
+    // 既有码表顺序不动（抽样锁定）
     expect(ERROR_CODES[0]).toBe('INVALID_JSON');
-    expect(ERROR_CODES).toContain('SERIAL_CONFLICT');
-    expect(ERROR_CODES).toContain('SEMANTIC_IN_USE');
-    expect(ERROR_CODES).toHaveLength(58);
+    expect(ERROR_CODES).toContain('NOT_A_GIT_WORKTREE');
   });
 
   it('ERROR_HTTP_STATUS 映射为 422，且与 ERROR_CODES 一一对应（新增码不许漏映射）', () => {

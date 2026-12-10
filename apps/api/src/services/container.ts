@@ -8,7 +8,8 @@
  */
 
 import type { DatabaseSync } from 'node:sqlite';
-import type { ExecutionEngine } from '@pw-auto/automation';
+import type { ContrastProbeExecutor, ExecutionEngine } from '@pw-auto/automation';
+import type { BrowserChannelProbe } from './preflight.ts';
 import type { SurfaceBundle } from '@pw-auto/contracts';
 import type { AppConfig } from '../config.ts';
 import { closeDatabase, checkDatabase, openDatabase } from '../db/database.ts';
@@ -29,6 +30,7 @@ import { NlGenerationService } from './nl-generations.ts';
 import { NlService } from './nl.ts';
 import { BaselineService, ComparisonService } from './regression.ts';
 import { RunService } from './runs.ts';
+import { createEnvContrastProbe, type ContrastProbeFactory } from './contrast-probe-playwright.ts';
 import { createEnvResolveProbe } from './resolve-probe-playwright.ts';
 import { RESOLVE_CACHE_TTL_MS, ResolveCheckCache } from './resolve-cache.ts';
 import type { ResolveProbe } from './resolve-check.ts';
@@ -104,6 +106,15 @@ export interface CreateServicesOptions {
   resolveCache?: ResolveCheckCache | undefined;
   /** P1（plan §4.6）：分片合并执行器（缺省走 automation；单测注入 fake） */
   mergeExecutor?: ShardMergeExecutor | undefined;
+  /**
+   * P1-2（plan §5 N2）：通道探针执行器。
+   * t36：缺省接入真实 Playwright 执行器工厂（懒启动，装配期不碰浏览器）；
+   * PW_CONTRAST_PROBE=off → 不接（POST /probe 仍 501，原因明确、不伪造矩阵）。
+   * 单测可注入假执行器（两参函数）或假工厂，行为不变。
+   */
+  contrastProbe?: ContrastProbeExecutor | ContrastProbeFactory | undefined;
+  /** P1-3 余项（t29）：预检 browser 腿探针（缺省用生产探针，PW_PREFLIGHT_BROWSER=1 才真探） */
+  preflightBrowserProbe?: BrowserChannelProbe | undefined;
 }
 
 export interface ServicesHandle {
@@ -193,6 +204,12 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     log: (message) => logger('info', message),
   });
 
+  // t36：通道矩阵探针缺省接入真实执行器（工厂形态：每次矩阵按 run 的 plan 现造执行器）。
+  const contrastProbe = options.contrastProbe ?? createEnvContrastProbe();
+  if (contrastProbe === undefined && options.contrastProbe === undefined) {
+    logger('warn', 'PW_CONTRAST_PROBE 已关闭：通道矩阵探针不接入，POST /runs/{id}/probe 将返回 501（不伪造矩阵）');
+  }
+
   const runs = new RunService({
     db,
     nl,
@@ -200,6 +217,8 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
     facts,
     flaky,
     ...(options.mergeExecutor === undefined ? {} : { mergeExecutor: options.mergeExecutor }),
+    ...(contrastProbe === undefined ? {} : { contrastProbe }),
+    ...(options.preflightBrowserProbe === undefined ? {} : { preflightBrowserProbe: options.preflightBrowserProbe }),
     engine,
     config: {
       dataDir: config.dataDir,

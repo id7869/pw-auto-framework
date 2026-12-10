@@ -32,7 +32,11 @@ function rawStep(id: string, partial: Record<string, unknown>): Step {
 
 describe('contracts/actions 时钟族：动作与元数据', () => {
   it('五个动作都在 STEP_ACTIONS 里，且追加在 elementScreenshot 之后（顺序锁定）', () => {
-    expect(STEP_ACTIONS.slice(-6)).toEqual(['elementScreenshot', ...CLOCK_ACTIONS]);
+    // 用锚点而不是 slice(-6)：时钟族之后还有 N4 坐标与触屏增量（plan §5 N4），
+    // 「时钟块内部顺序」必须锁定，但不能假设时钟族永远是尾部。
+    const anchor = STEP_ACTIONS.indexOf('elementScreenshot');
+    expect(anchor).toBeGreaterThan(0);
+    expect(STEP_ACTIONS.slice(anchor, anchor + 1 + CLOCK_ACTIONS.length)).toEqual(['elementScreenshot', ...CLOCK_ACTIONS]);
     for (const action of CLOCK_ACTIONS) {
       expect(stepActionSchema.options).toContain(action);
     }
