@@ -41,11 +41,14 @@
 **v2 已全部结构化**（不要再以「不支持」为由跳过）：右击 `rightclick`、上传 `setInputFiles`、拖拽 `dragTo`、
 派发事件 `dispatchEvent`、键盘鼠标原语、iframe（`by:'frame'` + pipeline 的 `frame` 算子）、多标签页
 （`newPage/switchPage/closePage`）、网络拦截（`route/unroute`）、索引与过滤（`nth/first/last/filter/and/or/child`）、
-22 条断言（含 `soft`）、等待/存储/仿真/取证/API 请求。
+22 条断言（含 `soft`）、等待/存储/仿真/取证/API 请求、**坐标与触屏五动作**（P0：`mouseClick` / `mouseDown` / `mouseUp` / `tap` / `locatorTap`；后两个需 context `hasTouch: true`，编译期固定产出 `TOUCH_REQUIRES_HASTOUCH` 告警，**不要**因为「没有触屏」就降级 code）。
 
-> **降级规则（D10）**：默认 steps，只有 **7 类「不可声明化」能力**才降级 code ——
+> **降级规则（D10）**：默认 steps，只有契约 `FALLBACK_CLASSES` 里的 **7 类「不可声明化」能力**才降级 code ——
 > 任意 JS 执行（`evaluate`/`waitForFunction`/`addInitScript`）、运行时数据驱动的动态循环/分支、自定义 fixture、
-> `expect.poll` 轮询断言、HAR 精细编辑、`webServer`/`globalSetup` 级编排。
+> `expect.poll` 轮询断言、HAR 精细编辑、`webServer`/`globalSetup` 级编排、视觉坐标类精细操作（**坐标点击已结构化**：
+> `mouseClick`/`mouseDown`/`mouseUp`/`tap`/`locatorTap`，此类只剩「分辨率相关的像素级精细操作」）。
+> `FALLBACK_CLASSES` 还有第 8 个值 `notApplicable`（与 steps 语义无关，如属性读取 / 事件订阅）：它**不是能力缺口**，
+> 也不许用它掩盖「其实能声明化」的成员（同族已有 step 的必须写清为什么）。
 > **定位找不到、超时、元素重复，属于勘探不足**，应回 MCP 重新取事实并修 steps（换语义定位器 / `exact` / `filter` / `nth`），**不得降级**。
 > 被跳过的 NL 行必须产出 `NL_UNSUPPORTED_ACTION`/`NL_LINE_UNMAPPED` 告警并在计划里记录。
 > 完整映射与判定见 `references/locator-capability.md`。
@@ -101,7 +104,7 @@ harness 通过框架 MCP 快照/查找获得页面事实后，把 target 写成�
 |---|---|---|
 | `NL_LINE_UNMAPPED` | 某行未映射到步骤 | 补生成/标记为注释；不可忽略 |
 | `NL_TARGET_AMBIGUOUS` | 定位器可能匹配多个元素 | 用框架 MCP snapshot 收紧 name/exact |
-| `NL_UNSUPPORTED_ACTION` | 动作不在 78 动作白名单 | 先用 `action-catalog.md` 找等价动作；确属 7 类不可声明化能力才走 `mode:code` |
+| `NL_UNSUPPORTED_ACTION` | 动作不在 **83** 动作白名单 | 先用 `action-catalog.md` 找等价动作；确属 `FALLBACK_CLASSES` 的 7 类不可声明化能力才走 `mode:code`（`notApplicable` 不算缺口） |
 | `NL_NO_ASSERTION` | 只有操作、没有断言 | 至少补一条官方 expect |
 
 ## 7. 示例：数据驱动

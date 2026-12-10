@@ -107,17 +107,22 @@
 
 ## 5. 降级判定（D10 收敛版）
 
-**默认一律 `mode:"steps"`。只有下面 7 类「不可声明化」能力才允许降级 `mode:"code"`**：
+**默认一律 `mode:"steps"`。只有契约 `FALLBACK_CLASSES` 词表里的类目才允许降级 `mode:"code"`**。
+词表共 **8 个取值**（7 个具体「不可声明化」类目 + `notApplicable`），逐字以 `packages/contracts/src/parity.ts` 为准：
 
-| 触发条件 | 判定 | 依据 |
-|---|---|---|
-| 任意 JS 执行（读自绘控件内部状态、改 window） | 降级 code | `evaluate`/`waitForFunction`/`addInitScript` 属官方安全边界，steps 永不暴露 JS |
-| 运行时数据驱动的动态循环/分支（次数取决于页面数据） | 降级 code | steps 是静态声明，无运行期控制流 |
-| 自定义 fixture / 依赖注入 | 降级 code | 需要官方 `test.extend` |
-| `expect.poll` 之类的轮询断言 | 降级 code | 22 条断言无轮询形态 |
-| HAR 精细编辑（按请求改 body/header） | 降级 code | `routeFromHAR` 的逐条改写不在声明式范围 |
-| `webServer` / `globalSetup` / `globalTeardown` 级编排 | 降级 code（或环境侧） | 框架不代管被测服务与全局钩子 |
-| 视觉坐标类精细操作（分辨率相关的 `mouse(x,y)`） | 降级 code | 优先语义定位；`mouseMove/mouseWheel` 仅作补充 |
+| `fallbackClass`（契约值） | 中文标签（`FALLBACK_CLASS_LABELS`） | 判定 | 依据 |
+|---|---|---|---|
+| `any-js` | 任意 JS 执行 | 降级 code | `evaluate` / `waitForFunction` / `addInitScript` 属官方安全边界，steps 永不暴露 JS |
+| `runtime-control-flow` | 运行期动态控制流 | 降级 code | steps 是静态声明，无运行期循环/分支 |
+| `custom-fixture` | 自定义 fixture / 依赖注入 | 降级 code | 需要官方 `test.extend` |
+| `polling-assertion` | 轮询断言（`expect.poll`） | 降级 code | 22 条断言无轮询形态 |
+| `har-rewrite` | HAR 精细编辑 | 降级 code | `routeFromHAR` 的逐条改写不在声明式范围 |
+| `server-orchestration` | 服务编排 / 全局钩子（webServer、globalSetup） | 降级 code（或环境侧） | 框架不代管被测服务与全局钩子 |
+| `visual-coordinate` | 视觉坐标类精细操作 | 降级 code | **坐标点击已结构化**（`mouseClick` / `mouseDown` / `mouseUp` / `tap` / `locatorTap`，见 §5 下方「明确不降级」），此类只剩「分辨率相关的像素级精细操作」；仍需优先语义定位 |
+| `notApplicable` | 与 steps 语义无关 | **不是能力缺口** | 属性读取 / 事件订阅 / 对象句柄 / 生命周期钩子：这些成员不是「编不出来」，而是「与 steps 语义无关」；**不得**用它掩盖本可声明化的成员（同族已有 step 的必须写清为什么） |
+
+> 纪律：每条 `code-only` 都必须**显式**给出 `fallbackClass` 与中文 `why`（无默认值兜底）；缺口逐条落在
+> `docs/CAPABILITY_PARITY.md` §3「每族缺口清单（邻域视检）」，对齐门禁要求「邻域静默降级 = 0」。
 
 **明确不降级**（这些曾经被误判为缺口，现在全部结构化）：
 
@@ -127,6 +132,7 @@
 | 文件上传 | `setInputFiles`（`files` 数组，支持 `{{列}}`） |
 | 拖拽 | `dragTo`（`target` + `targetTo`） |
 | 派发自定义事件 | `dispatchEvent`（`eventType`/`eventInit`） |
+| 坐标点击 / 触屏 | `mouseClick`（`page.mouse.click`）/ `mouseDown`+`mouseUp`（先 `page.mouse.move` 再 down/up）/ `tap`（`page.touchscreen.tap`，需 context `hasTouch: true`）/ `locatorTap`（`locator.tap`，同需 `hasTouch`） |
 | 索引/过滤/作用域 | pipeline 的 `nth/first/last/filter/and/or/child` |
 | iframe | `by:"frame"` / `frame` 算子 |
 | 多标签页 | `newPage`/`switchPage`/`closePage` |

@@ -358,16 +358,28 @@ curl -s -X POST $API/api/v1/cases -H 'content-type: application/json' -d "{
 
 未带 `confirm:true` → `428 CONFIRM_REQUIRED`，且**不落库、不建工作区、不写文件**；确认后逐文件变更在 `GET /api/v1/runs/{runId}/baseline-changes`。框架**不自动 commit** 基线。
 
-## 11. 基线数字（P1 收口，供对齐与 grep 校验）
+## 11. 基线数字（P0 收口，供对齐与 grep 校验）
 
 | 项 | 值 | 出处 |
 |---|---|---|
-| 动作总数 | **78**（v1 18 + v2 增量 60，含 clock 五动作） | `packages/contracts/src/actions.ts` / `references/action-catalog.md` |
-| 官方成员 | **475**（436 成员 + 39 配置键）/ 覆盖率 **100.00%** | `node scripts/gen-parity-report.mjs --check` |
-| 动作面（parity） | **78** | 同上（parity 生成物） |
-| 错误码 | **58** | `ERROR_CODES`（见 §6） |
-| 单测 | **1265 passed + 1 skipped**（131 文件） | `pnpm -r run test:unit` |
-| 端到端 | **68 passed** | `node node_modules/@playwright/test/cli.js test -c tests/e2e/playwright.config.ts` |
+| 动作总数 | **83**（v1 18 + v2 增量 65；其中 P1 补 clock 五动作、P0 补坐标/触屏五动作） | `packages/contracts/src/actions.ts` / `references/action-catalog.md` |
+| 官方成员 | **475**（436 成员 + 39 配置键）；**归类率（指标一）100.00%** 与 **可声明化覆盖率（指标二）100.00%** 并列（`classificationRate` / `declarableCoverageRate`；`coverage` 是前者的兼容别名） | `node scripts/gen-parity-report.mjs --check`、`GET /api/v1/parity` |
+| 动作面（parity） | **83** | 同上（parity 生成物） |
+| 错误码 | **63** | `ERROR_CODES`（见 §6） |
+| 单测 | **1478 passed + 1 skipped**（147 文件） | `pnpm -r run test:unit` |
+| 端到端 | **68 passed / 0 failed**（**已实跑**；`--list` = 68 tests in 21 files，`workers:1 / retries:0`） | `node node_modules/@playwright/test/cli.js test -c tests/e2e/playwright.config.ts` |
+
+### 11.1 坐标与触屏五动作（P0 增量）
+
+| 动作 | 官方 API | 关键字段 | 前置条件 / 告警 |
+|---|---|---|---|
+| `mouseClick` | `page.mouse.click(x, y, options?)` | `x` / `y` 必填（0..10000，视口 CSS 像素）；`button`（left/right/middle）、`clickCount`（1..3，2 = 双击）、`delayMs`（0..5000） | 不需要 `target`；坐标点击**必须配状态断言**（编码 / 行选中态），不接受「点了没报错」 |
+| `mouseDown` | `page.mouse.down(options?)` | `x` / `y` 必填（内部先 `page.mouse.move(x, y)` 再按下，官方 down 本身不收坐标）、`button` | 同上 |
+| `mouseUp` | `page.mouse.up(options?)` | `x` / `y` 必填（内部先 move 再抬起）、`button` | 同上 |
+| `tap` | `page.touchscreen.tap(x, y)` | `x` / `y` 必填（0..10000） | **依赖 context `hasTouch: true`**；未开启运行期抛错，编译期固定产出 `TOUCH_REQUIRES_HASTOUCH` 告警（不阻断编译） |
+| `locatorTap` | `locator.tap(options?)` | `target` **必填**（元素定位器）；通用字段 `label` / `timeoutMs` / `strictMode` 照常可用 | 与 `tap` 同一前置条件（同一条 `TOUCH_REQUIRES_HASTOUCH` 告警） |
+
+> `hasTouch` 怎么开：用例 `config.use.hasTouch: true`（用例级 `config.use` 受 `PW_ENABLE_UNTRUSTED_CONFIG=1` 约束，见 README §1）或项目 `use`。字段级约束一律以 `references/action-catalog.md` 为准，本文只给决策要点。
 
 ## 12. 官方依据
 

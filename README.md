@@ -19,7 +19,7 @@
 | **Playwright Test**（`playwright test`） | 执行回归：编译产物是官方规格（`test.describe`/`test`/`test.step`/`expect`），`--reporter json` 为唯一入库契约 | <https://playwright.dev/docs/test-cli> |
 | **Playwright CLI**（`playwright cli`） | **动态对齐**官方命令目录（启动/取证/存储/网络/跟踪等 70+ 命令）：安装类与 `config-print` 永久拒绝，`run-code`/`eval`/`attach` 需 confirm + `PW_ENABLE_UNSAFE_TOOLS` | <https://playwright.dev/agent-cli/introduction> |
 | **Playwright MCP**（`playwright mcp`） | **动态对齐**：运行期可用工具 = 官方 `tools/list` ∩ 非拒绝集（实测 72 工具 / 协议 2025-06-18），unsafe 工具三重闸门（`PW_ENABLE_UNSAFE_TOOLS` + confirm + 精确名单） | <https://playwright.dev/mcp/introduction> |
-| **定位与动作表达力**（Locator 链式 API） | steps 覆盖官方 Locator 的声明式子集：**12 个定位族 + 8 个管道算子**（nth/first/last/filter/and/or/child/frame）+ **78 个动作**（P1 新增 clock 五动作，归入官方 `page.clock`）；parity **475 成员 / 100.00% / 78 动作**，只剩 7 类「不可声明化」能力需降级 code | 本框架 contracts v3（P0/P1 两轮只增不改；机器可读报表见 [docs/CAPABILITY_PARITY.md](docs/CAPABILITY_PARITY.md)） |
+| **定位与动作表达力**（Locator 链式 API） | steps 覆盖官方 Locator 的声明式子集：**12 个定位族 + 8 个管道算子**（nth/first/last/filter/and/or/child/frame）+ **83 个动作**（P1 新增 clock 五动作，归入官方 `page.clock`；P0 新增坐标/触屏五动作：`mouseClick` / `mouseDown` / `mouseUp` / `tap` / `locatorTap`，其中 `tap` 与 `locatorTap` 需 context `hasTouch: true`）；parity **双指标：归类率 100.00%（475 成员）+ 可声明化覆盖率 100.00%，动作 83 个**；code-only 的降级理由按契约 `FALLBACK_CLASSES` 登记（7 类「不可声明化」+ `notApplicable`＝与 steps 语义无关） | 本框架 contracts v3（P0/P1 两轮只增不改；机器可读报表见 [docs/CAPABILITY_PARITY.md](docs/CAPABILITY_PARITY.md)） |
 | **三个原生 Agent**（`playwright init-agents`） | 生成官方 planner/generator/healer 定义与 `specs/`、`seed.spec.ts` 脚手架，交给外部 coding agent；**后端只暴露 3 个 harness 入口**（`claude`/`codex`/`deepseek`），`deepseek` 无官方 loop（`officialLoop=null`，用官方 `--prompts` 同构模板） | <https://playwright.dev/docs/test-agents> |
 | **Trace**（`playwright trace`） | 失败证据（trace 产物入库，可按需用官方 `show-trace` 打开） | <https://playwright.dev/docs/trace-viewer> |
 | **登录态**（`storageState` / `test --project`） | 按被测系统继承：项目级 `use.storageState` 注入业务项目；`setup` 策略用独立 `--project=setup` 跑批预登录；`cdp` 通道抓取（可带 IndexedDB）。**未实现**：MCP 抓取、扩展抓取、setup 手动刷新、sessionStorage 承载 token——详见 [docs/AUTH.md](docs/AUTH.md) | 框架能力（承重仍是官方 `storageState` 与官方 CLI） |
@@ -32,7 +32,7 @@
 
 **steps 表达力与开启方式（v2）**：
 
-- 机器可读对齐报表：[`docs/CAPABILITY_PARITY.md`](docs/CAPABILITY_PARITY.md)（官方 475 个成员逐条登记，覆盖率 100.00%、动作 78 个，由 `node scripts/gen-parity-report.mjs --check` 做 CI 门禁）；动作目录：[`skills/pw-auto-test/references/action-catalog.md`](skills/pw-auto-test/references/action-catalog.md)（78 个动作的字段 / 官方 API / 示例）。
+- 机器可读对齐报表：[`docs/CAPABILITY_PARITY.md`](docs/CAPABILITY_PARITY.md)（官方 475 个成员逐条登记，**两条指标并列**：归类率 100.00% 与 可声明化覆盖率 100.00%，动作 83 个，由 `node scripts/gen-parity-report.mjs --check` 做 CI 门禁）；动作目录：[`skills/pw-auto-test/references/action-catalog.md`](skills/pw-auto-test/references/action-catalog.md)（83 个动作的字段 / 官方 API / 示例）。P0 新增的五个动作是 `mouseClick` / `mouseDown` / `mouseUp`（官方 `page.mouse.click` / `down` / `up`）与 `tap` / `locatorTap`（官方 `page.touchscreen.tap` / `locator.tap`）；**后两个依赖 context `hasTouch: true`**，未在用例 `config.use.hasTouch` 或项目 `use` 开启时运行期会抛错，编译期固定产出 `TOUCH_REQUIRES_HASTOUCH` 告警（不阻断编译）。
 - `policy-excluded`（6 条，均带中文原因）：`Page.pause`、`TestType.only`、`PlaywrightTestConfig.globalSetup` / `globalTeardown` / `projects` / `webServer`。（v3 起 `updateSnapshots` 已从排除名单升级为受控 runOption：非 `none` 必须显式 `confirm`，否则 `428 CONFIRM_REQUIRED`；详见 [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md) §4.4 与 [docs/api-contract.md](docs/api-contract.md)。）
 - 开关：用例级 `config.use` / `config.projects` 需 `PW_ENABLE_UNTRUSTED_CONFIG=1`（默认关闭，防任意配置渗透）；动作级 unsafe（`run-code`/`eval`/MCP unsafe 工具）需 `PW_ENABLE_UNSAFE_TOOLS=1` + 显式 confirm。
 
@@ -40,7 +40,7 @@
 
 ## 2. 能力地图（P0/P1）
 
-> 两轮（P0 阶段一 / P1 阶段二）**只增不改**：新增字段全部可选，旧请求零改动；错误码只追加（当前 **58 项**）。字段形状以 [docs/api-contract.md](docs/api-contract.md) 为准，逐文件交付见 [docs/p1-delivery.md](docs/p1-delivery.md)。
+> 两轮（P0 阶段一 / P1 阶段二）**只增不改**：新增字段全部可选，旧请求零改动；错误码只追加（当前 **63 项**）。字段形状以 [docs/api-contract.md](docs/api-contract.md) 为准，逐文件交付见 [docs/p1-delivery.md](docs/p1-delivery.md)。
 
 | 能力 | 入口（run option / 端点 / step 动作） | 备注 |
 |---|---|---|
@@ -54,6 +54,7 @@
 | flaky 台账 + 预算 | `GET /api/v1/runs/{runId}/flaky-summary?window=N`（缺省 10、上限 50）、`GET /api/v1/cases/{caseId}/flaky-history`；`run.options.flakyBudget{maxRate,forbidRepeat}` | 超限运行判 `failed`、`run.error.code = FLAKY_BUDGET_EXCEEDED`（**运行级码，不进 `ERROR_CODES`**）；summary 与门禁**同源**；既有 `failOnFlaky` 语义一字不改 |
 | 事实基线（Fact Base） | `PUT/GET /api/v1/systems/{systemId}/facts`、`GET /api/v1/systems/{systemId}/facts/history`；`case.structureBaseline = true` | 过期**只有两条依据**：TTL（7 天，`PW_FACT_TTL_DAYS`）+ `domSignature` 变化；`capturedAt` 拒未来 >5 分钟（`422` 且不写入）；`structureBaseline` 只用未过期事实生成 `toMatchAriaSnapshot` |
 | 页面时钟（clock 五动作） | step `clockInstall` / `clockFastForward` / `clockRunFor` / `clockPauseAt` / `clockResume` | 官方 `page.clock.*`；只收 ISO 时间串或毫秒数、**不收函数**；每个动作只收自己的字段（`clockResume` 带 `ms` → `422 INVALID_STEP`） |
+| 坐标与触屏动作（P0 五动作） | step `mouseClick` / `mouseDown` / `mouseUp` / `tap` / `locatorTap` | 官方 `page.mouse.click` / `page.mouse.down` / `page.mouse.up` / `page.touchscreen.tap` / `locator.tap`。`mouseDown` / `mouseUp` 内部先 `page.mouse.move(x, y)` 再按/抬（官方 down/up 本身不收坐标）；`mouseClick` 支持 `button`、`clickCount`（2 = 双击）与 `delayMs`。**`tap` 与 `locatorTap` 依赖 context `hasTouch: true`**（用例 `config.use.hasTouch` 或项目 `use`），未开启运行期抛错、编译期固定产出 `TOUCH_REQUIRES_HASTOUCH` 告警；`locatorTap` 的 `target` 必填，坐标动作不需要 `target` |
 
 ---
 
@@ -216,7 +217,7 @@ pnpm -C pw-auto-framework run test:e2e
 | `test:unit` | 全包 vitest（contracts / automation / api / web）：**131 文件 / 1265 passed + 1 skipped**（contracts **235** / web **356** / automation **342** / api **332 + 1 skip**） |
 | `test:e2e` | 官方 Playwright 验收套件：`tests/e2e/specs/` 下 **21 个 spec / 68 passed（A0~A20）**（A20 为业务语义与本地用例集目录验收，9 例），覆盖 UI 主流程、API 合同、数据驱动、回归/flaky、官方 MCP/CLI/Agents、安全抽查、修复回归与语义复用。配置固定 `testDir: './specs'` + `testIgnore: ['**/.tmp/**']`，临时数据目录在系统 temp（不写入仓库）；验收产物写入 `tests/e2e/test-results/`（运行期生成，不随交付） |
 
-**当前门禁基线（P1 收口，2026-12-08）**：unit **1265 passed + 1 skipped**（131 文件：contracts 235 / web 356 / automation 342 / api 332 + 1 skip）、e2e **68 passed**（21 spec，`workers:1` / `retries:0`，全程无 retry/flaky）、parity **475 成员 / 100.00% / 78 动作**（`node scripts/gen-parity-report.mjs --check`）、错误码 **58 项**。口径见 [docs/p1-delivery.md](docs/p1-delivery.md) §3，取证见 [docs/verification/p1-verification.md](docs/verification/p1-verification.md)。
+**当前门禁基线（P1 收口，2026-12-08）**：unit **1265 passed + 1 skipped**（131 文件：contracts 235 / web 356 / automation 342 / api 332 + 1 skip）、e2e **68 passed**（21 spec，`workers:1` / `retries:0`，全程无 retry/flaky）、parity **475 成员 / 100.00% / 78 动作**（`node scripts/gen-parity-report.mjs --check`）、错误码 **58 项**。口径见 [docs/p1-delivery.md](docs/p1-delivery.md) §3，取证见 [docs/verification/p1-verification.md](docs/verification/p1-verification.md)。**该行是 2026-12-08 的历史快照，数字保留不改**；当前基线（动作 83 / 错误码 63 / 单测 1478）见 [docs/AUTONOMY_DELIVERY_P0.md](docs/AUTONOMY_DELIVERY_P0.md) §3。
 
 ---
 

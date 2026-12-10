@@ -16,6 +16,13 @@ description: Fix tests
 > 若失败确因「不可声明化」能力（JS 执行 / 动态循环 / 自定义 fixture / expect.poll / HAR 精细编辑 / webServer 编排），
 > 按 D10 走混合策略：保留 steps 段，只在 code 段承接缺口，并在计划里留痕。定位不到元素属于勘探问题，回 MCP 重新取事实。
 
+> **硬规则 4（同层第 3 次必须升级，不许原地重试）**：同一断言在同一通道连续失败达到 `maxAttemptsPerRound - 1` 次（缺省 3-1=2）后，**两个入口都会拦**：
+> ① 再申请升级记录 → `POST /api/v1/runs/{runId}/escalations` 返回 `409 HEAL_ESCALATION_REQUIRED`（`details.nextChannel` 给出下一档通道）；
+> ② **直接 `POST /api/v1/runs` 重跑同样被拦**（同一个 409；`details` 含 `caseId` / `nextChannel` / `attemptsAtChannel`，且**不占排队名额、不建工作区**）。
+> 阶梯 `role → dispatch → coord → networkWait`；到末端仍连续失败 → `409 CHANNEL_EXHAUSTED`（预算冻结，按 `details` 的通道诊断报告收口）。
+> 额度取「该用例最近一次失败 run」的 `options.escalation`，**在请求体里调大 `maxAttemptsPerRound` 不能给自己放额度**（R5）。
+> 换通道前先看 `templates/probe-matrix.md` 的矩阵；要下「产品缺陷」这类结论，先过 `templates/evidence-gate.md` 的证据门。完整口径见 `references/p0-gates.md` §19.4 / §19.3（SKILL.md 只留结论级摘要）。
+
 Run all my tests and fix the failing ones.
 
 <!-- source: @playwright/test@1.65.0 lib/agents/playwright-test-heal.prompt.md（官方 init-agents --prompts 产物同构）；本文件不调用模型。 -->

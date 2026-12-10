@@ -159,6 +159,9 @@ pnpm -C pw-auto-framework run dev
 | 「把页面事实存下来，少探索少 heal」 | `PUT /api/v1/systems/{systemId}/facts`（读用 `GET …/facts`、`…/facts/history`）；用例开 `structureBaseline` | 过期只看 TTL（7 天，`PW_FACT_TTL_DAYS`）+ `domSignature` 变化；`capturedAt` 不能写未来（超 5 分钟即 `422` 且不写入） |
 | 「这个场景要冻结 / 穿越时间」 | step `clockInstall` / `clockFastForward` / `clockRunFor` / `clockPauseAt` / `clockResume` | 官方 `page.clock`；只收 ISO 时间串或毫秒数、**不收函数**；越界字段 → `422 INVALID_STEP` |
 | 「基线要更新，但先让我看改了哪些」 | `run.options.updateSnapshots`（`none` / `missing` / `all`）+ `confirm`；读 `GET /api/v1/runs/{runId}/baseline-changes` | 非 `none` 不确认 → `428 CONFIRM_REQUIRED`；框架**不自动 commit** 基线文件，人工复核三态台账后再提交 |
+| 「官方能力到底覆盖到什么程度？」 | `GET /api/v1/parity`（`classificationRate` / `declarableCoverageRate` / `gate.ok`）、`GET /api/v1/meta` 的 `capabilities.parity` | **两条指标必须并列看**：**归类率**（每个官方成员有唯一归属）与**可声明化覆盖率**（`equivalence=exact` 且可编译 / 可声明化成员；`partial` / `tool-only` / `code-only` 不计入分子）；`coverage` 是前者的兼容别名。口径见 [CAPABILITY_PARITY.md](CAPABILITY_PARITY.md) §1，**不接受只报一个 100%** |
+
+> 降级口径也有契约词表：`code-only` 必须落到 `FALLBACK_CLASSES`（7 个具体「不可声明化」类目 + `notApplicable`）之一，并写中文 `why`；逐条缺口见 [CAPABILITY_PARITY.md](CAPABILITY_PARITY.md) §3「每族缺口清单」，「与 steps 语义无关」（`notApplicable`）不等于能力缺口。
 
 **一条边界请记住**：`pw-auto-test` skill **只描述能力与契约**——哪个端点、哪个 run option、哪个 step 动作、字段边界是什么；它**不内置 LLM**、没有任何模型调用，也不替你判断业务对错。生成 steps 与修 bug 仍由你 harness 里的 coding agent 完成，框架只负责执行、证据与回归。
 
