@@ -381,8 +381,11 @@ node node_modules/@playwright/test/cli.js show-trace <下载下来的 trace.zip>
 
 **5) 看结果**：运行详情页有「登录态来源」卡（运行级 `Run.auth` + 逐用例 `Run.authCases`，只含策略/档案名/时间等元数据，见 [AUTH.md §10](AUTH.md)）；运行列表也有登录态徽标。失败时看 `error.code`——`AUTH_*` 一律是登录态/环境问题，**不要**当作用例断言问题去改断言。
 
-**未实现（别期待）**：MCP 抓取（403 `CAPABILITY_DISABLED`，`meta.capabilities.auth.capture.mcp=false`）、浏览器扩展抓取（仅 cdp）、手动刷新 setup 策略（每次运行自动重跑）、
-`sessionStorage` 承载 token 的站点（请改用 setup 策略）。
+**sessionStorage 承载 token 的站点（已支持，v5 侧路种子）**：`setup` / `local-browser` 会在采集登录态时把各 origin 的 sessionStorage
+一并存成旁路种子（`<存档名>.session.json`），业务 steps 用例运行期自动注入，**用例里不需要再写登录步骤**；`upload` 可手工带 `sessionStorage`。
+`cli` 通道不产种子（官方 `state-save` 无 sessionStorage），这类站点请用 `setup` 或 `local-browser`。详见 [AUTH.md §13](AUTH.md)。
+
+**未实现（别期待）**：MCP 抓取（403 `CAPABILITY_DISABLED`，`meta.capabilities.auth.capture.mcp=false`）、浏览器扩展抓取（仅 cdp）、手动刷新 setup 策略（每次运行自动重跑）。
 过期策略：`PW_AUTH_EXPIRY_POLICY` 默认 `block`（建 run 时 422 拒绝过期档案）；设为 `warn` 则放行，并在运行诊断里写一条中文警告。
 刷新行为：`local-browser` 的「连接本机浏览器（重新抓取）」是**原地覆盖**同一份档案（档案数不增长，id 不变）。
 
@@ -567,4 +570,3 @@ A：默认 `<repo>/.data/`（`PW_DATA_DIR` 可改），含 `pw-auto.db`（运行
 - 时间字符串会做**日期真实性**校验：`0000-02-29` 合法（0000 能被 400 整除）、`1900-02-29` 与 `0100-02-29` 非法、`0000-02-30` 非法 —— 不会被「两位年」映射糊过去。
 - **每个动作只收自己的字段**：给 `clockResume` 传 `ms` 会直接 `422 INVALID_STEP`（「该动作没有这个参数，传了不会生效」），不会被静默忽略。
 - 时钟是**用例内**生效：装好后本用例后续步骤都在仿真时间里跑，跨用例不共享。
-

@@ -279,7 +279,10 @@ describe('对齐门禁的判定（plan §7 / §12 第 6 条）', () => {
   });
 
   it('错误码 PARITY_EQUIVALENCE_INVALID 追加在末尾且映射 422', () => {
-    expect(ERROR_CODES[ERROR_CODES.length - 1]).toBe('PARITY_EQUIVALENCE_INVALID');
+    // v5：其后只允许追加 sessionStorage sidecar 的 3 个码（只增不改；PARITY 仍是 P0-5 段末位）
+    expect(ERROR_CODES).toContain('PARITY_EQUIVALENCE_INVALID');
+    expect(ERROR_CODES.indexOf('PARITY_EQUIVALENCE_INVALID')).toBeLessThan(ERROR_CODES.indexOf('AUTH_SESSION_SEED_INVALID'));
+    expect(ERROR_CODES.slice(-3)).toEqual(['AUTH_SESSION_SEED_INVALID', 'AUTH_SESSION_STORAGE_EMPTY', 'AUTH_SESSION_ORIGIN_MISMATCH']);
     expect(ERROR_HTTP_STATUS.PARITY_EQUIVALENCE_INVALID).toBe(422);
     expect(PARITY_EQUIVALENCE_INVALID_MESSAGE).toContain('可声明化覆盖率');
   });

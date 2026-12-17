@@ -30,7 +30,25 @@ export function registerAuthRoutes(router: Router, services: AppServices): void 
   router.post(
     '/api/v1/auth/profiles',
     async (ctx) => {
-      const body = await ctx.json<UploadAuthProfileRequest>(uploadAuthProfileRequestSchema);
+      let body: UploadAuthProfileRequest;
+      try {
+        body = await ctx.json<UploadAuthProfileRequest>(uploadAuthProfileRequestSchema);
+      } catch (error) {
+        // v5：sidecar 入参非法 → AUTH_SESSION_SEED_INVALID（用户可纠正，契约 §3.6），
+        // 其余字段问题仍是 VALIDATION_FAILED（不改变既有语义）。
+        if (
+          error instanceof AppError &&
+          error.code === 'VALIDATION_FAILED' &&
+          (error.details ?? []).some((detail) => detail.path.startsWith('sessionStorage'))
+        ) {
+          throw new AppError(
+            'AUTH_SESSION_SEED_INVALID',
+            'sessionStorage 侧路种子不合法：' + (error.details?.[0]?.message ?? '格式不正确'),
+            error.details,
+          );
+        }
+        throw error;
+      }
       sendData(ctx.res, 201, services.auth.upload(body, ctx.actor), ctx.requestId);
     },
     { bodyLimitBytes: AUTH_LIMITS.maxBytes },

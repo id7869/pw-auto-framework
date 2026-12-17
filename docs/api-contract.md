@@ -1,7 +1,7 @@
 # API 契约（阶段一 P0 增补 + 阶段二 P1 增量）
 
 > **权威来源**：`packages/contracts/src/*.ts` 的 zod schema 是唯一权威；本文只解释**语义、门禁口径与已知偏差**，字段形状以 schema 为准。
-> **基线**：v2（P0 起点 HEAD `dad5e68`）。两轮都**只增不改**：新增字段全部可选，旧请求一个字都不用改；错误码只允许追加（当前 **58 项**）。
+> **基线**：v2（P0 起点 HEAD `dad5e68`）。各轮都**只增不改**：新增字段全部可选，旧请求一个字都不用改；错误码只允许追加（当前 **66 项**，见 §8）。
 > **关联文档**：方案见 [OPTIMIZATION_PLAN.md](OPTIMIZATION_PLAN.md)；逐文件交付见 [p0-delivery.md](p0-delivery.md) 与 [p1-delivery.md](p1-delivery.md)；验证取证见 [verification/p0-verification.md](verification/p0-verification.md) 与 [verification/p1-verification.md](verification/p1-verification.md)。
 
 ---
@@ -161,7 +161,7 @@
 | B5 | §4.4「逐文件登记新增/变更/删除」 | **removed 刻意收窄**（见 §6.1） | 部分真实删除查不到，换取不误报 |
 | B7 | `case.structureBaseline` | ✅ 已接（P1 §4.9）：只消费**存在且未过期**的事实；取不到时把**可读理由**进运行诊断（不静默跳过） | 「开了却没生效」变成可查，而不是假象 |
 | B8 | `runOptions.selection.mode='changed'` | ✅ 已接，但**语义已替换**：框架级**用例快照**比较，不是官方文件级 | 见 §10.2「用例级 vs 官方文件级」；t4 的 changed 用例属**语义替换**而非删测试 |
-| N1 | `NOT_A_GIT_WORKTREE`（§8） | **错误码与文案保留，api 已无构造点** | changed 改框架级语义后不再需要它；只在「批模式恢复官方 git 语义」时才会重新产生。契约与测试仍锁定该码（58 项计数 + 文案须提示可退回 lastFailed） |
+| N1 | `NOT_A_GIT_WORKTREE`（§8） | **错误码与文案保留，api 已无构造点** | changed 改框架级语义后不再需要它；只在「批模式恢复官方 git 语义」时才会重新产生。契约与测试仍锁定该码（66 项计数 + 文案须提示可退回 lastFailed） |
 | N2 | Fact Base 的 `FactView` / `PutFactResult` | **api-local 形状**（`services/facts.ts` 导出），未进 `packages/contracts` | 前端要按 api 形状写分支；契约同步列为后续项（p1-delivery 遗留项 L1） |
 | N3 | `superseded.reason = CONTENT_CHANGED` | **api-local 取值**（与 `DOM_SIGNATURE_CHANGED` 并列） | 前端需按取值分支；不是 `ERROR_CODES` 里的码 |
 | N4 | `elementScreenshot.fullPage` | **声明但忽略**（动作元数据有该字段，运行时不用） | 传了不生效；与 §3.2 的「传了不生效就拒」纪律不一致，登记待统一（L2） |
@@ -170,9 +170,9 @@
 
 ---
 
-## 8. 错误码目录（`ERROR_CODES`，58 项）
+## 8. 错误码目录（`ERROR_CODES`，66 项）
 
-> 纪律：**只允许追加，禁止改名/删除**（下游按名字断言）。`ERROR_HTTP_STATUS` 必须与 `ERROR_CODES` **一一对应**：单测锁定 `ERROR_CODES.length === 58` 且 `Object.keys(ERROR_HTTP_STATUS).sort() === [...ERROR_CODES].sort()`。
+> 纪律：**只允许追加，禁止改名/删除**（下游按名字断言）。`ERROR_HTTP_STATUS` 必须与 `ERROR_CODES` **一一对应**：单测锁定 `ERROR_CODES.length === 66` 且 `Object.keys(ERROR_HTTP_STATUS).sort() === [...ERROR_CODES].sort()`。
 
 | 错误码 | HTTP | 触发 |
 |---|---|---|
@@ -234,6 +234,14 @@
 | `SEMANTIC_IN_USE` | 409 | 语义仍被引用 |
 | `SERIAL_CONFLICT` | 422 | serial 用例与 `retries/workers/repeatEach` 冲突（含用例级 `config.*`） |
 | `NOT_A_GIT_WORKTREE` | 422 | 规格目录不在 git 工作树内 → 官方 `--only-changed` 不可用（**P1 追加，api 当前无构造点**，见 §8.1） |
+| `EVIDENCE_GATE_UNMET` | 422 | 结论与机器证据不匹配（证据门 E1–E4 未满足） |
+| `HEAL_ESCALATION_REQUIRED` | 409 | 同断言同通道连续失败，必须升通道 |
+| `CHANNEL_EXHAUSTED` | 409 | 通道阶梯到末端仍失败，预算冻结 |
+| `PREFLIGHT_FAILED` | 422 | 预检红灯（环境/装配前提不满足，未创建 run） |
+| `PARITY_EQUIVALENCE_INVALID` | 422 | 对齐门禁未通过（归类率/可声明化覆盖率） |
+| `AUTH_SESSION_SEED_INVALID` | 422 | sessionStorage 侧路种子损坏/超限/非法 origin：upload 入口拒绝；运行与状态场景降级为带码前缀的告警文本（不阻断） |
+| `AUTH_SESSION_STORAGE_EMPTY` | 409（占位，从不产生响应） | 采集成功但没有任何 sessionStorage 项（warning 级，只作告警前缀） |
+| `AUTH_SESSION_ORIGIN_MISMATCH` | 409（占位，从不产生响应） | 种子 origins 与被测系统域名无交集（不注入；warning 级，只作告警前缀） |
 
 ### 8.1 P1 新增：`NOT_A_GIT_WORKTREE`
 
@@ -384,6 +392,34 @@
 | `STEP_ACTIONS` | `clockInstall/clockFastForward/clockRunFor/clockPauseAt/clockResume`（动作表 **78** 项） | 新增动作；parity 报表已重算 |
 | `artifact` kinds | `evidence-bundle`、`merged-html-report`、`aria-failure` | 只增不改 |
 | `run` / `runItem` | `diagnosis`、`run.shards[]`、`run.mergedPartial` | 只增不改 |
-| `ERROR_CODES` | 56 → **58**（`SERIAL_CONFLICT`、`NOT_A_GIT_WORKTREE`） | 只追加，禁改名 |
+| `ERROR_CODES` | 56 → **66**（`SERIAL_CONFLICT`、`NOT_A_GIT_WORKTREE`、P0-3/P0-4/P1-3/P0-5 五项、sessionStorage 三项） | 只追加，禁改名 |
 
 > parity 门禁提醒：新增动作必须同步 `packages/contracts/src/parity.ts` 显式映射，否则 `gen-parity-report.mjs --check` 会以退出码 1 拦住（这是好事）。
+
+---
+
+## 16. v5 增量：sessionStorage 侧路种子（P1 + P2）
+
+> 设计：[DESIGN_SESSION_STORAGE_AUTH.md](DESIGN_SESSION_STORAGE_AUTH.md)；实施契约：[SESSION_STORAGE_AUTH_CONTRACT.md](SESSION_STORAGE_AUTH_CONTRACT.md)；
+> 运维口径与限制：[AUTH.md §13](AUTH.md)。**全部只增可选字段**，旧档案/旧请求/旧响应零改动；`value` 只存在于 sidecar 文件里，API 只回元数据。
+
+### 16.1 字段增量
+
+| 资源 / Schema | 新增字段 | 说明 |
+|---|---|---|
+| `authProfileSummary`（`GET /auth/profiles`、`/auth/profiles/{id}`、上传/抓取响应） | `hasSessionStorage?: boolean`、`sessionStorageOrigins?: string[]`、`sessionStorageBytes?: number`、`sessionStorageCapturedAt?: string \| null` | 服务端恒填；`cli`/`mcp` 来源固定 `false/[]/0/null`。旧档案（无新列）读出同为默认值 |
+| `authSettings` / `putAuthSettingsRequest`（`GET/PUT /systems/{id}/auth`） | `injectSessionStorage?: 'auto' \| 'off'` | 默认 `auto`；`off` = 该系统业务 run 一律不注入（仍采集/展示）。全局总闸 `PW_AUTH_SESSION_STORAGE=0` |
+| `authStatusResponse`（`GET /auth/status?systemId=`） | `sessionStorage?: { present: boolean; origins: string[]; capturedAt: string \| null } \| null`、`sessionStorageNotice?: string \| null` | 只补元数据，**不改变 `status` 状态机**（仍只看 storageState / 档案 `expiresAt`）；notice ≤500 字，承载 `AUTH_SESSION_*` 降级文案 |
+| `uploadAuthProfileRequest`（`POST /auth/profiles`） | `sessionStorage?: { format?, capturedAt?, origins }` | 可选；**不接受 `source`**（服务端强制 `upload`）；非法 → 422 `AUTH_SESSION_SEED_INVALID` |
+| `runAuthSnapshot`（`Run.auth` / `Run.authCases[].plan`） | `sessionStorageInjected?: boolean` | 本次运行是否真的把 sidecar 交给了引擎（落 `runs.session_storage_injected`；`NULL` = 未记录） |
+| `verifyAuthProfileResponse`（`POST /auth/profiles/{id}/verify`） | `sessionSeedApplied?: boolean` | 校验时是否成功注册了 seed init script |
+
+### 16.2 侧路种子文件（不是 API 资源）
+
+路径由 `statePath` 派生（`sessionSeedPathFor`）：去掉尾部 `.json` 再拼 `.session.json`，与 storageState 同目录同基名。
+结构 `{ format: 'pw-auto-session-storage/1', capturedAt, source: 'setup'|'cdp'|'upload', origins: [{ origin, items: [{ name, value }] }] }`；
+上限：文件 ≤ 1 MiB、origins ≤ 50、每 origin items ≤ 200、`name` ≤ 256、`value` ≤ 65536（64 KiB；t11 由 8192 提升，见 `docs/SESSION_STORAGE_AUTH_CONTRACT.md` §9-D17）、origin 必须可归一为 http/https 源。
+
+### 16.3 新增错误码（3 项，总数 63 → 66）
+
+见 §8 表末三行：`AUTH_SESSION_SEED_INVALID`(422，upload 阻断)、`AUTH_SESSION_STORAGE_EMPTY` / `AUTH_SESSION_ORIGIN_MISMATCH`（warning 级，只作告警前缀，从不抛 `AppError`）。

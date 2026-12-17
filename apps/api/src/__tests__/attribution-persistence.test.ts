@@ -122,12 +122,12 @@ describe('迁移 v12：归因列只追加', () => {
   it('空库 migrate() 后版本到 12，且两张表都有 attribution_json', () => {
     const db = openDb();
     migrate(db);
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
     expect(columnNames(db, 'runs')).toContain('attribution_json');
     expect(columnNames(db, 'run_items')).toContain('attribution_json');
     // 幂等：再跑一遍不报错、版本不变
     migrate(db);
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
   });
 
   it('v11 老库升级：既有行（没有该列）保持 NULL，回读不报错且不发射 attribution', () => {
@@ -150,7 +150,7 @@ describe('迁移 v12：归因列只追加', () => {
 
     migrate(db);
 
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
     expect(columnNames(db, 'run_items')).toContain('attribution_json');
     expect(
       all<{ n: number | null }>(db, "SELECT attribution_json AS n FROM run_items WHERE run_id = 'run_legacy_000001'")[0]?.n,

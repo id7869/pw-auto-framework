@@ -34,6 +34,8 @@ import { AutomationError, toAutomationError } from '../errors.ts';
 import { AUTH_SETUP_FILE_NAME } from '../auth/setupSpec.ts';
 import { checkStorageStateFile, redactAbsolutePaths, sanitizeStorageStateFailures } from '../auth/storageState.ts';
 import { writeSetupLog } from '../auth/setupLog.ts';
+import { readSessionSeed, sessionSeedPathFor } from '../auth/sessionSeed.ts';
+import { AUTH_SESSION_STORAGE_EMPTY_MESSAGE } from '@pw-auto/contracts';
 import { compileCaseSnapshot } from '../compiler/specCompiler.ts';
 import {
   EXPECTED_PLAYWRIGHT_VERSION,
@@ -223,6 +225,8 @@ export interface AuthSetupRunRequest {
   setupSource: string;
   /** 绝对路径：预登录产出的 storageState 文件 */
   statePath: string;
+  /** v5：sidecar 输出绝对路径（缺省 = sessionSeedPathFor(statePath)） */
+  sessionStoragePath?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -237,6 +241,10 @@ export interface AuthSetupRunResult {
   stdout: string;
   stderr: string;
   durationMs: number;
+  /** v5：sidecar 采集结果（missing/invalid/未配置 → null） */
+  sessionStorage: { path: string; bytes: number; origins: string[] } | null;
+  /** v5：告警（AUTH_SESSION_* 前缀；不含 value/绝对路径） */
+  warnings: string[];
   error?: { code: string; message: string };
 }
 
@@ -463,6 +471,13 @@ export class PlaywrightTestRunner {
       const check = await checkStorageStateFile(options.auth.statePath);
       if (!check.ok) return buildError('AUTH_PROFILE_UNAVAILABLE', check.message);
     }
+    // v5：sidecar 预检——可读才交给编译器发射 seed fixture；不可读/非法按无种子继续并留下带码前缀的告警
+    let sessionSeedPath: string | null = null;
+    if (options.auth?.sessionStoragePath !== undefined) {
+      const seed = await readSessionSeed(options.auth.sessionStoragePath);
+      if (seed.ok) sessionSeedPath = options.auth.sessionStoragePath;
+      else warnings.push('AUTH_SESSION_SEED_INVALID：' + seed.message + '（按无种子继续）');
+    }
 
     if (ctx.signal.aborted) {
       return this.buildResult({
@@ -517,7 +532,10 @@ export class PlaywrightTestRunner {
       // 1) 编译（纯内存） → 2) 落盘 spec/config
       // v3：证据包 fixture 由编译器内联到业务规格（失败用例才采集；code 模式/setup 不注入）
       ctx.onPhase('compile');
-      const compiled = await compileCaseSnapshot(request.caseSnapshot, { evidence: options.evidence });
+      const compiled = await compileCaseSnapshot(request.caseSnapshot, {
+        evidence: options.evidence,
+        ...(sessionSeedPath === null ? {} : { authSessionSeedPath: sessionSeedPath }),
+      });
       if (!compiled.ok || compiled.specSource === null || compiled.specFileName === null) {
         const first = compiled.errors[0];
         return buildError(first?.code ?? 'INVALID_STEP', first?.message ?? '用例编译失败', {
@@ -879,6 +897,14 @@ export class PlaywrightTestRunner {
     const specPath = path.join(setupDir, AUTH_SETUP_FILE_NAME);
     const configPath = path.join(workspaceDir, 'auth-setup.config.ts');
     const timeoutMs = request.timeoutMs ?? 120_000;
+    const warnings: string[] = [];
+    let sessionSeedPath: string | null = null;
+    try {
+      sessionSeedPath =
+        request.sessionStoragePath === undefined ? sessionSeedPathFor(statePath) : path.resolve(request.sessionStoragePath);
+    } catch {
+      sessionSeedPath = null;
+    }
 
     const fail = (
       code: string,
@@ -894,23 +920,30 @@ export class PlaywrightTestRunner {
       stdout: extra.stdout ?? '',
       stderr: extra.stderr ?? '',
       durationMs: Date.now() - startedAt,
+      sessionStorage: null,
+      warnings: [...warnings],
       error: { code, message },
     });
 
     try {
       if (!path.isAbsolute(request.workspaceDir)) return fail('VALIDATION_FAILED', 'workspaceDir 必须是绝对路径');
       if (!path.isAbsolute(request.statePath)) return fail('VALIDATION_FAILED', 'statePath 必须是绝对路径');
+      if (request.sessionStoragePath !== undefined && !path.isAbsolute(request.sessionStoragePath)) {
+        return fail('VALIDATION_FAILED', 'sessionStoragePath 必须是绝对路径');
+      }
+      if (sessionSeedPath === null) sessionSeedPath = sessionSeedPathFor(statePath);
       if (request.setupSource.trim() === '') {
         return fail('AUTH_SETUP_FAILED', '登录态预登录失败：auth.setup.ts 源码为空');
       }
       await fs.mkdir(setupDir, { recursive: true });
       // 先删旧存档：否则“setup 没写盘”会被上一次的旧文件掩盖成假成功
       await fs.rm(statePath, { force: true });
+      // v5：同时删旧 sidecar（同理：防旧文件掩盖假成功；空采集也会落 origins: [] 文件）
+      await fs.rm(sessionSeedPath, { force: true });
       await fs.writeFile(specPath, request.setupSource, 'utf8');
       const generated = buildAuthSetupConfig({ workspaceDir, setupDir, reportPath });
       await fs.writeFile(generated.configPath, generated.content, 'utf8');
 
-      const warnings: string[] = [];
       await this.ensurePlaywrightResolvable(workspaceDir, warnings);
       const cliPath = await this.resolveCliPath();
       const result = await runProcess(
@@ -962,6 +995,15 @@ export class PlaywrightTestRunner {
           stderr,
         });
       }
+      // v5：校验新产出的 sidecar（missing/invalid 不失败，只告警；空采集给 EMPTY 警告）
+      let sessionStorage: AuthSetupRunResult['sessionStorage'] = null;
+      const seed = await readSessionSeed(sessionSeedPath);
+      if (seed.ok) {
+        sessionStorage = { path: sessionSeedPath, bytes: seed.sizeBytes, origins: seed.seed.origins.map((entry) => entry.origin) };
+        if (seed.seed.origins.length === 0) warnings.push(AUTH_SESSION_STORAGE_EMPTY_MESSAGE);
+      } else if (seed.reason === 'invalid') {
+        warnings.push('AUTH_SESSION_SEED_INVALID：' + seed.message + '；按无种子继续');
+      }
       return {
         ok: true,
         exitCode: result.exitCode,
@@ -972,6 +1014,8 @@ export class PlaywrightTestRunner {
         stdout,
         stderr,
         durationMs: Date.now() - startedAt,
+        sessionStorage,
+        warnings: [...warnings],
       };
     } catch (error) {
       return fail('AUTH_SETUP_FAILED', redactAbsolutePaths(toAutomationError(error).message));

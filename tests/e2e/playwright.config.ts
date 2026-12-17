@@ -24,6 +24,7 @@ import {
   PLANTED_SECRET_NAME,
   PLANTED_SECRET_VALUE,
   REPO_ROOT,
+  SESSION_TOKEN,
   TMP_DIR,
   WEB_PORT,
   WORK_DIR,
@@ -85,7 +86,7 @@ export default defineConfig({
       stdout: 'pipe',
       stderr: 'pipe',
       // v4：登录态哨兵值由本进程唯一决定，fixture 与断言共用同一份
-      env: { PW_E2E_AUTH_COOKIE: AUTH_COOKIE_VALUE },
+      env: { PW_E2E_AUTH_COOKIE: AUTH_COOKIE_VALUE, PW_E2E_SESSION_TOKEN: SESSION_TOKEN },
     },
     {
       // 2) 后端 API：源码直跑（Node 24 类型剥离），数据目录在系统临时目录

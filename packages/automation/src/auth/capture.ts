@@ -10,9 +10,15 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { authSourceAllowsIndexedDB, type AuthCaptureMethod } from '@pw-auto/contracts';
+import { authSourceAllowsIndexedDB, matchesSystemDomain, type AuthCaptureMethod } from '@pw-auto/contracts';
 import { AutomationError, isAutomationError } from '../errors.ts';
-import { resolvePlaywrightApi } from '../playwrightCli.ts';
+import { resolvePlaywrightApi, type PlaywrightApi } from '../playwrightCli.ts';
+import {
+  buildSessionSeedFromOrigins,
+  readSessionSeed,
+  writeSessionSeed,
+  type SessionSeedOrigin,
+} from './sessionSeed.ts';
 import { redactAbsolutePaths, requireStorageStateFile } from './storageState.ts';
 
 export interface CaptureCapability {
@@ -37,12 +43,109 @@ export interface CaptureFromCdpOptions {
   outPath: string;
   /** 是否抓 IndexedDB（默认 true；契约值由 clampIndexedDB 夹紧） */
   indexedDB?: boolean;
+  /** v5：sidecar 输出绝对路径（缺省 = 不采集，行为与今天一致） */
+  sessionStoragePath?: string;
+  /** v5：采集白名单（= system.domains）；缺省/空 = 不过滤 */
+  allowedDomains?: string[];
+  /** 测试注入：替换官方 Playwright 运行时（缺省 = resolvePlaywrightApi()） */
+  api?: PlaywrightApi;
 }
 
 export interface CaptureFromCdpResult {
   outPath: string;
   bytes: number;
   indexedDB: boolean;
+  /** v5：未配置 sessionStoragePath 时为 null */
+  sessionStorage: { outPath: string; bytes: number; origins: string[] } | null;
+}
+
+/** v5：可采集 sessionStorage 的 page 形状（便于单测注入假 page） */
+export interface SessionStoragePageLike {
+  url(): string;
+  isClosed(): boolean;
+  sessionStorage: { items(): Promise<{ name: string; value: string }[]> };
+}
+
+/**
+ * v5：从 BrowserContext 采集 sessionStorage（setup 采集段与 CDP 共用同一规则的自动化侧实现）。
+ *
+ * 规则（契约 §2.5）：跳过已关闭 / about:blank / 非 http(s) page；allowedDomains 非空时 host 必须命中
+ * （复用 contracts 的 matchesSystemDomain）；同一 origin 只取首个 items 非空的 page；读取抛错跳过；
+ * 返回按 origin 字典序升序（不写盘、不抛）。
+ */
+export async function collectSessionStorageFromContext(
+  context: { pages(): SessionStoragePageLike[] },
+  options: { allowedDomains?: readonly string[] },
+): Promise<SessionSeedOrigin[]> {
+  const allowedDomains = options.allowedDomains ?? [];
+  const collected: SessionSeedOrigin[] = [];
+  for (const page of context.pages()) {
+    let closed = true;
+    try {
+      closed = page.isClosed();
+    } catch {
+      closed = true;
+    }
+    if (closed) continue;
+    let url = '';
+    try {
+      url = page.url();
+    } catch {
+      continue;
+    }
+    if (url === '' || url === 'about:blank') continue;
+    let origin = '';
+    let host = '';
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      origin = parsed.origin;
+      host = parsed.host.toLowerCase();
+    } catch {
+      continue;
+    }
+    if (allowedDomains.length > 0 && !allowedDomains.some((domain) => matchesSystemDomain(domain, host))) continue;
+    if (collected.some((entry) => entry.origin === origin)) continue;
+    try {
+      const items = await page.sessionStorage.items();
+      if (!Array.isArray(items) || items.length === 0) continue;
+      collected.push({ origin, items: items.map((item) => ({ name: item.name, value: item.value })) });
+    } catch {
+      continue;
+    }
+  }
+  collected.sort((a, b) => (a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : 0));
+  return collected;
+}
+
+/**
+ * v5：注册 sidecar 为 context 级 init script（origin 守卫 + try/catch）。
+ * 与生成的业务 spec 中的注入脚本同一语义；verify 与 CDP 采集共用。
+ */
+export interface SessionSeedInitContext {
+  addInitScript(
+    script: (arg: { target: string; entries: { name: string; value: string }[] }) => void,
+    arg: { target: string; entries: { name: string; value: string }[] },
+  ): Promise<unknown>;
+}
+
+export async function registerSessionSeedInitScripts(
+  context: SessionSeedInitContext,
+  origins: readonly SessionSeedOrigin[],
+): Promise<void> {
+  for (const origin of origins) {
+    await context.addInitScript(({ target, entries }) => {
+      try {
+        const loc = (globalThis as { location?: { origin?: string } }).location;
+        if (loc === undefined || loc.origin !== target) return;
+        const storage = (globalThis as { sessionStorage?: { setItem(name: string, value: string): void } }).sessionStorage;
+        if (storage === undefined) return;
+        for (const entry of entries) storage.setItem(entry.name, entry.value);
+      } catch {
+        // 不可访问 sessionStorage 的上下文（沙箱 iframe 等）静默跳过
+      }
+    }, { target: origin.origin, entries: origin.items });
+  }
 }
 
 function messageOf(error: unknown): string {
@@ -60,8 +163,12 @@ export async function captureStorageStateFromCdp(options: CaptureFromCdpOptions)
   if (!path.isAbsolute(options.outPath)) {
     throw new AutomationError('VALIDATION_FAILED', '存档输出路径必须是绝对路径：' + options.outPath);
   }
+  const sessionStoragePath = options.sessionStoragePath;
+  if (sessionStoragePath !== undefined && !path.isAbsolute(sessionStoragePath)) {
+    throw new AutomationError('VALIDATION_FAILED', 'sessionStorage 种子输出路径必须是绝对路径：' + sessionStoragePath);
+  }
   const indexedDB = clampIndexedDB('cdp', options.indexedDB !== false);
-  const { api } = resolvePlaywrightApi();
+  const api = options.api ?? resolvePlaywrightApi().api;
   let browser;
   try {
     browser = await api.chromium.connectOverCDP(endpoint);
@@ -80,7 +187,18 @@ export async function captureStorageStateFromCdp(options: CaptureFromCdpOptions)
     await fs.mkdir(path.dirname(options.outPath), { recursive: true });
     await context.storageState({ path: options.outPath, indexedDB });
     const stat = await fs.stat(options.outPath);
-    return { outPath: options.outPath, bytes: stat.size, indexedDB };
+    let sessionStorage: CaptureFromCdpResult['sessionStorage'] = null;
+    if (sessionStoragePath !== undefined) {
+      // v5：CDP 抓取与 refresh 共用本函数 → refresh 自动带上 sidecar
+      const collected = await collectSessionStorageFromContext(
+        context as unknown as { pages(): SessionStoragePageLike[] },
+        options.allowedDomains === undefined ? {} : { allowedDomains: options.allowedDomains },
+      );
+      const built = buildSessionSeedFromOrigins({ source: 'cdp', origins: collected });
+      const written = await writeSessionSeed({ path: sessionStoragePath, seed: built.seed });
+      sessionStorage = { outPath: sessionStoragePath, bytes: written.bytes, origins: written.origins };
+    }
+    return { outPath: options.outPath, bytes: stat.size, indexedDB, sessionStorage };
   } catch (error) {
     if (isAutomationError(error)) throw error;
     throw new AutomationError('AUTH_CAPTURE_FAILED', '抓取登录态失败：' + redactAbsolutePaths(messageOf(error)), {
@@ -113,6 +231,10 @@ export interface VerifyStorageStateOptions {
   /** 官方 channel（默认使用随包 chromium） */
   channel?: 'chrome' | 'msedge';
   timeoutMs?: number;
+  /** v5：sidecar 路径（存在则注册 addInitScript；缺省 = 不注册，行为与今天一致） */
+  sessionStoragePath?: string;
+  /** 测试注入：替换官方 Playwright 运行时（缺省 = resolvePlaywrightApi()） */
+  api?: PlaywrightApi;
 }
 
 export interface VerifyStorageStateResult {
@@ -121,13 +243,17 @@ export interface VerifyStorageStateResult {
   finalUrl: string;
   redirectedToLogin: boolean;
   reason: string | null;
+  /** v5：是否成功注册 seed init script */
+  sessionSeedApplied: boolean;
+  /** v5：seed 不可用时的中文原因（不含 value/绝对路径）；可用或未配置时为 null */
+  sessionSeedWarning: string | null;
 }
 
 /** 用存档打开目标地址，判定是否被重定向到登录页（校验登录态是否仍然有效） */
 export async function verifyStorageState(options: VerifyStorageStateOptions): Promise<VerifyStorageStateResult> {
   await requireStorageStateFile(options.statePath);
   if (options.url.trim() === '') throw new AutomationError('VALIDATION_FAILED', 'verifyUrl 不能为空');
-  const { api } = resolvePlaywrightApi();
+  const api = options.api ?? resolvePlaywrightApi().api;
   let browser;
   try {
     browser = await api.chromium.launch({
@@ -142,6 +268,18 @@ export async function verifyStorageState(options: VerifyStorageStateOptions): Pr
   try {
     const context = await browser.newContext({ storageState: options.statePath });
     try {
+      // v5：对 sessionStorage-only 站点，不注册 seed 就会永远误判「被重定向到登录页」
+      let sessionSeedApplied = false;
+      let sessionSeedWarning: string | null = null;
+      if (options.sessionStoragePath !== undefined && options.sessionStoragePath !== '') {
+        const checked = await readSessionSeed(options.sessionStoragePath);
+        if (checked.ok) {
+          await registerSessionSeedInitScripts(context as unknown as SessionSeedInitContext, checked.seed.origins);
+          sessionSeedApplied = true;
+        } else {
+          sessionSeedWarning = 'AUTH_SESSION_SEED_INVALID：' + checked.message + '；按无种子继续';
+        }
+      }
       const page = await context.newPage();
       await page.goto(options.url, { waitUntil: 'domcontentloaded', timeout: options.timeoutMs ?? 20_000 });
       const finalUrl = page.url();
@@ -151,6 +289,8 @@ export async function verifyStorageState(options: VerifyStorageStateOptions): Pr
         finalUrl,
         redirectedToLogin,
         reason: redirectedToLogin ? '被重定向到登录页（登录态已失效）' : null,
+        sessionSeedApplied,
+        sessionSeedWarning,
       };
     } finally {
       await context.close().catch(() => undefined);

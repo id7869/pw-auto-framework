@@ -14,7 +14,7 @@
 | **MCP 抓取** | ❌ **未实现** | `POST /api/v1/auth/profiles/capture` 传 `method:"mcp"` 返回 **403 `CAPABILITY_DISABLED`**；`GET /api/v1/meta` 的 `capabilities.auth.capture.mcp = false` |
 | **浏览器扩展抓取（extension）** | ❌ **未接** | 仅 `cdp` 通道可用；合同里的 `localSource:"extension"` 目前只是可存储的枚举值，不改变抓取实现 |
 | **手动刷新 setup 策略** | ❌ 不支持 | `POST /systems/:id/auth/refresh` 仅对 `local-browser` 生效，否则 403；`setup` 由**每次运行时自动重跑** |
-| **sessionStorage 承载 token 的站点** | ❌ 不支持 | 官方 `storageState` 只覆盖 cookies + localStorage（+ 可选 IndexedDB）；请改用 **setup 策略**（真登录跑一遍） |
+| **sessionStorage 承载 token 的站点** | ✅ 支持（v5 侧路种子） | `setup` / `local-browser` 采集 sessionStorage 侧路种子（sidecar：`<statePath 去 .json>.session.json`），业务 spec 编译期自动注入 `context.addInitScript`；**`cli` 通道不产 sidecar**（官方 `state-save` 无 sessionStorage）；详见 §13 |
 | **`PW_AUTH_EXPIRY_POLICY`** | ✅ 已生效 | `block`（默认）：过期即 422 `AUTH_PROFILE_EXPIRED`；`warn`：预检**放行**并在 run 的 `diagnostics.warnings` 写一条中文警告 |
 | **跨进程 profile 独占锁** | ⚠️ 仅进程内串行 | 并发运行共享同一存档文件（只读，安全）；同一档案的刷新在**进程内**串行，并用「临时文件 + rename」**原子原地覆盖**（不再新建档案）；多进程同时刷新同一档案仍无文件锁 |
 
@@ -119,10 +119,15 @@
 
 ## 7. 安全与限制
 
-- **只回元数据**：档案响应只含 `id/name/source/savedAt/expiresAt/sizeBytes/sha256/domains/origins/hasIndexedDB/verifiedAt/verifyUrl`；**绝不回** cookie 值、localStorage 内容、存档文件内容、相对/绝对路径。A19-8 用例对 run 详情、items、artifacts 内容、profiles、systems 做全量哨兵 grep。
+- **只回元数据**：档案响应只含 `id/name/source/savedAt/expiresAt/sizeBytes/sha256/domains/origins/hasIndexedDB/verifiedAt/verifyUrl`（v5 增 `hasSessionStorage/sessionStorageOrigins/sessionStorageBytes/sessionStorageCapturedAt`）；**绝不回** cookie 值、localStorage 内容、sessionStorage 值、存档文件内容、相对/绝对路径。A19-8 用例对 run 详情、items、artifacts 内容、profiles、systems 做全量哨兵 grep。
 - **错误脱敏**：官方 `Error reading storage state from C:\...\state.json` 会被识别并**替换成中文文案**（只保留文件名）；setup 失败摘要同样抹掉绝对路径。
 - **不做鉴权**：平台仅限本机 `127.0.0.1`（见 README 的安全边界），因此任何登录态都等价于「本机操作者自己的登录态」。
-- **sessionStorage 不支持**：见 §0；请用 setup 策略。
+- **sessionStorage 由「侧路种子（sidecar）」承载**（见 §13）：官方 `storageState` 不含 sessionStorage，框架另存一份同目录同基名的 `.session.json`，业务 spec 运行时按 origin 注入。三条限制：
+  1. **只采登录结束时仍打开的 page**——登录配方应停在已登录页面；弹窗登录后立即关闭的场景可能采不到；
+  2. **sessionStorage 是标签页级语义**——种子只代表登录那一刻的值，应用后续自己轮换的值不受影响（init script 只在文档脚本执行前写入一次）；
+  3. **`cli` 通道不产 sidecar**（`hasSessionStorage=false`），`code` 模式 spec 不注入（P1 不覆盖）。
+
+  注入开关：系统设置 `injectSessionStorage:"auto"|"off"`（默认 `auto`）、环境变量总闸 `PW_AUTH_SESSION_STORAGE=0`（只关注入，不关采集/展示）；`PW_AUTH_ENABLED=0` 时行为完全回到 v4。
 - **无 profile 独占锁**：见 §0。
 - **过期策略**：见 §0（目前等价 block）。
 
@@ -235,3 +240,76 @@
 | 端到端登录态验收（9 场景） | `tests/e2e/specs/a19-auth.spec.ts` |
 | 单元覆盖（归属推断/继承优先级/预检错误码/body 限额/A10 键名/脱敏） | `apps/api/src/__tests__/auth-systems.test.ts`、`apps/api/src/__tests__/auth-db.test.ts` |
 | 自动化层（配置两形态、报告过滤、ENOENT 脱敏、runAuthSetup、抓取能力边界） | `packages/automation/src/__tests__/auth-*.test.ts` |
+
+---
+
+## 13. sessionStorage 侧路种子（sidecar，v5）
+
+> 实施契约：[docs/SESSION_STORAGE_AUTH_CONTRACT.md](SESSION_STORAGE_AUTH_CONTRACT.md)；设计稿：[docs/DESIGN_SESSION_STORAGE_AUTH.md](DESIGN_SESSION_STORAGE_AUTH.md)。
+
+**为什么**：官方 `context.storageState()` 只含 cookies + localStorage（+ 可选 IndexedDB），**不含 sessionStorage**；
+token 只在 sessionStorage 的站点（如 ETMS）用任何存档策略都接不住。框架给现有登录态产物配一份 sessionStorage 旁路种子，
+不动官方 storageState 格式、不新增 strategy、不碰用户 steps。
+
+**路径（由 statePath 派生，不新增配置项）**
+
+- `sessionSeedPathFor(statePath)` = 去掉尾部 `.json`（大小写不敏感）再拼 `.session.json`；
+- `setup` 策略 → `setup-<systemId>.session.json`；档案 → `<profileId>.session.json`；均与 storageState 同目录。
+
+**文件结构**（`format` 是版本闸门：不等于 `pw-auto-session-storage/1` 一律判 invalid）
+
+```jsonc
+{
+  "format": "pw-auto-session-storage/1",
+  "capturedAt": "2026-12-16T04:00:00.000Z",
+  "source": "setup",            // setup | cdp | upload（cli / mcp 无此能力）
+  "origins": [{ "origin": "http://host:8012", "items": [{ "name": "token", "value": "…" }] }]
+}
+```
+
+**上限与校验**（`SESSION_SEED_LIMITS`，契约与实现共用一份常量）：文件 ≤ 1 MiB、origins ≤ 50、每 origin items ≤ 200、
+`name` ≤ 256、`value` ≤ 65536（64 KiB；真实业务系统的用户信息/路由表常 10–30 KB，如 ETMS 的 `appUserInfo` 13322 字符、`routers` 12925 字符）、
+origin 必须可归一为 http/https 源。`origins` 写盘按字典序升序、同 origin 只出现一次；
+items 保持页面枚举顺序。校验失败 → `AUTH_SESSION_SEED_INVALID`：upload 入口 422 拒绝；运行/状态场景降级为告警文本（按无种子继续，不阻断）。
+**写读一致**：setup 采集段在落盘前按同一套上限裁剪（超长 name/value 的 item 整项丢弃并计数、items ≤ 200、origins ≤ 50、总字节 ≤ 1 MiB 时从尾部回退），
+裁剪计数以 `console.warn` 输出（只含文件名）；因此采集段写出的 sidecar 一定能被读回。
+
+**采集**
+
+| 来源 | 做法 |
+|---|---|
+| `setup`（主路径） | 生成的 `auth.setup.ts` 在 `context.storageState()` 之后追加框架生成的采集段：遍历 `context.pages()`，只保留命中 `system.domains` 的 origin，用官方 `page.sessionStorage.items()` 读全量 → 写 sidecar（0600）。每次 run 重跑登录，种子天然新鲜；`runAuthSetup` 跑前同时删除旧 sidecar，跑后校验新产出（空采集 → `origins: []` + `AUTH_SESSION_STORAGE_EMPTY` 告警，不算失败） |
+| `local-browser`（CDP） | `captureStorageStateFromCdp()` 抓完 storageState 后遍历 `context.pages()` 同规则采集并写 sidecar；`refresh(systemId)` 走同一函数并**传 `system.domains` 作为 `allowedDomains`**（只采本系统的 origin，不会把用户浏览器其它打开页的 sessionStorage 采进来）；新采集为空 → 删除旧 sidecar + 摘要 4 字段清零。**首次 `capture()` 的限制**：档案此刻尚未绑定系统、拿不到 `system.domains`，因此按「不过滤」采集——需要严格限定范围时，先建档案再设 `local-browser` 策略并用 `refresh` 重采 |
+| `upload` | `POST /api/v1/auth/profiles` 增可选 `sessionStorage: { format?, capturedAt?, origins }`（**不接受 `source`**，服务端强制 `'upload'`）；校验失败 422 `AUTH_SESSION_SEED_INVALID` |
+| `cli` / `mcp` | 不产 sidecar，`hasSessionStorage=false` |
+
+**注入（业务 steps 模式）**
+
+- `runs.ts` 的 `caseEngineOptions.auth` 增加可选 `sessionStoragePath`；`testRunner` 预检可读后作为 `authSessionSeedPath` 传给编译器；
+- 编译器在业务 spec 顶部发射一个 `auto: true` fixture（`_pwAutoAuthSeed`）：**spec 只写 sidecar 路径、不写值**，运行时 `fs.readFileSync` 后对每个 origin 调
+  `context.addInitScript(({target,entries}) => { if (location.origin !== target) return; …sessionStorage.setItem… })`（origin 守卫 + try/catch）；
+- 与证据包 fixture 合并为**同一次** `pwAutoBaseTest.extend({...})`；**无 seed 时完全不发射（零 diff）**，`playwright.config.ts` 不新增任何行；
+- 种子不可读/损坏：`console.warn('AUTH_SESSION_SEED_INVALID：…（文件名）')` 后继续 `await use()`（基础设施抖动不让业务用例假失败）；**文案只出现文件名，不含绝对路径**（与 C10 一致）；
+- 运行期闸门（api `sessionSeedGateOf`）：文件非法、origins 为空、或与 `system.domains` 无交集 → 不注入并写对应告警；
+  **`system.domains` 为空数组与「交集为空」同义**：采集侧不过滤（能采到），但闸门不注入并给 `AUTH_SESSION_ORIGIN_MISMATCH`，`status` 视图给出同一条 notice（`sessionStorageNotice`）；
+  系统设置 `injectSessionStorage='off'` 或 `PW_AUTH_SESSION_STORAGE=0` → 不注入（采集/展示仍工作）；`setup` 项目的 spec 不注入；`code` 模式不发射、不告警。
+
+**校验（verify）**：`verifyStorageState` 存在 sidecar 时在 `newPage()` 之前把种子注册为 context 级 init script；响应带可选 `sessionSeedApplied`。
+
+**状态与摘要（只回元数据，绝不回 value）**
+
+| Schema | 新增可选字段 |
+|---|---|
+| `authProfileSummary` | `hasSessionStorage`、`sessionStorageOrigins`、`sessionStorageBytes`、`sessionStorageCapturedAt`（服务端恒填，旧档案为 `false/[]/0/null`；sha256 只进审计） |
+| `authSettings` / `putAuthSettingsRequest` | `injectSessionStorage: 'auto' \\| 'off'`（默认 `auto`） |
+| `authStatusResponse` | `sessionStorage: { present, origins, capturedAt } \\| null`、`sessionStorageNotice: string \\| null`（**不改状态机**：`status` 仍只看 storageState / 档案 `expiresAt`） |
+| `runAuthSnapshot` | `sessionStorageInjected?: boolean`（本次运行是否真的把 sidecar 交给了引擎；run 记录落 `runs.session_storage_injected`，NULL = 未记录） |
+| `verifyAuthProfileResponse` | `sessionSeedApplied?: boolean` |
+
+**错误码与告警（只追加）**
+
+| 码 | 级别 | HTTP 映射 | 含义 |
+|---|---|---|---|
+| `AUTH_SESSION_SEED_INVALID` | error | 422 | sidecar 损坏/超限/非法 origin → upload 拒绝；运行/状态场景降级为告警文本 |
+| `AUTH_SESSION_STORAGE_EMPTY` | warning | 409（占位，从不产生响应） | 采集成功但 `origins: []` |
+| `AUTH_SESSION_ORIGIN_MISMATCH` | warning | 409（占位，从不产生响应） | 种子 origins 与 `system.domains` 无交集（不注入） |

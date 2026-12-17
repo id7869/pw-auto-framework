@@ -22,7 +22,7 @@
 | **定位与动作表达力**（Locator 链式 API） | steps 覆盖官方 Locator 的声明式子集：**12 个定位族 + 8 个管道算子**（nth/first/last/filter/and/or/child/frame）+ **83 个动作**（P1 新增 clock 五动作，归入官方 `page.clock`；P0 新增坐标/触屏五动作：`mouseClick` / `mouseDown` / `mouseUp` / `tap` / `locatorTap`，其中 `tap` 与 `locatorTap` 需 context `hasTouch: true`）；parity **双指标：归类率 100.00%（475 成员）+ 可声明化覆盖率 100.00%，动作 83 个**；code-only 的降级理由按契约 `FALLBACK_CLASSES` 登记（7 类「不可声明化」+ `notApplicable`＝与 steps 语义无关） | 本框架 contracts v3（P0/P1 两轮只增不改；机器可读报表见 [docs/CAPABILITY_PARITY.md](docs/CAPABILITY_PARITY.md)） |
 | **三个原生 Agent**（`playwright init-agents`） | 生成官方 planner/generator/healer 定义与 `specs/`、`seed.spec.ts` 脚手架，交给外部 coding agent；**后端只暴露 3 个 harness 入口**（`claude`/`codex`/`deepseek`），`deepseek` 无官方 loop（`officialLoop=null`，用官方 `--prompts` 同构模板） | <https://playwright.dev/docs/test-agents> |
 | **Trace**（`playwright trace`） | 失败证据（trace 产物入库，可按需用官方 `show-trace` 打开） | <https://playwright.dev/docs/trace-viewer> |
-| **登录态**（`storageState` / `test --project`） | 按被测系统继承：项目级 `use.storageState` 注入业务项目；`setup` 策略用独立 `--project=setup` 跑批预登录；`cdp` 通道抓取（可带 IndexedDB）。**未实现**：MCP 抓取、扩展抓取、setup 手动刷新、sessionStorage 承载 token——详见 [docs/AUTH.md](docs/AUTH.md) | 框架能力（承重仍是官方 `storageState` 与官方 CLI） |
+| **登录态**（`storageState` / `test --project`） | 按被测系统继承：项目级 `use.storageState` 注入业务项目；`setup` 策略用独立 `--project=setup` 跑批预登录；`cdp` 通道抓取（可带 IndexedDB）。**sessionStorage 侧路种子（P1+P2）**：`setup` / `local-browser` 采集 `<statePath>.session.json`，业务 steps 运行期自动 `addInitScript` 注入（用例零改动），`upload` 可选接收；`cli` 通道不产种子。**未实现**：MCP 抓取、扩展抓取、setup 手动刷新——详见 [docs/AUTH.md](docs/AUTH.md) | 框架能力（承重仍是官方 `storageState` 与官方 CLI） |
 
 版本：`@playwright/test@1.65.0`（单一依赖，内置上述全部子命令）；Node **>=24 <25**；pnpm 11.22.0。
 

@@ -85,8 +85,11 @@ describe('错误码与审计动作只追加（plan §6.4 / §7）', () => {
       'CHANNEL_EXHAUSTED',
       'PREFLIGHT_FAILED',
       'PARITY_EQUIVALENCE_INVALID',
+      'AUTH_SESSION_SEED_INVALID',
+      'AUTH_SESSION_STORAGE_EMPTY',
+      'AUTH_SESSION_ORIGIN_MISMATCH',
     ]);
-    expect(ERROR_CODES).toHaveLength(63);
+    expect(ERROR_CODES).toHaveLength(66);
     expect(ERROR_HTTP_STATUS.PREFLIGHT_FAILED).toBe(422);
   });
 

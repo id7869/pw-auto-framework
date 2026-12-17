@@ -67,12 +67,19 @@ function substituteEvidenceNames(line: string): string {
   return output;
 }
 
-/** 证据包 fixture 的规格源码模板（占位符 __CASE_ID__ / __CASE_NAME__ 由 JSON 字面量替换） */
-const FIXTURE_TEMPLATE_SOURCE: readonly string[] = [
+/**
+ * 证据包 fixture 的**前缀块**模板（占位符 __CASE_ID__ / __CASE_NAME__ 由 JSON 字面量替换）：
+ * 常量声明 + 空行 + 说明注释。与成员块拆开是为了 v5 能和 sessionStorage 种子 fixture
+ * 合并到同一次 `pwAutoBaseTest.extend({...})`（分开 extend 会互相覆盖）。
+ */
+const FIXTURE_PREFIX_TEMPLATE_SOURCE: readonly string[] = [
   "const PW_AUTO_EVIDENCE = { caseId: __CASE_ID__, caseName: __CASE_NAME__ };",
   "",
   "// v3 证据包 fixture（框架生成，auto: true）：失败/超时才采集，成功用例不产出任何文件。",
-  "const test = pwAutoBaseTest.extend({",
+];
+
+/** 证据包 fixture 的**成员块**模板（不含 extend 包装） */
+const FIXTURE_MEMBER_TEMPLATE_SOURCE: readonly string[] = [
   "  pwAutoEvidence: [",
   "    async ({ page }, use, testInfo) => {",
   "      const consoleLines = [];",
@@ -138,14 +145,35 @@ const FIXTURE_TEMPLATE_SOURCE: readonly string[] = [
   "    },",
   "    { auto: true },",
   "  ],",
-  "});",
 ];
 
 /** 已代入附件名/文件名常量的模板（模块加载期一次完成，保证确定性） */
-const FIXTURE_TEMPLATE: readonly string[] = FIXTURE_TEMPLATE_SOURCE.map(substituteEvidenceNames);
+const FIXTURE_PREFIX_TEMPLATE: readonly string[] = FIXTURE_PREFIX_TEMPLATE_SOURCE.map(substituteEvidenceNames);
+const FIXTURE_MEMBER_TEMPLATE: readonly string[] = FIXTURE_MEMBER_TEMPLATE_SOURCE.map(substituteEvidenceNames);
 
-/** 证据包 fixture 注入的行数（即 FIXTURE_TEMPLATE 的长度） */
-export const EVIDENCE_FIXTURE_BLOCK_LINES = FIXTURE_TEMPLATE.length;
+/** 证据包前缀块行数（常量 + 空行 + 注释） */
+export const EVIDENCE_FIXTURE_PREFIX_LINES = FIXTURE_PREFIX_TEMPLATE.length;
+
+/** 证据包成员块行数（不含 extend 包装） */
+export const EVIDENCE_FIXTURE_MEMBER_LINES = FIXTURE_MEMBER_TEMPLATE.length;
+
+/** 证据包 fixture 整块行数（前缀 + extend 开 + 成员 + extend 闭）—— 值保持与重构前一致 */
+export const EVIDENCE_FIXTURE_BLOCK_LINES = EVIDENCE_FIXTURE_PREFIX_LINES + 2 + EVIDENCE_FIXTURE_MEMBER_LINES;
+
+function substituteCase(input: { caseId: string; caseName: string }, line: string): string {
+  return line.replace('__CASE_ID__', jsonLiteral(input.caseId)).replace('__CASE_NAME__', jsonLiteral(input.caseName));
+}
+
+/** 前缀块：`const PW_AUTO_EVIDENCE = {...};` + 空行 + 注释行（不含 extend 包装） */
+export function buildEvidenceFixturePrefixLines(input: { caseId: string; caseName: string }): string[] {
+  return FIXTURE_PREFIX_TEMPLATE.map((line) => substituteCase(input, line));
+}
+
+/** 成员块：`pwAutoEvidence: [ ... { auto: true } ],`（不含 extend 包装；成员块本身不含用例字面量） */
+export function buildEvidenceFixtureMemberLines(input: { caseId: string; caseName: string }): string[] {
+  void input;
+  return [...FIXTURE_MEMBER_TEMPLATE];
+}
 
 /**
  * 证据包 preamble 相对「无 fixture 规格」多出的行数 —— 供 runner 把运行期行号换算回 preview 行号：
@@ -162,9 +190,10 @@ export const EVIDENCE_FIXTURE_PREAMBLE_LINES = EVIDENCE_FIXTURE_BLOCK_LINES + 3;
  * `import fs from 'node:fs'` / `import path from 'node:path'`。
  */
 export function buildEvidenceFixtureLines(input: { caseId: string; caseName: string }): string[] {
-  const caseId = jsonLiteral(input.caseId);
-  const caseName = jsonLiteral(input.caseName);
-  return FIXTURE_TEMPLATE.map((line) =>
-    line.replace('__CASE_ID__', caseId).replace('__CASE_NAME__', caseName),
-  );
+  return [
+    ...buildEvidenceFixturePrefixLines(input),
+    'const test = pwAutoBaseTest.extend({',
+    ...buildEvidenceFixtureMemberLines(input),
+    '});',
+  ];
 }

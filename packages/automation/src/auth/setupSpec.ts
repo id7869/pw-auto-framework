@@ -18,6 +18,10 @@ export interface BuildAuthSetupSpecOptions {
   statePath: string;
   /** 是否同时保存 IndexedDB（cdp 抓取可 true；state 模式下无意义，默认 false） */
   indexedDB?: boolean;
+  /** v5：sessionStorage 侧路种子（sidecar）输出绝对路径；缺省 = 不采集（输出与今天逐字节一致） */
+  sessionStoragePath?: string;
+  /** v5：采集白名单（= system.domains 的 host 模式）；缺省/空 = 不过滤 */
+  allowedDomains?: string[];
 }
 
 export interface AuthSetupSpecResult {
@@ -47,7 +51,12 @@ export async function buildAuthSetupSpec(
     return { ok: false, source: null, error: '存档输出路径不能为空' };
   }
   const compiled = await compileCaseSnapshot(snapshot, {
-    authSetup: { statePath: options.statePath, indexedDB: options.indexedDB === true },
+    authSetup: {
+      statePath: options.statePath,
+      indexedDB: options.indexedDB === true,
+      ...(options.sessionStoragePath === undefined ? {} : { sessionStoragePath: options.sessionStoragePath }),
+      ...(options.allowedDomains === undefined ? {} : { allowedDomains: options.allowedDomains }),
+    },
   });
   if (!compiled.ok || compiled.specSource === null) {
     return { ok: false, source: null, error: compiled.errors[0]?.message ?? '登录配方编译失败' };

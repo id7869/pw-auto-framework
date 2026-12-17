@@ -55,7 +55,8 @@ NL 是**生成输入**，不是第三种 `mode`：`POST /cases` 仍创建 `steps
    > - `ready`/`expiring`：按策略直接跑；`expired`：先刷新（local-browser）或改用 setup，直接跑会被 422 `AUTH_PROFILE_EXPIRED`；`missing`：local-browser 缺档案 / setup 缺登录配方；`disabled`：确认是否有意关闭。
    > - 策略三选一：`local-browser`（项目级 `use.storageState` 注入）/ `setup`（运行前真登录一次，独立 `--project=setup` 跑批）/ `none`。
    > - **禁止**把账号、密码、token、cookie 值写进 NL 文本或 step 字面量；凭据只用数据集 `{{列}}` 或人工登录。
-   > - 未实现（不要承诺）：**MCP 抓取未实现**（403 `CAPABILITY_DISABLED`，`meta.capabilities.auth.capture.mcp=false`）、**extension 通道未接**（仅 `cdp`）、refresh 仅 `local-browser`、`sessionStorage` 承载 token 的站点请改用 `setup`。详见 `references/auth-profiles.md`。
+   > - `sessionStorage` 承载 token 的站点（v5 已支持）：`setup` / `local-browser` 会自动采集侧路种子并在业务 steps 运行期注入，**用例里不要再写登录步骤**；`cli` 通道不产种子（这类站点用 `setup`/`local-browser`），`upload` 可带 `sessionStorage`。种子不可用时看 `sessionStorageNotice`（`AUTH_SESSION_SEED_INVALID` / `AUTH_SESSION_STORAGE_EMPTY` / `AUTH_SESSION_ORIGIN_MISMATCH`，不阻断运行）。
+   > - 未实现（不要承诺）：**MCP 抓取未实现**（403 `CAPABILITY_DISABLED`，`meta.capabilities.auth.capture.mcp=false`）、**extension 通道未接**（仅 `cdp`）、refresh 仅 `local-browser`。详见 `references/auth-profiles.md`。
 2. **创建/更新 NL 用例**：`POST /api/v1/cases`（`mode:"steps"`, `steps:[]`, `nl:{text}`）或对已有用例 `PUT /api/v1/cases/{caseId}/nl`。
    注意：`PATCH /cases/{id}` 不接受 `nl`；NL 只能走 `/nl` 专用端点。
 3. **数据集（可选）**：`POST /api/v1/cases/{caseId}/datasets`（`source:"manual|json|csv"`, `rows`）→ 读取返回的 `columns`。

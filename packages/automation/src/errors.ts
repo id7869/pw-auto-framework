@@ -34,6 +34,8 @@ export const AUTOMATION_ERROR_CODES = [
   'AUTH_PROFILE_INVALID',
   'AUTH_CAPTURE_FAILED',
   'AUTH_SETUP_FAILED',
+  // v5 增量（sessionStorage 侧路种子）：与 contracts 的 ERROR_CODES 同名
+  'AUTH_SESSION_SEED_INVALID',
   // v5 增量（业务语义）：与 contracts 的 ERROR_CODES 同名，编译期以 CompileIssue.code 透传
   'SEMANTIC_NOT_FOUND',
   'SEMANTIC_CYCLE',

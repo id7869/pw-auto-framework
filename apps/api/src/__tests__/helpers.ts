@@ -56,6 +56,8 @@ export function testConfig(dataDir: string, overrides: Partial<AppConfig> = {}):
     authCdpEndpoint: 'http://127.0.0.1:9222',
     authExpiryPolicy: 'block',
     authCaptureTtlMs: 600000,
+    // v5：sessionStorage 侧路种子的全局注入开关（与 loadConfig 默认一致）
+    authSessionStorageEnabled: true,
     // P1（plan §4.9）：事实基线 TTL（缺省 7 天，与 loadConfig 一致）
     factTtlDays: 7,
     ...overrides,

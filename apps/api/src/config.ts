@@ -66,6 +66,11 @@ export interface AppConfig {
   authExpiryPolicy: 'block' | 'warn';
   /** v4：抓取产物（<workDir>/.playwright-cli/*.json）保留时长 */
   authCaptureTtlMs: number;
+  /**
+   * v5：sessionStorage 侧路种子的全局注入开关（PW_AUTH_SESSION_STORAGE=0 → 全局不注入）。
+   * 只关**注入**，不关采集/展示（便于线上快速止血，同时保留可观测性）。
+   */
+  authSessionStorageEnabled: boolean;
   /** P1（plan §4.9）：事实基线 Fact Base 的 TTL（天）；0 = 永不过期（仅调试） */
   factTtlDays: number;
 }
@@ -199,6 +204,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     authCdpEndpoint: (env['PW_AUTH_CDP_ENDPOINT'] ?? 'http://127.0.0.1:9222').trim(),
     authExpiryPolicy: readAuthExpiryPolicy(env),
     authCaptureTtlMs: readInt(env, 'PW_AUTH_CAPTURE_TTL_MS', 600000, 1000, 86_400_000),
+    // v5：只关注入（采集/展示照旧）；PW_AUTH_ENABLED=0 时行为完全回到 v4
+    authSessionStorageEnabled: readBool01(env, 'PW_AUTH_SESSION_STORAGE', true),
     // P1（plan §4.9）：事实基线过期判定只有两条依据之一就是 TTL，缺省 7 天（PW_FACT_TTL_DAYS 可配）
     factTtlDays: readInt(env, 'PW_FACT_TTL_DAYS', FACT_TTL_DAYS_DEFAULT, FACT_TTL_DAYS_MIN, FACT_TTL_DAYS_MAX),
   };

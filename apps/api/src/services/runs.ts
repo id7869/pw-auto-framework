@@ -100,7 +100,7 @@ import {
 } from './contrast-probe-playwright.ts';
 import { AppError, evidenceGateUnmet, serialConflict } from '../errors.ts';
 import type { EngineHandle } from '../engine.ts';
-import type { AuthPlan, AuthService, CaseAuthInput } from './auth.ts';
+import type { AuthPlan, AuthService, CaseAuthInput, SessionSeedMeta } from './auth.ts';
 import type { NlService } from './nl.ts';
 import type { FactsService } from './facts.ts';
 import { evaluateFlakyBudget, FLAKY_BUDGET_EXCEEDED_CODE, type FlakyService } from './flaky.ts';
@@ -127,6 +127,7 @@ import { getIdempotency, saveIdempotency } from '../repositories/idempotency.ts'
 import * as runRepo from '../repositories/runs.ts';
 import type { ArtifactInsert } from '../repositories/runs.ts';
 import * as suiteRepo from '../repositories/suites.ts';
+import { requireSystem } from '../repositories/systems.ts';
 import type { RunCaseSnapshot, RunSnapshot } from '../snapshot.ts';
 import { hashError, isoNow, jsonText, sha256Hex, truncateUtf8 } from '../utils.ts';
 import { assertSnapshotUpdateConfirmed, diffSnapshotFiles, scanSnapshotFiles, snapshotUpdateWarning } from './baseline-gate.ts';
@@ -151,6 +152,8 @@ export interface RunServiceConfig {
   queueLimit: number;
   browser: string;
   headed: boolean;
+  /** v5：sessionStorage sidecar 的全局注入开关（PW_AUTH_SESSION_STORAGE=0 → 全局不注入；undefined = 开启） */
+  authSessionStorageEnabled?: boolean;
 }
 
 export interface RunServiceDeps {
@@ -206,6 +209,11 @@ interface ExecuteOutcome {
   baselineChanges: BaselineChangeInput[];
   /** P1（plan §4.6）：引擎报告的分片合并不完整（跨 run 的最终判定见 finalizeRun） */
   mergedPartial: boolean;
+  /**
+   * v5：本次运行是否真的把 sessionStorage sidecar 交给了引擎。
+   * null = 没有需要登录态的成员（不记录）；true/false = 有结论（落 runs.session_storage_injected）。
+   */
+  sessionStorageInjected: boolean | null;
 }
 
 /**
@@ -1637,6 +1645,7 @@ export class RunService {
         error: { code: 'ENGINE_ERROR', message: `执行引擎异常：${message}` },
         baselineChanges: [],
         mergedPartial: false,
+        sessionStorageInjected: null,
       };
     }
     // P1（plan §4.6）：分片批的「最后一片」在收口前把各分片 blob 合并成统一 HTML（产物随终态一起入库）。
@@ -1669,6 +1678,7 @@ export class RunService {
       error: null,
       baselineChanges: [],
       mergedPartial: false,
+      sessionStorageInjected: null,
     };
     if (engine === null) {
       return {
@@ -1703,7 +1713,11 @@ export class RunService {
     let exitCode: number | null = null;
     let allExitZero = true;
     // v4：setup 策略按系统缓存（逐系统串行，一次 run 内不重复登录）；失效重试与归因标记
-    const setupCache = new Map<string, string>();
+    // v5：缓存 setup 产物 { statePath, sessionStorage }，避免重复读 sidecar
+    const setupCache = new Map<
+      string,
+      { statePath: string; sessionStorage: SessionSeedMeta; seedPath: string | null; notice: string | null }
+    >();
     let authRetried = false;
     /** v4 R2 残留：逐成员最终退出码（重试成功只改本成员，不重置全局标志） */
     const memberExitCodes: number[] = [];
@@ -1758,14 +1772,51 @@ export class RunService {
             if (refreshWarning !== null) base.warnings.push(refreshWarning);
           }
           injectedProfileId = plan.profileId;
-          caseEngineOptions = { ...engineOptions, auth: { mode: 'state', statePath: plan.statePath } };
+          // v5：sidecar 闸门（文件校验 + 域名交集 + 系统开关 + 全局开关）；不注入时留下带码前缀的告警
+          const injectForState =
+            this.config.authSessionStorageEnabled !== false &&
+            (plan.systemId === null || this.auth.settingsOf(plan.systemId).injectSessionStorage !== 'off');
+          const gate = await this.auth.sessionSeedGateOf({
+            sessionSeedPath: plan.sessionSeedPath,
+            domains: plan.systemId === null ? null : requireSystem(this.db, plan.systemId).domains,
+            inject: injectForState,
+          });
+          if (gate.notice !== null && !base.warnings.includes(gate.notice)) base.warnings.push(gate.notice);
+          caseEngineOptions = {
+            ...engineOptions,
+            auth: {
+              mode: 'state',
+              statePath: plan.statePath,
+              ...(gate.path === null ? {} : { sessionStoragePath: gate.path }),
+            },
+          };
+          base.sessionStorageInjected = base.sessionStorageInjected === true || gate.path !== null;
         } else if (plan.mode === 'setup') {
-          let statePath = setupCache.get(plan.systemId);
-          if (statePath === undefined) {
-            statePath = await this.auth.runSetup(plan, stored.workspaceDir, state.controller.signal);
-            setupCache.set(plan.systemId, statePath);
+          let cached = setupCache.get(plan.systemId);
+          if (cached === undefined) {
+            const ran = await this.auth.runSetup(plan, stored.workspaceDir, state.controller.signal);
+            base.warnings.push(...ran.warnings);
+            const injectForSetup =
+              this.config.authSessionStorageEnabled !== false &&
+              this.auth.settingsOf(plan.systemId).injectSessionStorage !== 'off';
+            const setupGate = await this.auth.sessionSeedGateOf({
+              sessionSeedPath: plan.sessionSeedPath,
+              domains: requireSystem(this.db, plan.systemId).domains,
+              inject: injectForSetup,
+            });
+            cached = { statePath: ran.statePath, sessionStorage: ran.sessionStorage, seedPath: setupGate.path, notice: setupGate.notice };
+            setupCache.set(plan.systemId, cached);
           }
-          caseEngineOptions = { ...engineOptions, auth: { mode: 'state', statePath } };
+          if (cached.notice !== null && !base.warnings.includes(cached.notice)) base.warnings.push(cached.notice);
+          caseEngineOptions = {
+            ...engineOptions,
+            auth: {
+              mode: 'state',
+              statePath: cached.statePath,
+              ...(cached.seedPath === null ? {} : { sessionStoragePath: cached.seedPath }),
+            },
+          };
+          base.sessionStorageInjected = base.sessionStorageInjected === true || cached.seedPath !== null;
         }
       } catch (error) {
         const mapped = adapterErrorOf(error);
@@ -1862,6 +1913,7 @@ export class RunService {
       runRepo.saveRunProgress(this.db, stored.run.id, {
         stats: base.stats,
         ...(base.environment === null ? {} : { environment: base.environment }),
+        ...(base.sessionStorageInjected === null ? {} : { sessionStorageInjected: base.sessionStorageInjected }),
       });
       const progressRun = runRepo.getRunById(this.db, stored.run.id);
       if (progressRun) this.bus.publish(stored.run.id, 'run.updated', progressRun);
@@ -2853,6 +2905,7 @@ export class RunService {
         ...(shards === null ? {} : { shards }),
         ...(mergedPartial ? { mergedPartial: true } : {}),
         ...(runAttribution === undefined ? {} : { attribution: runAttribution }),
+        ...(outcome.sessionStorageInjected === null ? {} : { sessionStorageInjected: outcome.sessionStorageInjected }),
       });
     });
 

@@ -37,8 +37,11 @@ describe('contracts v6：SERIAL_CONFLICT 错误码', () => {
       'CHANNEL_EXHAUSTED',
       'PREFLIGHT_FAILED',
       'PARITY_EQUIVALENCE_INVALID',
+      'AUTH_SESSION_SEED_INVALID',
+      'AUTH_SESSION_STORAGE_EMPTY',
+      'AUTH_SESSION_ORIGIN_MISMATCH',
     ]);
-    expect(ERROR_CODES).toHaveLength(63);
+    expect(ERROR_CODES).toHaveLength(66);
     expect(ERROR_CODES).toContain('SEMANTIC_IN_USE');
   });
 

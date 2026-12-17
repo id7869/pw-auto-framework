@@ -8,6 +8,7 @@
    登录配方（setup 策略）绑定数据集时**必须恰好一行 enabled**：0 行或多行会被 422 `AUTH_PROFILE_INVALID`（『登录配方需恰好一行凭据』）拒绝。
 2. 失败若表现为「被重定向到 /login /signin /401」，**禁止改断言或放宽定位器**，按 §5 报环境问题并触发重抓（见 `templates/heal.md` 第一条）。
 3. 只有 `cdp` 通道能抓 IndexedDB；`cli` 只有 cookies + localStorage；**MCP 抓取未实现**、**extension 未接**。
+4. **sessionStorage 登录态**：`setup` / `local-browser` 会自动采集侧路种子（sidecar）并在业务运行里注入，**用例里不要再写「登录」步骤**；`cli` 通道不产 sidecar（token 只在 sessionStorage 的站点必须改用 `setup` 或 `local-browser`）。种子不可用时框架会写 `AUTH_SESSION_SEED_INVALID` / `AUTH_SESSION_STORAGE_EMPTY` / `AUTH_SESSION_ORIGIN_MISMATCH` 告警，运行不因此失败——先看 `sessionStorageNotice` 再判断是否环境问题。
 
 ## 1. 端点（与 `apps/api/src/routes/systems.ts` / `routes/auth.ts` 一致）
 
@@ -17,9 +18,9 @@
 | `POST /api/v1/systems` | `{name, baseUrl, domains?, enabled?}` → 201 |
 | `GET /api/v1/systems/{systemId}/auth` | 读系统策略（未配置返回 `strategy:"none"` 默认视图） |
 | `PUT /api/v1/systems/{systemId}/auth` | 写策略（`strategy: local-browser|setup|none` 等） |
-| `GET /api/v1/auth/status?systemId={systemId}` | 状态徽标（含 `settings/profile/ageMs/expiresInMs/refreshable`） |
+| `GET /api/v1/auth/status?systemId={systemId}` | 状态徽标（含 `settings/profile/ageMs/expiresInMs/refreshable`；v5 增 `sessionStorage` + `sessionStorageNotice`） |
 | `GET /api/v1/auth/profiles` | 档案列表（只含元数据） |
-| `POST /api/v1/auth/profiles` | 上传 `{name, storageState, verifyUrl?}`（≤ 5 MiB） |
+| `POST /api/v1/auth/profiles` | 上传 `{name, storageState, verifyUrl?, sessionStorage?}`（≤ 5 MiB）；`sessionStorage` 可选，`{format?, capturedAt?, origins}`，**不接受 `source`**（服务端写 `upload`） |
 | `POST /api/v1/auth/profiles/capture` | 抓取：`{name, method:"cdp"|"cli", endpoint?, indexedDB?}` |
 | `POST /api/v1/auth/profiles/{profileId}/verify` | 用 `verifyUrl` 判失效（302 到登录页即失效） |
 | `DELETE /api/v1/auth/profiles/{profileId}` | 删除（运行中占用 → 409 `AUTH_PROFILE_IN_USE`） |
@@ -33,7 +34,7 @@
 |---|---|---|
 | 站点用 cookie/localStorage 记住登录态，且能导出 storageState | `local-browser` + 一份档案 | 最快、无登录动作；过期可刷新 |
 | 登录有验证码、一次性 token、或多步 SSO | `setup` + 一条登录配方用例 | 每次运行前真登录一次，产物落 `setup-<systemId>.json` |
-| 只有 sessionStorage 存 token | `setup` | 官方 `storageState` 不覆盖 sessionStorage |
+| 只有 sessionStorage 存 token | `setup`（推荐）或 `local-browser` | v5 **侧路种子（sidecar）**：`setup` / `local-browser` 采集 `setup-<systemId>.session.json` / `<profileId>.session.json`，业务 spec 编译期自动注入（steps 零改动）；`cli` 通道无此能力（`hasSessionStorage=false`）。判据：status/档案摘要看 `hasSessionStorage`，而不是猜 |
 | 纯公开页面 | `none` 或用例 `authMode:"none"` | 避免无谓注入 |
 
 ## 3. 抓取方式

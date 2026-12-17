@@ -521,11 +521,18 @@ export interface AuthProfileRecord {
   hasIndexedDB: boolean;
   sizeBytes: number;
   sha256: string;
+  /** v5：档案旁是否落有可解析的 sessionStorage 侧路种子 */
+  hasSessionStorage?: boolean;
+  sessionStorageOrigins?: string[];
+  sessionStorageBytes?: number;
+  sessionStorageCapturedAt?: string | null;
 }
 
 export async function uploadAuthProfile(input: {
   name: string;
   storageState: { cookies: unknown[]; origins: unknown[] };
+  /** v5：可选 sessionStorage 侧路种子（upload 通道；服务端强制 source='upload'） */
+  sessionStorage?: { origins: { origin: string; items: { name: string; value: string }[] }[] };
   verifyUrl?: string;
 }): Promise<AuthProfileRecord> {
   return unwrap<AuthProfileRecord>(await http('POST', '/api/v1/auth/profiles', { body: input }), 201);

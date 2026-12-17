@@ -13,6 +13,9 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   AUTH_LIMITS,
+  AUTH_SESSION_STORAGE_EMPTY_MESSAGE,
+  authSessionOriginMismatchMessage,
+  clampAuthSessionNotice,
   authSourceAllowsIndexedDB,
   type AuthProfileSource,
   type AuthProfileSummary,
@@ -25,16 +28,28 @@ import {
   type PaginationQuery,
   type PutAuthSettingsRequest,
   type RunAuthSnapshot,
+  type UploadSessionStorageSeed,
   matchesSystemDomain,
   type StorageState,
   type UploadAuthProfileRequest,
   type VerifyAuthProfileResponse,
 } from '@pw-auto/contracts';
 import {
+  buildSessionSeedFromOrigins,
   buildAuthSetupSpec,
   captureStorageStateFromCdp,
   checkStorageStateFile,
+  isAutomationError,
+  readSessionSeed,
+  readSessionSeedSync,
+  removeSessionSeed,
+  sessionSeedMetaOf,
+  sessionSeedOriginsInDomains,
+  sessionSeedPathFor,
   verifyStorageState,
+  writeSessionSeed,
+  writeSessionSeedSync,
+  type SessionStorageSeed,
 } from '@pw-auto/automation';
 import type { AppConfig } from '../config.ts';
 import type { EngineHandle } from '../engine.ts';
@@ -55,6 +70,7 @@ import {
   putAuthSettings,
   replaceAuthProfileState,
   requireAuthProfileRecord,
+  type AuthSettingsInput,
 } from '../repositories/auth-profiles.ts';
 import { getCaseById } from '../repositories/cases.ts';
 import * as datasetRepo from '../repositories/datasets.ts';
@@ -67,12 +83,17 @@ const PROFILES_DIR = 'auth-profiles';
 const SETUP_FILE_PREFIX = 'setup-';
 const EXPIRING_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** 抓取注入点（测试/离线抓取用；缺省走真实 CDP/CLI） */
+/**
+ * 抓取注入点（测试/离线抓取用；缺省走真实 CDP/CLI）。
+ * v5：可返回 `{ state, seed }` 以模拟 CDP 同时采集 sessionStorage；返回 StorageState 时视为无 sidecar。
+ */
 export type CaptureStateHook = (target: {
   method: 'cdp' | 'cli';
   endpoint?: string;
   indexedDB: boolean;
-}) => Promise<StorageState>;
+  /** v5：采集白名单（= system.domains）；缺省/空 = 不过滤 */
+  allowedDomains?: readonly string[];
+}) => Promise<StorageState | { state: StorageState; seed?: SessionStorageSeed | null }>;
 
 export interface AuthServiceDeps {
   db: DatabaseSync;
@@ -86,10 +107,41 @@ export interface AuthServiceDeps {
   log: (message: string) => void;
 }
 
+/**
+ * v5：sidecar 元数据（对外只回 origins/条数/字节/capturedAt，**绝不回 value**）。
+ * present=false 时其余字段为空值。
+ */
+export interface SessionSeedMeta {
+  present: boolean;
+  origins: string[];
+  bytes: number;
+  capturedAt: string | null;
+  /** 内部展示用（item 总数）；不进契约摘要 */
+  itemCount: number;
+}
+
+const EMPTY_SEED_META: SessionSeedMeta = { present: false, origins: [], bytes: 0, capturedAt: null, itemCount: 0 };
+
 export type AuthPlan =
   | { mode: 'none'; reason: string; systemId: string | null }
-  | { mode: 'state'; profileId: string; statePath: string; systemId: string | null; snapshot: RunAuthSnapshot }
-  | { mode: 'setup'; systemId: string; loginCaseId: string; statePath: string; snapshot: RunAuthSnapshot };
+  | {
+      mode: 'state';
+      profileId: string;
+      statePath: string;
+      systemId: string | null;
+      snapshot: RunAuthSnapshot;
+      /** v5：档案 sidecar 的派生路径（文件可能不存在 → 运行期闸门再判） */
+      sessionSeedPath: string;
+    }
+  | {
+      mode: 'setup';
+      systemId: string;
+      loginCaseId: string;
+      statePath: string;
+      snapshot: RunAuthSnapshot;
+      /** v5：setup 策略 sidecar 的派生路径 */
+      sessionSeedPath: string;
+    };
 
 /** 运行快照里与登录态相关的用例字段（repositories/runs.ts 的 RunCaseSnapshot 子集） */
 export interface CaseAuthInput {
@@ -106,11 +158,14 @@ interface RunnerWithAuthSetup {
     setupDir?: string;
     setupSource: string;
     statePath: string;
+    sessionStoragePath?: string;
     timeoutMs?: number;
     signal?: AbortSignal;
   }): Promise<{
     ok: boolean;
     statePath: string;
+    sessionStorage?: { path: string; bytes: number; origins: string[] } | null;
+    warnings?: string[];
     /** v4 R6b：setup 内部产物（跑完即删，不留在工作区） */
     specPath?: string;
     configPath?: string;
@@ -209,6 +264,138 @@ export class AuthService {
     return path.join(this.profilesDir(), profileId + '.json');
   }
 
+  /** v5：档案级 sidecar 路径（= sessionSeedPathFor(statePathOf(profileId))，唯一派生来源在 automation） */
+  sessionSeedPathOf(profileId: string): string {
+    return sessionSeedPathFor(this.statePathOf(profileId));
+  }
+
+  /**
+   * v5：读 sidecar 元数据（不存在/非法 → present:false，不抛）。
+   * 非法时返回降级文案（带 AUTH_SESSION_SEED_INVALID 前缀，不含 value/绝对路径）。
+   */
+  async sessionSeedMetaOf(statePath: string): Promise<{ meta: SessionSeedMeta; notice: string | null }> {
+    const seedPath = sessionSeedPathFor(statePath);
+    const checked = await readSessionSeed(seedPath);
+    if (!checked.ok) {
+      if (checked.reason === 'missing') return { meta: { ...EMPTY_SEED_META }, notice: null };
+      return {
+        meta: { ...EMPTY_SEED_META },
+        notice: 'AUTH_SESSION_SEED_INVALID：' + checked.message + '；按无种子继续',
+      };
+    }
+    const meta = sessionSeedMetaOf(checked.seed);
+    return {
+      meta: {
+        present: true,
+        origins: meta.origins,
+        bytes: checked.sizeBytes,
+        capturedAt: meta.capturedAt,
+        itemCount: meta.itemCount,
+      },
+      notice: checked.seed.origins.length === 0 ? AUTH_SESSION_STORAGE_EMPTY_MESSAGE : null,
+    };
+  }
+
+  /**
+   * v5：运行期闸门——文件校验 + 域名交集 + 开关，决定是否把 sidecar 交给引擎。
+   *
+   * 三条不注入的理由都会留下带码前缀的 notice（不阻断运行，契约 §9-D8）：
+   * - 文件缺失 → 静默（不是问题，旧站点本来就没有 sidecar）；
+   * - 文件非法 → AUTH_SESSION_SEED_INVALID；
+   * - 采集为空 → AUTH_SESSION_STORAGE_EMPTY；
+   * - 与 system.domains 无交集 → AUTH_SESSION_ORIGIN_MISMATCH。
+   */
+  async sessionSeedGateOf(input: {
+    sessionSeedPath: string;
+    /** null = 未知系统（运行级 override 档案），不做域名交集判定 */
+    domains: readonly string[] | null;
+    /** settings.injectSessionStorage === 'auto' && config.authSessionStorageEnabled */
+    inject: boolean;
+  }): Promise<{ path: string | null; notice: string | null; meta: SessionSeedMeta }> {
+    if (this.config.authEnabled === false) return { path: null, notice: null, meta: { ...EMPTY_SEED_META } };
+    const checked = await readSessionSeed(input.sessionSeedPath);
+    if (!checked.ok) {
+      if (checked.reason === 'missing') return { path: null, notice: null, meta: { ...EMPTY_SEED_META } };
+      return {
+        path: null,
+        notice: clampAuthSessionNotice('AUTH_SESSION_SEED_INVALID：' + checked.message + '；按无种子继续'),
+        meta: { ...EMPTY_SEED_META },
+      };
+    }
+    const seedMeta = sessionSeedMetaOf(checked.seed);
+    const meta: SessionSeedMeta = {
+      present: true,
+      origins: seedMeta.origins,
+      bytes: checked.sizeBytes,
+      capturedAt: seedMeta.capturedAt,
+      itemCount: seedMeta.itemCount,
+    };
+    if (!input.inject) return { path: null, notice: null, meta };
+    if (checked.seed.origins.length === 0) {
+      return { path: null, notice: AUTH_SESSION_STORAGE_EMPTY_MESSAGE, meta };
+    }
+    if (input.domains !== null) {
+      const hit = sessionSeedOriginsInDomains(checked.seed, input.domains);
+      if (hit.length === 0) {
+        return {
+          path: null,
+          notice: authSessionOriginMismatchMessage(meta.origins, [...input.domains]),
+          meta,
+        };
+      }
+    }
+    return { path: input.sessionSeedPath, notice: null, meta };
+  }
+
+  /**
+   * v5：status 视图的 sidecar 补充元数据（同步读文件；不改变状态机，只补 sessionStorage / sessionStorageNotice）。
+   * - setup 策略：从 setupStatePath 派生；local-browser：从绑定档案的 statePath 派生；none/disabled：null。
+   */
+  private statusSeedOf(
+    systemId: string,
+    settings: AuthSettings,
+    record: { relPath: string } | null,
+  ): { sessionStorage: AuthStatusResponse['sessionStorage']; sessionStorageNotice: string | null } {
+    if (!settings.enabled || settings.strategy === 'none') {
+      return { sessionStorage: null, sessionStorageNotice: null };
+    }
+    const absent = { sessionStorage: { present: false, origins: [] as string[], capturedAt: null as string | null }, sessionStorageNotice: null };
+    let statePath: string;
+    if (settings.strategy === 'setup') {
+      statePath = this.setupStatePath(systemId);
+    } else {
+      if (record === null) return absent;
+      statePath = path.join(this.config.dataDir, record.relPath);
+    }
+    const seedPath = sessionSeedPathFor(statePath);
+    // t4-F5：复用 automation 的 readSessionSeedSync（与运行期 readSessionSeed 同一口径：
+    // 1 MiB 字节上限 + JSON/schema 校验 + 脱敏文案），不再在 api 侧自行 readFileSync/parse。
+    const checked = readSessionSeedSync(seedPath);
+    if (!checked.ok) {
+      if (checked.reason === 'missing') return absent;
+      return {
+        sessionStorage: { present: false, origins: [], capturedAt: null },
+        sessionStorageNotice: clampAuthSessionNotice('AUTH_SESSION_SEED_INVALID：' + checked.message + '；按无种子继续'),
+      };
+    }
+    const seed = checked.seed;
+    const origins = seed.origins.map((entry) => entry.origin);
+    const meta = { present: true, origins, capturedAt: seed.capturedAt };
+    if (origins.length === 0) return { sessionStorage: meta, sessionStorageNotice: AUTH_SESSION_STORAGE_EMPTY_MESSAGE };
+    let domains: string[] = [];
+    try {
+      domains = requireSystem(this.db, systemId).domains;
+    } catch {
+      domains = [];
+    }
+    // t4-F6：与 sessionSeedGateOf 同口径——domains 为空数组同样视为「交集为空 → 不注入」，并明确告警
+    // （不再静默跳过：此前 status 不提示、run 也不注入，用户无从得知原因）。
+    if (sessionSeedOriginsInDomains(seed, domains).length === 0) {
+      return { sessionStorage: meta, sessionStorageNotice: authSessionOriginMismatchMessage(origins, domains) };
+    }
+    return { sessionStorage: meta, sessionStorageNotice: null };
+  }
+
   // ── 档案 ────────────────────────────────────────────────────────────────
 
   list(query: PaginationQuery): Page<AuthProfileSummary> {
@@ -223,13 +410,30 @@ export class AuthService {
 
   upload(body: UploadAuthProfileRequest, actor: string): AuthProfileSummary {
     this.assertEnabled();
+    // v5：可选接收 sidecar（source 由服务端强制 'upload'，契约 §3.6）
+    const seed = body.sessionStorage === undefined ? null : this.uploadSeedOf(body.sessionStorage);
     return this.register({
       name: body.name,
       source: 'upload',
       state: body.storageState,
       verifyUrl: body.verifyUrl ?? null,
       actor,
+      ...(seed === null ? {} : { seed }),
     });
+  }
+
+  /** 上传入参 → 完整 sidecar（强制 source='upload'；超限/非法 → AUTH_SESSION_SEED_INVALID） */
+  private uploadSeedOf(input: UploadSessionStorageSeed): SessionStorageSeed {
+    const built = buildSessionSeedFromOrigins({
+      source: 'upload',
+      origins: input.origins,
+      ...(input.capturedAt === undefined ? {} : { capturedAt: input.capturedAt }),
+    });
+    const invalid = built.warnings.filter((line) => line.startsWith('AUTH_SESSION_SEED_INVALID：'));
+    if (invalid.length > 0) {
+      throw new AppError('AUTH_SESSION_SEED_INVALID', invalid.join('；'));
+    }
+    return built.seed;
   }
 
   private register(input: {
@@ -238,6 +442,8 @@ export class AuthService {
     state: StorageState;
     verifyUrl: string | null;
     actor: string;
+    /** v5：sidecar（缺省 = 无；cli/mcp 通道恒无） */
+    seed?: SessionStorageSeed | null;
   }): AuthProfileSummary {
     const text = JSON.stringify(input.state);
     const sizeBytes = Buffer.byteLength(text, 'utf8');
@@ -268,6 +474,21 @@ export class AuthService {
         '登录态存档写入失败：' + (error instanceof Error ? error.message : String(error)),
       );
     }
+    // v5：写 sidecar（value 只落文件；摘要字段落库）。写失败 → 回滚档案文件，避免半成品
+    const seed = input.seed ?? null;
+    let seedMeta: { bytes: number; origins: string[]; capturedAt: string; sha256: string } | null = null;
+    if (seed !== null) {
+      try {
+        seedMeta = this.writeSeedForProfile(id, seed);
+      } catch (error) {
+        try {
+          rmSync(absolute, { force: true });
+        } catch {
+          // 回滚失败不影响归因
+        }
+        throw error;
+      }
+    }
     const record = insertAuthProfile(this.db, {
       id,
       name: input.name,
@@ -281,36 +502,113 @@ export class AuthService {
       hasIndexedDB: hasIndexedDBOf(input.state),
       verifyUrl: input.verifyUrl,
       relPath,
+      hasSessionStorage: seedMeta !== null,
+      sessionStorageOrigins: seedMeta?.origins ?? [],
+      sessionStorageBytes: seedMeta?.bytes ?? 0,
+      sessionStorageCapturedAt: seedMeta?.capturedAt ?? null,
     });
     writeAudit(this.db, {
       actor: input.actor,
       action: input.source === 'upload' ? 'auth.profile.create' : 'auth.profile.capture',
       target: record.summary.id,
-      detail: { source: input.source, sizeBytes, hasIndexedDB: record.summary.hasIndexedDB },
+      detail: {
+        source: input.source,
+        sizeBytes,
+        hasIndexedDB: record.summary.hasIndexedDB,
+        // v5：审计只记元数据与指纹（sha256 只进审计，不进摘要；契约 §9-D6）
+        ...(seedMeta === null
+          ? {}
+          : {
+              hasSessionStorage: true,
+              sessionStorageBytes: seedMeta.bytes,
+              sessionStorageSha256: seedMeta.sha256,
+            }),
+      },
     });
     return record.summary;
   }
 
-  /** 抓取一份存档到内存（首次抓取与 refresh 共用；不落正式档案目录） */
-  private async captureStateOf(method: 'cdp' | 'cli', endpoint: string | undefined, indexedDB: boolean): Promise<StorageState> {
-    if (this.deps.captureState !== undefined) {
-      return this.deps.captureState({ method, ...(endpoint === undefined ? {} : { endpoint }), indexedDB });
+  /**
+   * v5：写档案 sidecar 并返回落库元数据。
+   *
+   * t4-F5：直接复用 automation 的 writeSessionSeedSync（与异步 writeSessionSeed 共享
+   * sessionStorageSeedSchema 校验、1 MiB 上限、临时文件 + rename 原子覆盖与 0600 权限），
+   * 不再在 api 侧重写一份（此前缺 1 MiB 校验，属实质口径漂移）。
+   * 之所以用同步版：register/upload 是同步链路（HTTP handler 之外还有同步调用方），无法 await。
+   */
+  private writeSeedForProfile(
+    profileId: string,
+    seed: SessionStorageSeed,
+  ): { bytes: number; origins: string[]; capturedAt: string; sha256: string } {
+    const seedPath = this.sessionSeedPathOf(profileId);
+    try {
+      const written = writeSessionSeedSync({ path: seedPath, seed });
+      return {
+        bytes: written.bytes,
+        origins: written.origins,
+        capturedAt: seed.capturedAt,
+        // 指纹按**落盘文本**计算（与摘要/审计口径一致），不再另写一份序列化
+        sha256: sha256Hex(written.text),
+      };
+    } catch (error) {
+      if (isAutomationError(error) && error.code === 'AUTH_SESSION_SEED_INVALID') {
+        throw new AppError('AUTH_SESSION_SEED_INVALID', error.message);
+      }
+      throw new AppError(
+        'INTERNAL_ERROR',
+        'sessionStorage 侧路种子写入失败：' + (error instanceof Error ? error.message : String(error)),
+      );
     }
-    if (method === 'cli') return this.captureViaCli();
+  }
+
+  /**
+   * 抓取一份存档到内存（首次抓取与 refresh 共用；不落正式档案目录）。
+   * v5：CDP 通道同时采集 sessionStorage 侧路种子（cli/mcp 无此能力 → 恒 null）。
+   * t4-F1：allowedDomains（= system.domains）必须透传到采集侧——否则会把用户浏览器里**所有**打开页的
+   * sessionStorage 采进 sidecar，并在档案摘要暴露与该系统无关的 origins（隐私面）。
+   * 传 undefined 时采集侧按「不过滤」处理（capture() 的档案尚未绑定系统，无系统上下文）。
+   */
+  private async captureStateOf(
+    method: 'cdp' | 'cli',
+    endpoint: string | undefined,
+    indexedDB: boolean,
+    allowedDomains?: readonly string[],
+  ): Promise<{ state: StorageState; seed: SessionStorageSeed | null }> {
+    if (this.deps.captureState !== undefined) {
+      const captured = await this.deps.captureState({
+        method,
+        ...(endpoint === undefined ? {} : { endpoint }),
+        indexedDB,
+        ...(allowedDomains === undefined ? {} : { allowedDomains }),
+      });
+      if (typeof captured === 'object' && captured !== null && 'state' in captured) {
+        return { state: captured.state, seed: captured.seed ?? null };
+      }
+      return { state: captured as StorageState, seed: null };
+    }
+    if (method === 'cli') return { state: await this.captureViaCli(), seed: null };
     this.requireLocalBrowser();
     const tempDir = ensureDir(path.join(this.config.dataDir, 'auth-capture'));
     const tempFile = path.join(tempDir, newId('authProfile') + '.json');
+    const tempSeed = sessionSeedPathFor(tempFile);
     try {
-      await captureStorageStateFromCdp({
+      const captured = await captureStorageStateFromCdp({
         endpoint: endpoint ?? this.config.authCdpEndpoint,
         outPath: tempFile,
         indexedDB,
+        // v5：只关注入开关（PW_AUTH_SESSION_STORAGE=0）不关采集——保留可观测性
+        sessionStoragePath: tempSeed,
+        ...(allowedDomains === undefined ? {} : { allowedDomains: [...allowedDomains] }),
       });
       const checked = await checkStorageStateFile(tempFile);
       if (!checked.ok) throw new AppError('AUTH_CAPTURE_FAILED', checked.message);
-      return { cookies: checked.state.cookies, origins: checked.state.origins } as StorageState;
+      const state = { cookies: checked.state.cookies, origins: checked.state.origins } as StorageState;
+      if (captured.sessionStorage === null) return { state, seed: null };
+      const seed = await readSessionSeed(tempSeed);
+      return { state, seed: seed.ok ? seed.seed : null };
     } finally {
       await fsp.rm(tempFile, { force: true }).catch(() => undefined);
+      await removeSessionSeed(tempSeed);
     }
   }
 
@@ -323,12 +621,23 @@ export class AuthService {
       );
     }
     const indexedDB = body.indexedDB === true && authSourceAllowsIndexedDB('cdp');
-    const state =
+    // t4-F1：capture() 的档案此刻**还没有系统归属**（profile 尚未创建、未绑定 system），拿不到 system.domains，
+    // 因此这里按「不过滤」采集（allowedDomains 省略）。限制已写进 docs/AUTH.md §13：
+    // 首次抓取可能带上其它 origin 的 sessionStorage；需要严格限定范围时，先建档案再在系统上设 local-browser
+    // 策略并用 refresh（它带 system.domains）重采。
+    const captured =
       body.method === 'cli'
         ? await this.captureStateOf('cli', undefined, false)
         : await this.captureStateOf('cdp', body.endpoint, indexedDB);
     return {
-      profile: this.register({ name: body.name, source: body.method, state, verifyUrl: body.verifyUrl ?? null, actor }),
+      profile: this.register({
+        name: body.name,
+        source: body.method,
+        state: captured.state,
+        verifyUrl: body.verifyUrl ?? null,
+        actor,
+        seed: captured.seed,
+      }),
     };
   }
 
@@ -391,17 +700,20 @@ export class AuthService {
     }
     const statePath = path.join(this.config.dataDir, record.relPath);
     const channel = channelOf(this.config.browser);
+    // v5：sidecar 存在则注册为 init script（否则对 sessionStorage-only 站点永远误判「被重定向到登录页」）
+    const seedPath = sessionSeedPathFor(statePath);
     const result = await verifyStorageState({
       statePath,
       url: verifyUrl,
       ...(channel === undefined ? {} : { channel }),
+      ...(existsSync(seedPath) ? { sessionStoragePath: seedPath } : {}),
     });
     const verified = markAuthProfileVerified(this.db, profileId, { verifyUrl, verifiedAt: isoNow() });
     writeAudit(this.db, {
       actor,
       action: 'auth.profile.verify',
       target: profileId,
-      detail: { ok: result.ok, redirectedToLogin: result.redirectedToLogin },
+      detail: { ok: result.ok, redirectedToLogin: result.redirectedToLogin, sessionSeedApplied: result.sessionSeedApplied },
     });
     return {
       ok: result.ok,
@@ -409,6 +721,7 @@ export class AuthService {
       verifiedAt: verified.summary.verifiedAt,
       redirectedTo: result.redirectedToLogin ? result.finalUrl : null,
       reason: result.reason,
+      sessionSeedApplied: result.sessionSeedApplied,
     };
   }
 
@@ -428,6 +741,12 @@ export class AuthService {
       } catch {
         // 文件删除失败不影响 DB 记录删除（残留文件由下次抓取覆盖/人工清理）
       }
+    }
+    // v5：连带删除该档案的 sidecar（失败不影响 DB 删除）
+    try {
+      rmSync(this.sessionSeedPathOf(profileId), { force: true });
+    } catch {
+      // 同上
     }
     writeAudit(this.db, { actor, action: 'auth.profile.delete', target: profileId, detail: {} });
   }
@@ -449,6 +768,7 @@ export class AuthService {
       autoRefresh: true,
       verifyUrl: null,
       enabled: true,
+      injectSessionStorage: 'auto',
       updatedAt: system.updatedAt,
     };
   }
@@ -460,7 +780,10 @@ export class AuthService {
    */
   putSettings(
     systemId: string,
-    body: Omit<PutAuthSettingsRequest, 'allowLocalBrowser'> & { allowLocalBrowser?: boolean },
+    body: Omit<PutAuthSettingsRequest, 'allowLocalBrowser' | 'injectSessionStorage'> & {
+      allowLocalBrowser?: boolean;
+      injectSessionStorage?: PutAuthSettingsRequest['injectSessionStorage'];
+    },
     actor: string,
   ): AuthSettings {
     this.assertEnabled();
@@ -495,7 +818,7 @@ export class AuthService {
         ]);
       }
     }
-    const saved = putAuthSettings(this.db, systemId, { ...body, allowLocalBrowser });
+    const saved = putAuthSettings(this.db, systemId, { ...body, allowLocalBrowser } as AuthSettingsInput);
     if (allowLocalBrowser) {
       writeAudit(this.db, { actor, action: 'auth.local.allow', target: systemId, detail: { strategy: body.strategy } });
     }
@@ -507,6 +830,8 @@ export class AuthService {
     const settings = this.settingsOf(systemId);
     const record = settings.profileId === null ? null : getAuthProfileRecord(this.db, settings.profileId);
     const profile = record === null ? null : record.summary;
+    // v5：sidecar 元数据只做补充展示（**不改状态机**：status 仍只看 storageState / 档案 expiresAt）
+    const sessionSeed = this.statusSeedOf(systemId, settings, record);
     const now = Date.now();
     let status: AuthStatus = 'unknown';
     let expiresInMs: number | null = null;
@@ -572,6 +897,9 @@ export class AuthService {
       localBrowserAvailable,
       // v4 R3：Healer 门禁——只有登录态健康（ready/expiring）才允许自动修复
       healable: status === 'ready' || status === 'expiring',
+      // v5：sidecar 元数据 + 降级提示（不改变上面的 status 判定）
+      sessionStorage: sessionSeed.sessionStorage,
+      sessionStorageNotice: sessionSeed.sessionStorageNotice,
       reason:
         status === 'expired'
           ? '登录态已过期，请刷新或重新抓取'
@@ -614,7 +942,10 @@ export class AuthService {
     const record = requireAuthProfileRecord(this.db, profileId);
     const absolute = path.join(this.config.dataDir, record.relPath);
     return this.withProfileLock(profileId, async () => {
-      const state = await this.captureStateOf('cdp', this.config.authCdpEndpoint, true);
+      // t4-F1：refresh 有系统上下文，必须按 system.domains 过滤采集（只采本系统的 origin）
+      const domains = requireSystem(this.db, systemId).domains;
+      const captured = await this.captureStateOf('cdp', this.config.authCdpEndpoint, true, domains);
+      const state = captured.state;
       const text = JSON.stringify(state);
       const sizeBytes = Buffer.byteLength(text, 'utf8');
       if (sizeBytes > AUTH_LIMITS.maxBytes) {
@@ -636,6 +967,15 @@ export class AuthService {
       } finally {
         if (existsSync(tempFile)) rmSync(tempFile, { force: true });
       }
+      // v5：refresh 同时覆盖 sidecar；新采集为空 → 删除旧 sidecar 并把摘要 4 字段清零（防旧 token 残留）
+      const seedPath = this.sessionSeedPathOf(profileId);
+      let seedMeta = { has: false, bytes: 0, origins: [] as string[], capturedAt: null as string | null };
+      if (captured.seed !== null && captured.seed.origins.length > 0) {
+        const written = await writeSessionSeed({ path: seedPath, seed: captured.seed });
+        seedMeta = { has: true, bytes: written.bytes, origins: written.origins, capturedAt: captured.seed.capturedAt };
+      } else {
+        await removeSessionSeed(seedPath);
+      }
       const updated = replaceAuthProfileState(this.db, profileId, {
         savedAt: isoNow(),
         expiresAt: expiresAtOf(state),
@@ -644,12 +984,23 @@ export class AuthService {
         domains: domainsOf(state),
         origins: originsOf(state),
         hasIndexedDB: hasIndexedDBOf(state),
+        hasSessionStorage: seedMeta.has,
+        sessionStorageOrigins: seedMeta.origins,
+        sessionStorageBytes: seedMeta.bytes,
+        sessionStorageCapturedAt: seedMeta.capturedAt,
       });
       writeAudit(this.db, {
         actor,
         action: 'auth.profile.capture',
         target: profileId,
-        detail: { mode: 'refresh', surface: 'local-browser', sizeBytes, hasIndexedDB: updated.summary.hasIndexedDB },
+        detail: {
+          mode: 'refresh',
+          surface: 'local-browser',
+          sizeBytes,
+          hasIndexedDB: updated.summary.hasIndexedDB,
+          hasSessionStorage: updated.summary.hasSessionStorage === true,
+          sessionStorageBytes: updated.summary.sessionStorageBytes ?? 0,
+        },
       });
       return updated.summary;
     });
@@ -675,6 +1026,7 @@ export class AuthService {
         statePath: path.join(this.config.dataDir, override.relPath),
         systemId: null,
         snapshot: snapshotOf(override.summary),
+        sessionSeedPath: this.sessionSeedPathOf(override.summary.id),
       };
     }
     let systemId: string | null = null;
@@ -695,6 +1047,7 @@ export class AuthService {
         statePath: path.join(this.config.dataDir, record.relPath),
         systemId,
         snapshot: snapshotOf(record.summary),
+        sessionSeedPath: this.sessionSeedPathOf(record.summary.id),
       };
     }
     if (systemId === null) return { mode: 'none', reason: '用例未归属被测系统', systemId: null };
@@ -711,6 +1064,7 @@ export class AuthService {
         systemId,
         loginCaseId: settings.loginCaseId,
         statePath: this.setupStatePath(systemId),
+        sessionSeedPath: sessionSeedPathFor(this.setupStatePath(systemId)),
         snapshot: {
           strategy: 'setup',
           profileId: null,
@@ -731,6 +1085,7 @@ export class AuthService {
       statePath: path.join(this.config.dataDir, record.relPath),
       systemId,
       snapshot: snapshotOf(record.summary),
+      sessionSeedPath: this.sessionSeedPathOf(record.summary.id),
     };
   }
 
@@ -795,6 +1150,12 @@ export class AuthService {
           expiresAt: plan.snapshot.expiresAt,
         });
         if (expired !== null) warnings.push(expired);
+        // v5：sidecar 非法 → 降级警告（不阻断）；缺失/为空不告警（precheck 只报需要人处理的问题）
+        const seed = await readSessionSeed(plan.sessionSeedPath);
+        if (!seed.ok && seed.reason === 'invalid') {
+          const notice = 'AUTH_SESSION_SEED_INVALID：' + seed.message + '；按无种子继续';
+          if (!warnings.includes(notice)) warnings.push(notice);
+        }
       } else if (plan.mode === 'setup') {
         const loginCase = getCaseById(this.db, plan.loginCaseId);
         if (loginCase === null) {
@@ -866,7 +1227,7 @@ export class AuthService {
     plan: Extract<AuthPlan, { mode: 'setup' }>,
     workspaceDir: string,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{ statePath: string; sessionStorage: SessionSeedMeta; warnings: string[] }> {
     return withSetupLock(plan.statePath, () => this.runSetupUnlocked(plan, workspaceDir, signal));
   }
 
@@ -874,12 +1235,15 @@ export class AuthService {
     plan: Extract<AuthPlan, { mode: 'setup' }>,
     workspaceDir: string,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{ statePath: string; sessionStorage: SessionSeedMeta; warnings: string[] }> {
     const loginCase = getCaseById(this.db, plan.loginCaseId);
     if (loginCase === null) throw new AppError('AUTH_SETUP_FAILED', '登录配方用例不存在或已删除：' + plan.loginCaseId);
     // v4 R6a：登录配方按用例的**启用数据集行**渲染（与普通用例一致），否则 {{列}} 会被判 UNKNOWN_COLUMN
     const dataset = datasetRepo.getFirstDatasetForCase(this.db, loginCase.id);
     const rows = dataset === null ? [] : datasetRepo.listEnabledRows(this.db, dataset.id);
+    // v5：采集白名单 = 系统域名（system.domains）；sidecar 路径由 statePath 派生
+    const domains = requireSystem(this.db, plan.systemId).domains;
+    const seedPath = sessionSeedPathFor(plan.statePath);
     const built = await buildAuthSetupSpec(
       {
         caseId: loginCase.id,
@@ -891,7 +1255,7 @@ export class AuthService {
         rows: rows.map((row) => ({ rowIndex: row.rowIndex, data: row.data })),
         columns: dataset === null ? [] : dataset.columns,
       },
-      { statePath: plan.statePath },
+      { statePath: plan.statePath, sessionStoragePath: seedPath, allowedDomains: domains },
     );
     if (!built.ok || built.source === null) {
       throw new AppError('AUTH_SETUP_FAILED', built.error ?? '登录配方编译失败');
@@ -903,9 +1267,11 @@ export class AuthService {
       setupDir: path.join(workspaceDir, 'auth-setup', plan.systemId),
       setupSource: built.source,
       statePath: plan.statePath,
+      sessionStoragePath: seedPath,
       timeoutMs: 180_000,
       ...(signal === undefined ? {} : { signal }),
     });
+    const warnings: string[] = [...(result.warnings ?? [])];
     try {
       if (!result.ok) {
         throw new AppError('AUTH_SETUP_FAILED', result.error?.message ?? '登录态预登录（setup）失败');
@@ -939,13 +1305,29 @@ export class AuthService {
         }
       }
     }
+    // v5：读新 sidecar 元数据（runAuthSetup 已校验；missing → present:false）
+    const checked = await readSessionSeed(seedPath);
+    const sessionStorage: SessionSeedMeta = checked.ok
+      ? {
+          present: true,
+          origins: sessionSeedMetaOf(checked.seed).origins,
+          bytes: checked.sizeBytes,
+          capturedAt: checked.seed.capturedAt,
+          itemCount: sessionSeedMetaOf(checked.seed).itemCount,
+        }
+      : { ...EMPTY_SEED_META };
     writeAudit(this.db, {
       actor: 'system',
       action: 'auth.setup.run',
       target: plan.systemId,
-      detail: { loginCaseId: plan.loginCaseId },
+      detail: {
+        loginCaseId: plan.loginCaseId,
+        hasSessionStorage: sessionStorage.present,
+        sessionStorageOrigins: sessionStorage.origins.length,
+        sessionStorageBytes: sessionStorage.bytes,
+      },
     });
-    return plan.statePath;
+    return { statePath: plan.statePath, sessionStorage, warnings };
   }
 
   private authSetupRunner(): RunnerWithAuthSetup {

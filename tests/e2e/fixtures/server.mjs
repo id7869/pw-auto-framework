@@ -41,6 +41,16 @@ const AUTH_COOKIE_NAME = 'pw_session';
 const AUTH_COOKIE_VALUE = process.env['PW_E2E_AUTH_COOKIE'] ?? 'pw-e2e-cookie-sentinel-4f2a';
 const PROTECTED_SENTINEL = '受保护内容已加载（需要登录态）';
 
+/**
+ * v5 sessionStorage-only 登录态哨兵：
+ * /session-login 的提交处理**只**把 token 写入 sessionStorage（不设置任何 cookie），随后跳到 /session-protected；
+ * /session-protected 的页面脚本只认 sessionStorage 里的 token，缺失时 location.replace 回登录壳页。
+ * support/env.ts 的 SESSION_TOKEN 与 playwright.config.ts 的 fixture env 保证两侧一致。
+ */
+const SESSION_TOKEN_NAME = 'pw_session_token';
+const SESSION_TOKEN = process.env['PW_E2E_SESSION_TOKEN'] ?? 'pw-e2e-session-token-9c31';
+const SESSION_PROTECTED_SENTINEL = '会话受保护内容已加载（仅 sessionStorage 登录态）';
+
 function hasAuthCookie(req) {
   const header = req.headers.cookie ?? '';
   return header
@@ -58,13 +68,14 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
-function page(title, body) {
+function page(title, body, head = '') {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(title)}</title>
+${head}
 <style>
   body { font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; margin: 2rem; line-height: 1.6; }
   h1 { font-size: 1.6rem; }
@@ -176,6 +187,64 @@ const server = createServer((req, res) => {
       res,
       200,
       page('受保护页面', `<h1>受保护页面</h1><p data-testid="protected-content">${PROTECTED_SENTINEL}</p>`),
+    );
+    return;
+  }
+
+  // v5：sessionStorage-only 登录壳页（不设置任何 cookie；提交后只写 sessionStorage 并跳转）
+  if (pathname === '/session-login') {
+    send(
+      req,
+      res,
+      200,
+      page(
+        '会话登录',
+        `<h1 data-testid="session-login-title">会话登录（仅 sessionStorage）</h1>
+  <form id="session-login-form" data-testid="session-login-form">
+    <label for="session-username">用户名</label>
+    <input id="session-username" name="username" autocomplete="off" />
+    <label for="session-password">密码</label>
+    <input id="session-password" name="password" type="password" />
+    <button type="submit" data-testid="session-login-submit">登录</button>
+  </form>
+  <p data-testid="session-login-result" class="ok"></p>
+  <script>
+    document.getElementById('session-login-form').addEventListener('submit', function (event) {
+      event.preventDefault();
+      sessionStorage.setItem(${JSON.stringify(SESSION_TOKEN_NAME)}, ${JSON.stringify(SESSION_TOKEN)});
+      document.querySelector('[data-testid="session-login-result"]').textContent = '登录成功（已写入 sessionStorage）';
+      location.assign('/session-protected');
+    });
+  </script>`,
+      ),
+    );
+    return;
+  }
+
+  // v5：只认 sessionStorage 的受保护页；token 缺失时页面脚本跳回登录壳页（服务端不读也无法读 sessionStorage）
+  if (pathname === '/session-protected') {
+    send(
+      req,
+      res,
+      200,
+      page(
+        '会话受保护页面',
+        `<h1>会话受保护页面</h1>
+  <div id="session-protected-root"></div>
+  <script>
+    (function () {
+      var root = document.getElementById('session-protected-root');
+      if (sessionStorage.getItem('pw_session_token')) {
+        var node = document.createElement('p');
+        node.setAttribute('data-testid', 'session-protected-content');
+        node.textContent = ${JSON.stringify(SESSION_PROTECTED_SENTINEL)};
+        root.appendChild(node);
+      } else {
+        location.replace('/session-login?next=%2Fsession-protected');
+      }
+    })();
+  </script>`,
+      ),
     );
     return;
   }

@@ -66,3 +66,11 @@ export const PLAYWRIGHT_VERSION = '1.65.0';
  */
 export const AUTH_COOKIE_NAME = 'pw_session';
 export const AUTH_COOKIE_VALUE = process.env['PW_E2E_AUTH_COOKIE'] ?? 'pw-e2e-cookie-sentinel-4f2a';
+
+/**
+ * v5：sessionStorage-only 登录态哨兵（fixture 的 /session-login 只把它写入 sessionStorage，不写 cookie）。
+ * playwright.config.ts 把它传给 fixture 进程；注入断言与「不泄漏」抽查共用同一值。
+ */
+export const SESSION_TOKEN_NAME = 'pw_session_token';
+export const SESSION_TOKEN = process.env['PW_E2E_SESSION_TOKEN'] ?? 'pw-e2e-session-token-9c31';
+export const SESSION_PROTECTED_SENTINEL = '会话受保护内容已加载（仅 sessionStorage 登录态）';

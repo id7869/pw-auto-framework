@@ -579,4 +579,21 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_control_profiles_system ON control_profiles(system_id, updated_at DESC)`,
     ],
   },
+  {
+    version: 16,
+    name: 'auth-session-storage',
+    statements: [
+      // v5（docs/SESSION_STORAGE_AUTH_CONTRACT.md §3.8）：sessionStorage 侧路种子（sidecar）元数据。
+      // 只追加列/表：老库升级后既有行取默认值（false/[]/0/NULL），读取侧据此得出「无 sidecar」，不报错。
+      // - auth_profiles 的 4 列是**摘要字段落库**（列表是分页热路径，不每次读文件）；sidecar 文件仍是 value 唯一载体；
+      // - auth_settings.inject_session_storage = 系统级注入开关（'auto' | 'off'，默认 auto）；
+      // - runs.session_storage_injected：NULL = 未记录；0/1 = 本次运行是否真的把 sidecar 交给了引擎。
+      `ALTER TABLE auth_profiles ADD COLUMN has_session_storage INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE auth_profiles ADD COLUMN session_storage_origins_json TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE auth_profiles ADD COLUMN session_storage_bytes INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE auth_profiles ADD COLUMN session_storage_captured_at TEXT`,
+      `ALTER TABLE auth_settings ADD COLUMN inject_session_storage TEXT NOT NULL DEFAULT 'auto'`,
+      `ALTER TABLE runs ADD COLUMN session_storage_injected INTEGER`,
+    ],
+  },
 ];

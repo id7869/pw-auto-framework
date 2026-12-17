@@ -37,8 +37,11 @@ describe('contracts P1：NOT_A_GIT_WORKTREE 错误码', () => {
       'CHANNEL_EXHAUSTED',
       'PREFLIGHT_FAILED',
       'PARITY_EQUIVALENCE_INVALID',
+      'AUTH_SESSION_SEED_INVALID',
+      'AUTH_SESSION_STORAGE_EMPTY',
+      'AUTH_SESSION_ORIGIN_MISMATCH',
     ]);
-    expect(ERROR_CODES).toHaveLength(63);
+    expect(ERROR_CODES).toHaveLength(66);
     // 既有码表顺序不动（抽样锁定）
     expect(ERROR_CODES[0]).toBe('INVALID_JSON');
     expect(ERROR_CODES).toContain('NOT_A_GIT_WORKTREE');

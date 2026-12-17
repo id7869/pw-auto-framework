@@ -64,6 +64,8 @@ interface RunRow {
   escalations_json: string | null;
   /** P1-2（迁移 v14）：通道矩阵 JSON（NULL = 还没跑过探针） */
   contrast_matrix_json: string | null;
+  /** v5（迁移 v16）：本次运行是否真的把 sessionStorage sidecar 交给了引擎（NULL = 未记录） */
+  session_storage_injected?: number | null;
   items_count?: number;
   artifacts_count?: number;
 }
@@ -116,15 +118,18 @@ const DEFAULT_ENVIRONMENT: EnvironmentFingerprint = {
  * v4：从运行快照还原逐用例登录态解析结果。
  * 只回元数据（策略/档案名/savedAt/expiresAt/resolution），**不含** cookie、文件内容与任何路径。
  */
-function authFieldsOf(snapshotJson: string): Pick<Run, 'auth' | 'authCases'> {
+function authFieldsOf(snapshotJson: string, sessionStorageInjected: boolean | null = null): Pick<Run, 'auth' | 'authCases'> {
   const snapshot = safeJsonParse<{ authPlan?: RunAuthCase[] } | null>(snapshotJson, null);
   const plans = Array.isArray(snapshot?.authPlan) ? snapshot.authPlan : [];
   if (plans.length === 0) return {};
+  // v5：sessionStorageInjected 只在**真的给了结论**（0/1）时发射到每个 plan；NULL = 未记录（旧行/未涉及登录态的 run）
+  const withFlag = (plan: RunAuthCase['plan']): RunAuthCase['plan'] =>
+    sessionStorageInjected === null ? plan : { ...plan, sessionStorageInjected };
   const authCases: RunAuthCase[] = plans.map((item) => ({
     caseId: item.caseId,
     systemId: item.systemId,
     ...(item.authMode === undefined ? {} : { authMode: item.authMode }),
-    plan: item.plan,
+    plan: withFlag(item.plan),
   }));
   const first = JSON.stringify(authCases[0]?.plan ?? null);
   const uniform = authCases.every((item) => JSON.stringify(item.plan) === first);
@@ -230,7 +235,12 @@ function mapRun(row: RunRow): Run {
     ...(escalations === null ? {} : { escalations }),
     // P1-2（plan §5 N2）：通道矩阵常驻回读（没跑过探针就不发射该字段）
     ...(contrastMatrix === undefined ? {} : { contrastMatrix }),
-    ...authFieldsOf(row.case_snapshot_json),
+    ...authFieldsOf(
+      row.case_snapshot_json,
+      row.session_storage_injected === null || row.session_storage_injected === undefined
+        ? null
+        : Number(row.session_storage_injected) === 1,
+    ),
     ...healableOf(row.status as RunStatus, safeJsonParse<RunError | null>(row.error_json, null)),
   };
 }
@@ -423,6 +433,8 @@ export interface RunProgressPatch {
   stats?: RunStats;
   environment?: EnvironmentFingerprint;
   diagnostics?: RunDiagnostics;
+  /** v5：运行中已能确定是否注入了 sidecar（不传 = 不改该列） */
+  sessionStorageInjected?: boolean;
 }
 
 export function saveRunProgress(db: DatabaseSync, id: string, patch: RunProgressPatch): void {
@@ -439,6 +451,10 @@ export function saveRunProgress(db: DatabaseSync, id: string, patch: RunProgress
   if (patch.diagnostics) {
     fields.push('diagnostics_json = ?');
     params.push(jsonText(patch.diagnostics));
+  }
+  if (patch.sessionStorageInjected !== undefined) {
+    fields.push('session_storage_injected = ?');
+    params.push(patch.sessionStorageInjected ? 1 : 0);
   }
   if (fields.length === 0) return;
   params.push(id);
@@ -459,6 +475,8 @@ export interface RunFinishPatch {
   mergedPartial?: boolean;
   /** P0-2（plan §6.3）：运行级归因（不传 = 保持既有值/NULL） */
   attribution?: RunAttribution;
+  /** v5：本次运行是否真的把 sessionStorage sidecar 交给了引擎（不传 = 保持既有值/NULL） */
+  sessionStorageInjected?: boolean;
 }
 
 export function finishRun(db: DatabaseSync, id: string, patch: RunFinishPatch): void {
@@ -466,7 +484,8 @@ export function finishRun(db: DatabaseSync, id: string, patch: RunFinishPatch): 
     db,
     `UPDATE runs SET status = ?, finished_at = ?, exit_code = ?, stats_json = ?, error_json = ?, environment_json = COALESCE(?, environment_json),
        diagnostics_json = ?, shards_json = COALESCE(?, shards_json), merged_partial = COALESCE(?, merged_partial),
-       attribution_json = COALESCE(?, attribution_json), queue_position = NULL WHERE id = ?`,
+       attribution_json = COALESCE(?, attribution_json), session_storage_injected = COALESCE(?, session_storage_injected),
+       queue_position = NULL WHERE id = ?`,
     [
       patch.status,
       patch.finishedAt,
@@ -478,6 +497,7 @@ export function finishRun(db: DatabaseSync, id: string, patch: RunFinishPatch): 
       patch.shards === undefined ? null : jsonText(patch.shards),
       patch.mergedPartial === undefined ? null : (patch.mergedPartial ? 1 : 0),
       patch.attribution === undefined ? null : jsonText(patch.attribution),
+      patch.sessionStorageInjected === undefined ? null : (patch.sessionStorageInjected ? 1 : 0),
       id,
     ],
   );

@@ -172,6 +172,10 @@ export function buildPlaywrightConfig(input: PlaywrightConfigInput): GeneratedPl
   if (input.auth !== undefined) {
     assertAbsolute('auth.statePath', input.auth.statePath);
     projectUse.push(`storageState: ${jsonLiteral(input.auth.statePath)}`);
+    // v5：sidecar 只做路径校验，**不在 config 里发射任何新行**（种子只走 spec fixture；无 seed 时 config 零 diff）
+    if (input.auth.sessionStoragePath !== undefined) {
+      assertAbsolute('auth.sessionStoragePath', input.auth.sessionStoragePath);
+    }
   }
 
   // JSON 报告永远是第一 reporter（唯一入库契约）；html / blob 只做并存追加，不解析 stdout。

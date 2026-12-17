@@ -56,6 +56,122 @@ export const AUTH_LIMITS = {
   maxProfiles: 50,
 } as const;
 
+// ---------------------------------------------------------------------------
+// v5 增量：sessionStorage 侧路种子（sidecar）
+//
+// 官方 storageState 只有 cookies + localStorage（+ 可选 IndexedDB），不含 sessionStorage。
+// 框架用一份与 storageState 同目录同基名的 sidecar 文件承载它；**value 只存在于文件里**，
+// 契约与 API 响应只回元数据（origins / 条数 / 字节 / capturedAt / sha256 只进审计）。
+// 见 docs/SESSION_STORAGE_AUTH_CONTRACT.md §2 / §3。
+// ---------------------------------------------------------------------------
+
+/** sidecar 文件格式版本闸门：不等于该值一律判 invalid（不做兼容猜测） */
+export const SESSION_SEED_FORMAT = 'pw-auto-session-storage/1' as const;
+
+/** sidecar 的产生通道（cli / mcp 无此能力，故不在取值域内） */
+export const SESSION_SEED_SOURCES = ['setup', 'cdp', 'upload'] as const;
+export type SessionSeedSource = (typeof SESSION_SEED_SOURCES)[number];
+export const sessionSeedSourceSchema = z.enum(SESSION_SEED_SOURCES);
+
+/** 系统级注入开关：auto = 有可用 sidecar 就注入；off = 一律不注入（仍采集/展示） */
+export const INJECT_SESSION_STORAGE_MODES = ['auto', 'off'] as const;
+export type InjectSessionStorageMode = (typeof INJECT_SESSION_STORAGE_MODES)[number];
+export const injectSessionStorageModeSchema = z.enum(INJECT_SESSION_STORAGE_MODES);
+
+/**
+ * sidecar 上限（设计 §4.2 / 契约 §2.3）。
+ * schema 与 automation 的读写/裁剪实现**共用同一份常量**，防止两处漂移。
+ */
+export const SESSION_SEED_LIMITS = {
+  /** 文件字节上限（1 MiB） */
+  maxBytes: 1048576,
+  /** origins 条数上限 */
+  maxOrigins: 50,
+  /** 单个 origin 的 items 条数上限 */
+  maxItemsPerOrigin: 200,
+  /** 单个 item 的 name 长度上限 */
+  maxNameLength: 256,
+  /**
+   * 单个 item 的 value 长度上限：64 KiB（65536 字符）。
+   *
+   * t11（ETMS 真实验收）：真实业务系统会在 sessionStorage 里放整份用户信息/路由表——
+   * 实测 ETMS 的 `appUserInfo` 13322 字符、`routers` 12925 字符，原 8192 上限会把整份 sidecar 判 invalid
+   * （读侧逐项校验），注入被闸门拒绝、功能在真实站点完全不可用。10–30 KB 的 JSON 值在业务系统里很常见，
+   * 故提升到 65536；文件总量仍受 maxBytes=1 MiB 约束（超出由采集侧按上限裁剪）。
+   */
+  maxValueLength: 65536,
+  /** origin 字符串长度上限 */
+  maxOriginLength: 2048,
+} as const;
+
+/**
+ * origin 归一化（契约与 automation 同一口径）：
+ * 必须能被 `new URL()` 解析、协议 ∈ {http:, https:}，返回 `parsed.origin`；非法返回 null。
+ */
+export function normalizeSessionSeedOrigin(raw: string): string | null {
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  return parsed.origin;
+}
+
+const seedOriginStringSchema = z
+  .string()
+  .min(1)
+  .max(SESSION_SEED_LIMITS.maxOriginLength)
+  .superRefine((value, ctx) => {
+    if (normalizeSessionSeedOrigin(value) === null) {
+      ctx.addIssue({ code: 'custom', message: 'origin 必须可归一为 http/https 源（new URL(origin).origin）' });
+    }
+  });
+
+export const sessionSeedItemSchema = z
+  .object({
+    name: z.string().min(1).max(SESSION_SEED_LIMITS.maxNameLength),
+    value: z.string().max(SESSION_SEED_LIMITS.maxValueLength),
+  })
+  .strict();
+export type SessionSeedItem = z.infer<typeof sessionSeedItemSchema>;
+
+export const sessionSeedOriginSchema = z
+  .object({
+    origin: seedOriginStringSchema,
+    items: z.array(sessionSeedItemSchema).max(SESSION_SEED_LIMITS.maxItemsPerOrigin),
+  })
+  .strict();
+export type SessionSeedOrigin = z.infer<typeof sessionSeedOriginSchema>;
+
+/** sidecar 文件态（完整格式）：format / capturedAt / source / origins 齐备 */
+export const sessionStorageSeedSchema = z
+  .object({
+    format: z.literal(SESSION_SEED_FORMAT),
+    capturedAt: isoDateTimeSchema,
+    source: sessionSeedSourceSchema,
+    origins: z.array(sessionSeedOriginSchema).max(SESSION_SEED_LIMITS.maxOrigins),
+  })
+  .strict();
+export type SessionStorageSeed = z.infer<typeof sessionStorageSeedSchema>;
+
+/**
+ * upload 入参（**不是**文件态）：
+ * - 字段名定死为 `sessionStorage`；
+ * - 不接受 `source`（服务端强制写 'upload'，`.strict()` 下多传即 422）；
+ * - `format` 可省（传了就必须正确）；`capturedAt` 可省（缺省取服务端当前时间）。
+ */
+export const uploadSessionStorageSeedSchema = z
+  .object({
+    format: z.literal(SESSION_SEED_FORMAT).optional(),
+    capturedAt: isoDateTimeSchema.optional(),
+    origins: z.array(sessionSeedOriginSchema).max(SESSION_SEED_LIMITS.maxOrigins),
+  })
+  .strict();
+export type UploadSessionStorageSeed = z.infer<typeof uploadSessionStorageSeedSchema>;
+
 /**
  * 官方 storageState 文件结构（Playwright 1.65 落盘 + CDP 抓取产物）。
  *
@@ -137,6 +253,11 @@ export const authProfileSummarySchema = z
     hasIndexedDB: z.boolean(),
     verifiedAt: isoDateTimeSchema.nullable(),
     verifyUrl: z.string().max(2048).nullable(),
+    // v5 增量（可选）：sidecar 元数据（服务端恒填；旧档案/旧响应可缺省 → 语义为 false/[]/0/null）
+    hasSessionStorage: z.boolean().optional(),
+    sessionStorageOrigins: z.array(z.string().min(1).max(SESSION_SEED_LIMITS.maxOriginLength)).max(SESSION_SEED_LIMITS.maxOrigins).optional(),
+    sessionStorageBytes: z.number().int().nonnegative().max(SESSION_SEED_LIMITS.maxBytes).optional(),
+    sessionStorageCapturedAt: isoDateTimeSchema.nullable().optional(),
   })
   .strict();
 
@@ -148,6 +269,8 @@ export const uploadAuthProfileRequestSchema = z
     name: z.string().min(1).max(100),
     storageState: storageStateSchema,
     verifyUrl: httpUrlSchema.max(2048).optional(),
+    /** v5 增量（可选）：外部工具产出的 sessionStorage 侧路种子（不传 = 无 sidecar） */
+    sessionStorage: uploadSessionStorageSeedSchema.optional(),
   })
   .strict();
 
@@ -201,6 +324,8 @@ export const authSettingsSchema = z
     verifyUrl: z.string().max(2048).nullable(),
     enabled: z.boolean(),
     updatedAt: isoDateTimeSchema,
+    /** v5 增量（可选）：sessionStorage 种子注入开关（缺省 'auto'；服务端恒填） */
+    injectSessionStorage: injectSessionStorageModeSchema.optional(),
   })
   .strict();
 
@@ -216,6 +341,8 @@ export const putAuthSettingsRequestSchema = z
     autoRefresh: z.boolean().default(true),
     verifyUrl: z.string().max(2048).nullable().optional(),
     enabled: z.boolean().default(true),
+    /** v5 增量：sessionStorage 种子注入开关（缺省 'auto'） */
+    injectSessionStorage: injectSessionStorageModeSchema.default('auto'),
   })
   .strict();
 
@@ -247,6 +374,17 @@ export const authStatusResponseSchema = z
     reason: z.string().max(2000).nullable(),
     /** v4 R3 增量（可选）：是否允许外部 healer 自动修复（status ∈ {ready,expiring} → true） */
     healable: z.boolean().optional(),
+    /** v5 增量（可选）：当前策略对应 statePath 的 sidecar 元数据（无 sidecar → present:false） */
+    sessionStorage: z
+      .object({
+        present: z.boolean(),
+        origins: z.array(z.string().min(1).max(SESSION_SEED_LIMITS.maxOriginLength)).max(SESSION_SEED_LIMITS.maxOrigins),
+        capturedAt: isoDateTimeSchema.nullable(),
+      })
+      .optional()
+      .nullable(),
+    /** v5 增量（可选）：sidecar 降级提示（AUTH_SESSION_* 前缀；无问题时为 null） */
+    sessionStorageNotice: z.string().max(500).optional().nullable(),
   })
   .strict();
 
@@ -260,6 +398,8 @@ export const verifyAuthProfileResponseSchema = z
     /** 被重定向到的地址（登录页探测结论；不含凭据） */
     redirectedTo: z.string().max(2048).nullable(),
     reason: z.string().max(2000).nullable(),
+    /** v5 增量（可选）：校验时是否成功注册了 sidecar init script */
+    sessionSeedApplied: z.boolean().optional(),
   })
   .strict();
 
@@ -284,6 +424,8 @@ export const runAuthSnapshotSchema = z
     expiresAt: isoDateTimeSchema.nullable(),
     /** v4 增量（可选）：本次解析来源 */
     resolution: authResolutionSchema.optional(),
+    /** v5 增量（可选）：本次运行是否真的把 sidecar 交给了引擎（省略 = 未记录） */
+    sessionStorageInjected: z.boolean().optional(),
   })
   .strict();
 
@@ -300,3 +442,43 @@ export const runAuthCaseSchema = z
   .strict();
 
 export type RunAuthCase = z.infer<typeof runAuthCaseSchema>;
+
+// ---------------------------------------------------------------------------
+// v5 增量：sidecar 告警文案（固定前缀 + 中文原因；禁止 value / 绝对路径）
+// 单一事实来源：api 与 automation 共用，测试据此断言。
+// ---------------------------------------------------------------------------
+
+/** 采集成功但没有任何 sessionStorage 项（warning，不算失败） */
+export const AUTH_SESSION_STORAGE_EMPTY_MESSAGE =
+  'AUTH_SESSION_STORAGE_EMPTY：登录成功但未采集到任何 sessionStorage 项（该站点可能不用 sessionStorage）';
+
+/**
+ * sessionStorageNotice 的契约上限（authStatusResponseSchema.sessionStorageNotice 的 max(500)）。
+ * t4-F4：侧路种子告警文案可能拼很多 origins/domains，必须在生成处收敛，否则按契约 schema 校验响应会失败。
+ */
+export const AUTH_SESSION_NOTICE_MAX_LENGTH = 500;
+
+/** 把 sidecar 告警文案收敛到契约上限（超长截断并以 … 结尾，保留码前缀与前半段原因） */
+export function clampAuthSessionNotice(message: string): string {
+  if (message.length <= AUTH_SESSION_NOTICE_MAX_LENGTH) return message;
+  return message.slice(0, AUTH_SESSION_NOTICE_MAX_LENGTH - 1) + '…';
+}
+
+/** 列表摘要：最多列前 3 项，其余只报数量（避免长 origins/domains 撑爆 notice） */
+function sessionListSummary(items: readonly string[]): string {
+  if (items.length === 0) return '（空）';
+  const head = items.slice(0, 3).join('、');
+  return items.length > 3 ? head + ' 等 ' + String(items.length) + ' 个' : head;
+}
+
+/** 种子 origin 与 system.domains 无交集（不注入，warning） */
+export function authSessionOriginMismatchMessage(seedOrigins: readonly string[], domains: readonly string[]): string {
+  // t4-F4：计数式摘要 + clamp（notice ≤500）；保留码前缀与两侧关键信息
+  return clampAuthSessionNotice(
+    'AUTH_SESSION_ORIGIN_MISMATCH：侧路种子 origin 与被测系统域名无交集，已跳过注入（种子：' +
+    sessionListSummary(seedOrigins) +
+    '；系统域名：' +
+    sessionListSummary(domains) +
+    '）',
+  );
+}

@@ -37,6 +37,11 @@ interface AuthProfileRow {
   verified_at: string | null;
   verify_url: string | null;
   rel_path: string;
+  // v5：sessionStorage 侧路种子（sidecar）元数据（摘要落库；value 只在文件里）
+  has_session_storage: number;
+  session_storage_origins_json: string;
+  session_storage_bytes: number;
+  session_storage_captured_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -51,6 +56,7 @@ interface AuthSettingsRow {
   auto_refresh: number;
   verify_url: string | null;
   enabled: number;
+  inject_session_storage: string;
   updated_at: string;
 }
 
@@ -69,6 +75,11 @@ export interface CreateAuthProfileRecord {
   verifyUrl: string | null;
   /** 相对 dataDir 的 POSIX 路径（例如 auth-profiles/authprof_xxx.json） */
   relPath: string;
+  /** v5：sidecar 元数据（缺省 = false/[]/0/null；旧调用方可省略） */
+  hasSessionStorage?: boolean;
+  sessionStorageOrigins?: string[];
+  sessionStorageBytes?: number;
+  sessionStorageCapturedAt?: string | null;
 }
 
 /** 仓储返回体：对外摘要 + 内部存档相对路径（relPath 不得出现在 API 响应里） */
@@ -92,6 +103,10 @@ function mapProfile(row: AuthProfileRow): AuthProfileRecord {
       hasIndexedDB: intToBool(row.has_indexeddb),
       verifiedAt: row.verified_at,
       verifyUrl: row.verify_url,
+      hasSessionStorage: intToBool(row.has_session_storage),
+      sessionStorageOrigins: safeJsonParse<string[]>(row.session_storage_origins_json, []),
+      sessionStorageBytes: Number(row.session_storage_bytes),
+      sessionStorageCapturedAt: row.session_storage_captured_at,
     },
     relPath: row.rel_path,
   };
@@ -121,7 +136,7 @@ export function insertAuthProfile(db: DatabaseSync, input: CreateAuthProfileReco
   const now = isoNow();
   run(
     db,
-    'INSERT INTO auth_profiles(id, name, source, saved_at, expires_at, size_bytes, sha256, domains_json, origins_json, has_indexeddb, verified_at, verify_url, rel_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)',
+    'INSERT INTO auth_profiles(id, name, source, saved_at, expires_at, size_bytes, sha256, domains_json, origins_json, has_indexeddb, verified_at, verify_url, rel_path, created_at, updated_at, has_session_storage, session_storage_origins_json, session_storage_bytes, session_storage_captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       id,
       input.name,
@@ -137,6 +152,10 @@ export function insertAuthProfile(db: DatabaseSync, input: CreateAuthProfileReco
       input.relPath,
       now,
       now,
+      boolToInt(input.hasSessionStorage === true),
+      jsonText(input.sessionStorageOrigins ?? []),
+      input.sessionStorageBytes ?? 0,
+      input.sessionStorageCapturedAt ?? null,
     ],
   );
   const created = getAuthProfileRecord(db, id);
@@ -222,6 +241,11 @@ export interface AuthProfileStateUpdate {
   domains: string[];
   origins: string[];
   hasIndexedDB: boolean;
+  /** v5：sidecar 元数据（refresh 时一并覆盖；空采集 → false/[]/0/null） */
+  hasSessionStorage?: boolean;
+  sessionStorageOrigins?: string[];
+  sessionStorageBytes?: number;
+  sessionStorageCapturedAt?: string | null;
 }
 
 /**
@@ -236,7 +260,7 @@ export function replaceAuthProfileState(
   requireAuthProfileRecord(db, id);
   run(
     db,
-    'UPDATE auth_profiles SET saved_at = ?, expires_at = ?, size_bytes = ?, sha256 = ?, domains_json = ?, origins_json = ?, has_indexeddb = ?, verified_at = NULL, updated_at = ? WHERE id = ?',
+    'UPDATE auth_profiles SET saved_at = ?, expires_at = ?, size_bytes = ?, sha256 = ?, domains_json = ?, origins_json = ?, has_indexeddb = ?, verified_at = NULL, updated_at = ?, has_session_storage = ?, session_storage_origins_json = ?, session_storage_bytes = ?, session_storage_captured_at = ? WHERE id = ?',
     [
       input.savedAt,
       input.expiresAt,
@@ -246,11 +270,16 @@ export function replaceAuthProfileState(
       jsonText(input.origins),
       boolToInt(input.hasIndexedDB),
       isoNow(),
+      boolToInt(input.hasSessionStorage === true),
+      jsonText(input.sessionStorageOrigins ?? []),
+      input.sessionStorageBytes ?? 0,
+      input.sessionStorageCapturedAt ?? null,
       id,
     ],
   );
   return requireAuthProfileRecord(db, id);
 }
+
 // ---------------------------------------------------------------------------
 // auth_settings（每系统一行；system_id 即主键 → 天然唯一）
 // ---------------------------------------------------------------------------
@@ -265,6 +294,7 @@ function mapSettings(row: AuthSettingsRow): AuthSettings {
     autoRefresh: intToBool(row.auto_refresh),
     verifyUrl: row.verify_url,
     enabled: intToBool(row.enabled),
+    injectSessionStorage: row.inject_session_storage === 'off' ? 'off' : 'auto',
     updatedAt: row.updated_at,
   };
 }
@@ -275,14 +305,22 @@ export function getAuthSettings(db: DatabaseSync, systemId: string): AuthSetting
   return row === null ? null : mapSettings(row);
 }
 
+/**
+ * v5：写入设置的入参。契约 `putAuthSettingsRequestSchema` 里 `injectSessionStorage` 有默认值（'auto'），
+ * HTTP 层解析后必有；内部调用（旧测试/服务层）可省略 → 这里放宽为可选，缺省按 'auto' 落库。
+ */
+export type AuthSettingsInput = Omit<PutAuthSettingsRequest, 'injectSessionStorage'> & {
+  injectSessionStorage?: PutAuthSettingsRequest['injectSessionStorage'];
+};
+
 /** upsert：系统必须存在且未软删（否则 404 SYSTEM_NOT_FOUND） */
-export function putAuthSettings(db: DatabaseSync, systemId: string, input: PutAuthSettingsRequest): AuthSettings {
+export function putAuthSettings(db: DatabaseSync, systemId: string, input: AuthSettingsInput): AuthSettings {
   const system = get<{ id: string }>(db, 'SELECT id FROM systems WHERE id = ? AND deleted_at IS NULL', [systemId]);
   if (system === null) throw new AppError('SYSTEM_NOT_FOUND', '被测系统不存在或已删除：' + systemId);
   const now = isoNow();
   run(
     db,
-    'INSERT INTO auth_settings(system_id, strategy, profile_id, login_case_id, local_source, allow_local_browser, auto_refresh, verify_url, enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(system_id) DO UPDATE SET strategy = excluded.strategy, profile_id = excluded.profile_id, login_case_id = excluded.login_case_id, local_source = excluded.local_source, allow_local_browser = excluded.allow_local_browser, auto_refresh = excluded.auto_refresh, verify_url = excluded.verify_url, enabled = excluded.enabled, updated_at = excluded.updated_at',
+    'INSERT INTO auth_settings(system_id, strategy, profile_id, login_case_id, local_source, allow_local_browser, auto_refresh, verify_url, enabled, updated_at, inject_session_storage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(system_id) DO UPDATE SET strategy = excluded.strategy, profile_id = excluded.profile_id, login_case_id = excluded.login_case_id, local_source = excluded.local_source, allow_local_browser = excluded.allow_local_browser, auto_refresh = excluded.auto_refresh, verify_url = excluded.verify_url, enabled = excluded.enabled, updated_at = excluded.updated_at, inject_session_storage = excluded.inject_session_storage',
     [
       systemId,
       input.strategy,
@@ -294,6 +332,7 @@ export function putAuthSettings(db: DatabaseSync, systemId: string, input: PutAu
       input.verifyUrl ?? null,
       boolToInt(input.enabled),
       now,
+      input.injectSessionStorage === 'off' ? 'off' : 'auto',
     ],
   );
   const saved = getAuthSettings(db, systemId);

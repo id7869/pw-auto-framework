@@ -229,6 +229,7 @@ export function createServices(options: CreateServicesOptions): ServicesHandle {
       queueLimit: config.queueLimit,
       browser: config.browser,
       headed: config.headed,
+      authSessionStorageEnabled: config.authSessionStorageEnabled,
     },
     log: (message) => logger('info', message),
   });

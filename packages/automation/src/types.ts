@@ -74,6 +74,11 @@ export interface EngineAuthStateOption {
   mode: 'state';
   /** 存档文件绝对路径（runner 运行前会预检存在性与结构） */
   statePath: string;
+  /**
+   * v5：sessionStorage 侧路种子（sidecar）绝对路径（缺省 = 不注入）。
+   * 只走生成期 seed fixture，不进 playwright.config；runner 预检可读后才会传给编译器。
+   */
+  sessionStoragePath?: string;
 }
 
 /** 调用方可选字段：缺省值由 resolveEngineRunOptions 统一补齐。 */
@@ -666,7 +671,19 @@ export function resolveEngineRunOptions(options?: EngineRunOptions): ResolvedEng
     if (!path.isAbsolute(statePath)) {
       throw new RangeError('options.auth.statePath 必须是非空绝对路径');
     }
-    resolved.auth = { mode: 'state', statePath };
+    const sessionStoragePath = auth['sessionStoragePath'];
+    if (sessionStoragePath !== undefined && sessionStoragePath !== null) {
+      if (
+        typeof sessionStoragePath !== 'string' ||
+        sessionStoragePath.trim() === '' ||
+        !path.isAbsolute(sessionStoragePath)
+      ) {
+        throw new RangeError('options.auth.sessionStoragePath 必须是非空绝对路径');
+      }
+      resolved.auth = { mode: 'state', statePath, sessionStoragePath };
+    } else {
+      resolved.auth = { mode: 'state', statePath };
+    }
   }
   // ---------------------------------------------------------------- v2 增量
   const shard = input['shard'];

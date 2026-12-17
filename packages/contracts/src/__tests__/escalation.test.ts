@@ -168,8 +168,11 @@ describe('两个 409 错误码只追加（plan §6.4）', () => {
       'CHANNEL_EXHAUSTED',
       'PREFLIGHT_FAILED',
       'PARITY_EQUIVALENCE_INVALID',
+      'AUTH_SESSION_SEED_INVALID',
+      'AUTH_SESSION_STORAGE_EMPTY',
+      'AUTH_SESSION_ORIGIN_MISMATCH',
     ]);
-    expect(ERROR_CODES).toHaveLength(63);
+    expect(ERROR_CODES).toHaveLength(66);
     expect(ERROR_HTTP_STATUS.HEAL_ESCALATION_REQUIRED).toBe(409);
     expect(ERROR_HTTP_STATUS.CHANNEL_EXHAUSTED).toBe(409);
   });

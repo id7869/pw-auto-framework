@@ -74,12 +74,12 @@ describe('DB v3 迁移（auth-systems）', () => {
 
     const versions = () =>
       all<{ version: number }>(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version));
-    // v4（semantics）/ v5（目标泛化）/ v6（cases.config_json）/ v7（定位预检 + 基线台账）/ v8（Fact Base）/ v9（P1 用例列）/ v10（flaky 索引）/ v11（分片汇总列）/ v12（归因列）/ v13（升级轨迹列）/ v14（通道矩阵列）/ v15（控件能力档案表）→ 1..15
-    expect(versions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    // v4（semantics）/ v5（目标泛化）/ v6（cases.config_json）/ v7（定位预检 + 基线台账）/ v8（Fact Base）/ v9（P1 用例列）/ v10（flaky 索引）/ v11（分片汇总列）/ v12（归因列）/ v13（升级轨迹列）/ v14（通道矩阵列）/ v15（控件能力档案表）/ v16（sessionStorage sidecar 元数据）→ 1..16
+    expect(versions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 
     // 已应用过的迁移再次执行必须直接跳过（否则 ALTER TABLE 会抛 duplicate column name）
     expect(() => migrate(db)).not.toThrow();
-    expect(versions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(versions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
   });
 
   it('关闭后重开（真实重启路径）不重复迁移，表/列/唯一索引齐全', () => {
@@ -94,7 +94,7 @@ describe('DB v3 迁移（auth-systems）', () => {
     const versions = all<{ version: number }>(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) =>
       Number(row.version),
     );
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 
     const tables = all<{ name: string }>(db, "SELECT name FROM sqlite_master WHERE type = 'table'").map((row) => row.name);
     expect(tables).toEqual(expect.arrayContaining(['systems', 'auth_profiles', 'auth_settings']));
@@ -114,6 +114,69 @@ describe('DB v3 迁移（auth-systems）', () => {
     const systemIndex = settingsIndexes.find((row) => row.name === 'uq_auth_settings_system');
     expect(systemIndex).toBeDefined();
     expect(Number(systemIndex?.unique)).toBe(1);
+  });
+});
+
+describe('v5 迁移 16：sessionStorage sidecar 元数据列', () => {
+  it('新库：三张表新列齐全；不传 sidecar 字段的旧行读出默认 false/[]/0/null（C4/C9）', () => {
+    const db = freshDb();
+    const columnsOf = (table: string): string[] =>
+      all<{ name: string }>(db, "SELECT name FROM pragma_table_info('" + table + "')").map((row) => row.name);
+    expect(columnsOf('auth_profiles')).toEqual(
+      expect.arrayContaining([
+        'has_session_storage',
+        'session_storage_origins_json',
+        'session_storage_bytes',
+        'session_storage_captured_at',
+      ]),
+    );
+    expect(columnsOf('auth_settings')).toContain('inject_session_storage');
+    expect(columnsOf('runs')).toContain('session_storage_injected');
+    // 重复 migrate 幂等（ALTER 不会重复执行）
+    expect(() => migrate(db)).not.toThrow();
+
+    const legacy = insertAuthProfile(db, profileInput('旧档案'));
+    expect(legacy.summary.hasSessionStorage).toBe(false);
+    expect(legacy.summary.sessionStorageOrigins).toEqual([]);
+    expect(legacy.summary.sessionStorageBytes).toBe(0);
+    expect(legacy.summary.sessionStorageCapturedAt).toBeNull();
+
+    const withSeed = insertAuthProfile(
+      db,
+      profileInput('新档案', {
+        hasSessionStorage: true,
+        sessionStorageOrigins: ['http://127.0.0.1:4174'],
+        sessionStorageBytes: 123,
+        sessionStorageCapturedAt: '2026-12-16T04:00:00.000Z',
+      }),
+    );
+    expect(withSeed.summary.hasSessionStorage).toBe(true);
+    expect(withSeed.summary.sessionStorageOrigins).toEqual(['http://127.0.0.1:4174']);
+    expect(withSeed.summary.sessionStorageBytes).toBe(123);
+    expect(withSeed.summary.sessionStorageCapturedAt).toBe('2026-12-16T04:00:00.000Z');
+  });
+
+  it('auth_settings.inject_session_storage：缺省 auto，off 可写可读回', () => {
+    const db = freshDb();
+    const system = insertSystem(db, { name: 'S', baseUrl: 'http://127.0.0.1:4174', domains: ['127.0.0.1'], enabled: true });
+    const saved = putAuthSettings(db, system.id, {
+      strategy: 'none',
+      localSource: 'cdp',
+      allowLocalBrowser: false,
+      autoRefresh: true,
+      enabled: true,
+    });
+    expect(saved.injectSessionStorage).toBe('auto');
+    const off = putAuthSettings(db, system.id, {
+      strategy: 'none',
+      localSource: 'cdp',
+      allowLocalBrowser: false,
+      autoRefresh: true,
+      enabled: true,
+      injectSessionStorage: 'off',
+    });
+    expect(off.injectSessionStorage).toBe('off');
+    expect(getAuthSettings(db, system.id)?.injectSessionStorage).toBe('off');
   });
 });
 

@@ -7,7 +7,7 @@
 
 import { z } from 'zod';
 
-/** 固定错误码枚举（既有 39 项 + v4 增量 11 项 + v5 增量 6 项 + v6 增量 1 项 + P1 增量 1 项 + P0-3 增量 1 项 + P0-4 增量 2 项 + P1-3 增量 1 项 + P0-5 增量 1 项 = 63 项；见 api-contract §10，只允许追加，禁止改名） */
+/** 固定错误码枚举（既有 39 项 + v4 增量 11 项 + v5 增量 6 项 + v6 增量 1 项 + P1 增量 1 项 + P0-3 增量 1 项 + P0-4 增量 2 项 + P1-3 增量 1 项 + P0-5 增量 1 项 + sessionStorage 侧路种子增量 3 项 = 66 项；见 api-contract §10，只允许追加，禁止改名） */
 export const ERROR_CODES = [
   'INVALID_JSON',
   'INVALID_PATH',
@@ -88,6 +88,12 @@ export const ERROR_CODES = [
   // P0-5 增量（plan §6.4 / §7 对齐门禁）：映射等价性/覆盖率不达标。
   // 语义：这是**合并前**的门禁（CI 与 /api/v1/parity 的 gate.ok 同源），不是某次运行的失败。
   'PARITY_EQUIVALENCE_INVALID',
+  // sessionStorage 侧路种子增量（docs/SESSION_STORAGE_AUTH_CONTRACT.md §3.7）：
+  // AUTH_SESSION_SEED_INVALID —— sidecar 损坏/超限/非法 origin；upload 入口 422 阻断，运行/状态场景降级为告警文本；
+  // AUTH_SESSION_STORAGE_EMPTY / AUTH_SESSION_ORIGIN_MISMATCH —— warning 级：只作为告警文本前缀，从不抛 AppError、不产生 HTTP 响应。
+  'AUTH_SESSION_SEED_INVALID',
+  'AUTH_SESSION_STORAGE_EMPTY',
+  'AUTH_SESSION_ORIGIN_MISMATCH',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -167,6 +173,10 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
   PREFLIGHT_FAILED: 422,
   // P0-5 增量：对齐门禁不达标属于「请求/构建数据不合法」→ 422（与 PARITY 家族既有码同族）
   PARITY_EQUIVALENCE_INVALID: 422,
+  // sessionStorage 侧路种子增量：upload 入参非法 → 422；两条 warning 码只作文本前缀，409 为 Record 完整性占位（从不产生响应）
+  AUTH_SESSION_SEED_INVALID: 422,
+  AUTH_SESSION_STORAGE_EMPTY: 409,
+  AUTH_SESSION_ORIGIN_MISMATCH: 409,
 };
 
 /**
